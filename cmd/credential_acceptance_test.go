@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"go.yaml.in/yaml/v4"
@@ -92,7 +93,7 @@ func TestLicenseIssueCredentialSurfaces(t *testing.T) {
 				success := outcome == "success"
 				config.OutputFormat = mode
 				issueBy = "fixture"
-				issueStart = "2026-10-16"
+				issueStart = time.Now().Format("2006-01-02")
 				issueType = "pro"
 				issueMonth = 1
 				issueNode = 1
@@ -191,8 +192,8 @@ func TestLicenseIssuePreservesSafeValidationErrors(t *testing.T) {
 			name, start, want string
 			month, node       int
 		}{
-			{"month", "2026-10-16", "month limit should be non-negative", -1, 1},
-			{"node", "2026-10-16", "node limit should be non-negative", 1, -1},
+			{"month", time.Now().Format("2006-01-02"), "month limit should be non-negative", -1, 1},
+			{"node", time.Now().Format("2006-01-02"), "node limit should be non-negative", 1, -1},
 			{"date", "invalid-date", "should be YYYY-MM-DD", 1, 1},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
