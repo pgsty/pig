@@ -354,33 +354,33 @@ vagrant@meta:~$ pig ext ls olap
 ✓ Found 27 extensions matching 'olap'
 Name                  Status     Version  Cate  Flags   License            Repo     PGVer  Package                       Description
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-citus                 available  14.3-1   OLAP  -dsl--  AGPL-3.0-only      PIGSTY   16-18  postgresql-18-citus           Distributed PostgreSQL as an extension
-citus_columnar        available  14.3-1   OLAP  -ds---  AGPL-3.0-only      PIGSTY   16-18  postgresql-18-citus           Citus columnar storage engine
-columnar              not_avail  1.1.2    OLAP  -ds---  AGPL-3.0           PIGSTY   14-16  postgresql-18-hydra           Hydra Columnar extension
-pg_duckdb             available  1.1.1    OLAP  -dsl--  MIT                PIGSTY   14-18  postgresql-18-pg-duckdb       DuckDB Embedded in Postgres
-pg_mooncake           available  0.2.0    OLAP  -dsl--  MIT                PIGSTY   14-18  postgresql-18-pg-mooncake     Columnstore Table in Postgres
-storage_engine        available  2.4.0    OLAP  -dsl--  AGPL-3.0           PIGSTY   15-18  postgresql-18-storage-engine  colcompress and rowcompress Table Access Methods with vectorized
-pg_clickhouse          available  0.11     OLAP  -ds--r  Apache-2.0         PIGSTY   14-18  postgresql-18-clickhouse      Interfaces to query ClickHouse databases from PostgreSQL
-duckdb_fdw             available  2.0.2    OLAP  -ds--r  MIT                PIGSTY   15-18  postgresql-18-duckdb-fdw      DuckDB Foreign Data Wrapper
-pg_parquet             available  0.5.1    OLAP  -dsl--  PostgreSQL         PIGSTY   14-18  postgresql-18-pg-parquet      copy data between Postgres and Parquet
-pg_ducklake            available  1.0.3    OLAP  -dsl--  MIT                PIGSTY   14-18  postgresql-18-pg-ducklake     DuckLake lakehouse extension for PostgreSQL, backed by DuckDB and Parquet
-pg_fkpart              available  1.7.0    OLAP  -d----  GPL-2.0            PIGSTY   14-18  postgresql-18-pg-fkpart       Table partitioning by foreign key utility
-pg_partman             available  5.5.0    OLAP  -ds---  PostgreSQL         PGDG     14-18  postgresql-18-partman         Extension to manage partitioned tables by time or ID
-plproxy               available  2.12.0   OLAP  -ds---  ISC                PGDG     14-18  postgresql-18-plproxy         Database partitioning implemented as procedural language
-pg_strom              not_avail  6.1      OLAP  -ds---  PostgreSQL                  15-18                                PG-Strom - big-data processing acceleration using GPU and NVME
-pg_orca                available  1.0.0    OLAP  -dsl--  Apache-2.0         PIGSTY   18     postgresql-18-pg-orca         ORCA query optimizer as a PostgreSQL extension
-pg_sorted_heap         available  0.14.0   OLAP  -dsl--  PostgreSQL         PIGSTY   16-18  postgresql-18-pg-sorted-heap  Sorted heap table AM with zone map scan pruning and built-in vectorization
-pg_lake                available  3.5      OLAP  bdsl--  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Data lake extension by Snowflake
-pg_extension_base      available  3.5      OLAP  -dsl--  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Extension development kit by Snowflake
-pg_extension_updater   available  3.5      OLAP  -dsl--  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Automatic extension updater
-pg_map                 available  3.5      OLAP  -ds---  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Map type for PostgreSQL, bundled as a required pg_lake component
-pg_lake_engine         available  3.5      OLAP  -dsl--  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Query engine for data lake queries
-pg_lake_iceberg        available  3.5      OLAP  -ds---  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Iceberg implementation in Postgres
-pg_lake_table          available  3.5      OLAP  -dsl--  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Data lake tables and Iceberg tables
-pg_lake_copy           available  3.5      OLAP  -dsl--  Apache-2.0         PIGSTY   16-18  postgresql-18-pg-lake         Copy to/from data lake files
-pg_table_range         not_avail  0.1.2    OLAP  -ds---  MIT                         16-18                                Planning-time partition pruning by per-partition data ranges
-pg_improv              available  0.12.1   OLAP  -ds---  Apache-2.0 OR MIT  PIGSTY   15-18  postgresql-18-pg-improv       Incremental multidimensional models and formula functions over PostgreSQL
-tablefunc              available  1.0      OLAP  -ds-tr  PostgreSQL         CONTRIB  14-18  postgresql-18                 functions that manipulate whole tables, including crosstab
+citus                 available  14.3.0   OLAP  -dsl--  AGPL-3.0-only      PIGSTY   16-18  postgresql-18-citus           Distributed PostgreSQL as an extension
+citus_columnar        available  14.3.0   OLAP  -ds---  AGPL-3.0-only      PIGSTY   16-18  postgresql-18-citus           Citus columnar storage engine
+columnar              not_avail  1.1.2    OLAP  -ds---  AGPL-3.0           PIGSTY   15-16  postgresql-18-hydra           Hydra Columnar extension
+pg_duckdb             available  1.2.1    OLAP  -dsl--  MIT                PIGSTY   15-19  postgresql-18-pg-duckdb       DuckDB Embedded in Postgres
+pg_mooncake           available  0.3.0    OLAP  -dsl--  MIT                PIGSTY   15-18  postgresql-18-pg-mooncake     Columnstore Table in Postgres
+storage_engine        available  2.4.0    OLAP  -dsl--  AGPL-3.0           PIGSTY   15-19  postgresql-18-storage-engine  colcompress and rowcompress Table Access Methods with vectorized
+pg_clickhouse         available  0.11     OLAP  -ds--r  Apache-2.0         PIGSTY   15-19  postgresql-18-clickhouse      Interfaces to query ClickHouse databases from PostgreSQL
+duckdb_fdw            available  2.0.2    OLAP  -ds--r  MIT                PIGSTY   15-19  postgresql-18-duckdb-fdw      DuckDB Foreign Data Wrapper
+pg_parquet            available  0.6.1    OLAP  -dsl--  PostgreSQL         PIGSTY   15-19  postgresql-18-pg-parquet      copy data between Postgres and Parquet
+pg_ducklake           available  1.0.3    OLAP  -dsl--  MIT                PIGSTY   15-18  postgresql-18-pg-ducklake     DuckLake lakehouse extension for PostgreSQL, backed by DuckDB and Parquet
+pg_fkpart             available  1.7.0    OLAP  -d----  GPL-2.0            MIXED    15-19  postgresql-18-pg-fkpart       Table partitioning by foreign key utility
+pg_partman            available  5.5.1    OLAP  bds---  PostgreSQL         PGDG     15-19  postgresql-18-partman         Extension to manage partitioned tables by time or ID
+plproxy               available  2.12.0   OLAP  -ds---  ISC                PGDG     15-19  postgresql-18-plproxy         Database partitioning implemented as procedural language
+pg_strom              not_avail  6.1      OLAP  bdsl--  PostgreSQL                  15-18                                PG-Strom - big-data processing acceleration using GPU and NVME
+pg_orca               available  1.1.0    OLAP  -dsl--  Apache-2.0         PIGSTY   18-19  postgresql-18-pg-orca         ORCA query optimizer as a PostgreSQL extension
+pg_sorted_heap        available  0.14.0   OLAP  -dsl--  PostgreSQL         PIGSTY   16-18  postgresql-18-pg-sorted-heap  Sorted heap table AM with zone map scan pruning and built-in vectorization
+pg_lake               available  3.7      OLAP  bdsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Data lake extension by Snowflake
+pg_extension_base     available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Extension development kit by Snowflake
+pg_extension_updater  available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Automatic extension updater
+pg_map                available  3.7      OLAP  -ds---  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Map type for PostgreSQL, bundled as a required pg_lake component
+pg_lake_engine        available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Query engine for data lake queries
+pg_lake_iceberg       available  3.7      OLAP  -ds---  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Iceberg implementation in Postgres
+pg_lake_table         available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Data lake tables and Iceberg tables
+pg_lake_copy          available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Copy to/from data lake files
+pg_table_range        available  0.1.2    OLAP  -ds---  MIT                PIGSTY   16-19  postgresql-18-pg-table-range  Planning-time partition pruning by per-partition data ranges
+pg_improv             available  0.14.0   OLAP  -ds---  Apache-2.0 OR MIT  PIGSTY   15-19  postgresql-18-pg-improv       Incremental multidimensional models and formula functions over PostgreSQL
+tablefunc             available  1.0      OLAP  -ds-tr  PostgreSQL         CONTRIB  15-19  postgresql-18                 functions that manipulate whole tables, including crosstab
 
 (27 Rows)
 ```
@@ -399,25 +399,25 @@ $ pig ext avail                      # show all packages availability on current
 
 ```bash
 vagrant@meta:~$ pig ext avail
-✓ Found 444 packages available on u24.arm64
+✓ Found 449 packages available on u24.arm64
 
 Extension Availability on u24.aarch64 : https://pigsty.io/ext/os/u24.aarch64
-Showing 457 packages with 625 extensions  (green = PIGSTY, blue = PGDG)
+Showing 457 packages with 627 extensions  (green = PIGSTY, blue = PGDG)
 
-Pkg                     18          17          16          15          14
-timescaledb             2.31.0      2.31.0      2.31.0      2.28.3      2.19.3
-timescaledb_toolkit     1.23.0      1.23.0      1.23.0      1.23.0      1.19.0
+Pkg                     19          18          17          16          15
+timescaledb                         2.32.1      2.32.1      2.32.1      2.28.3
+timescaledb_toolkit                 1.27.0      1.27.0      1.27.0      1.27.0
 pg_timeseries           0.2.1       0.2.1       0.2.1       0.2.1       0.2.1
-periods                 1.2.3       1.2.3       1.2.3       1.2.3       1.2.3
+periods                             1.2.3       1.2.3       1.2.3       1.2.3
 temporal_tables         1.2.2       1.2.2       1.2.2       1.2.2       1.2.2
-emaj                    5.0.0       5.0.0       5.0.0       5.0.0       5.0.0
+emaj                    5.0.1       5.0.1       5.0.1       5.0.1       5.0.1
 table_version           1.11.1      1.11.1      1.11.1      1.11.1      1.11.1
 pg_cron                 1.6.8       1.6.8       1.6.8       1.6.8       1.6.8
 pg_task                 3.0.0       3.0.0       3.0.0       3.0.0       3.0.0
-pg_later                0.4.0       0.4.0       0.4.0       0.4.0       0.4.0
+pg_later                            0.4.0       0.4.0       0.4.0       0.4.0
 pg_dispatch             0.1.5       0.1.5       0.1.5       0.1.5       0.1.5
-pg_background           2.0.4       2.0.4       2.0.4       2.0.4       2.0.4
-pg_when                 0.1.10      0.1.10      0.1.10      0.1.10      0.1.10
+pg_background           2.0.5       2.0.5       2.0.5       2.0.5       2.0.5
+pg_when                             0.1.10      0.1.10      0.1.10      0.1.10
 edtf_postgres           1.3.2       1.3.2       1.3.2       1.3.2       1.3.2
 pg_stl                  1.0.0       1.0.0       1.0.0       -           -
 cron_utils              0.1.0       0.1.0       0.1.0       0.1.0       0.1.0

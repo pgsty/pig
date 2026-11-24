@@ -89,7 +89,7 @@ func IsLegacyPGMajor(ver int) bool {
 
 // IsInstallablePGMajor checks whether the PostgreSQL major version is within the supported lifecycle/beta set.
 func IsInstallablePGMajor(ver int) bool {
-	return IsActivePGMajor(ver) || IsBetaPGMajor(ver) || slices.Contains(PostgresInstallableMajorVersions, ver)
+	return IsActivePGMajor(ver) || IsBetaPGMajor(ver)
 }
 
 // IsKnownPGMajor checks whether the PostgreSQL major version is active, beta, or a retained legacy major.
@@ -152,7 +152,7 @@ func PostgresInstallableVersionStringForOS(osCode string) string {
 
 // PostgresKnownMajorVersions returns all active, beta, and retained legacy majors (descending, deduplicated).
 func PostgresKnownMajorVersions() []int {
-	seen := make(map[int]bool, len(PostgresInstallableMajorVersions)+len(PostgresLegacyMajorVersions)+2)
+	seen := make(map[int]bool, len(PostgresActiveMajorVersions)+len(PostgresLegacyMajorVersions)+1)
 	var result []int
 	add := func(v int) {
 		if v > 0 && !seen[v] {
@@ -164,9 +164,6 @@ func PostgresKnownMajorVersions() []int {
 		add(PostgresBetaMajorVersion)
 	}
 	for _, v := range PostgresActiveMajorVersions {
-		add(v)
-	}
-	for _, v := range PostgresInstallableMajorVersions {
 		add(v)
 	}
 	for _, v := range PostgresLegacyMajorVersions {
@@ -198,22 +195,14 @@ func PostgresActiveVersionStrings() []string {
 
 // PostgresInstallableMajorVersionsAsc returns installable PG versions sorted ascending.
 func PostgresInstallableMajorVersionsAsc() []int {
-	seen := make(map[int]bool, len(PostgresInstallableMajorVersions)+2)
-	var versions []int
-	add := func(v int) {
-		if v > 0 && !seen[v] {
-			seen[v] = true
+	versions := make([]int, 0, len(PostgresActiveMajorVersions)+1)
+	for _, v := range PostgresActiveMajorVersions {
+		if v > 0 && !slices.Contains(versions, v) {
 			versions = append(versions, v)
 		}
 	}
-	for _, v := range PostgresActiveMajorVersions {
-		add(v)
-	}
-	for _, v := range PostgresInstallableMajorVersions {
-		add(v)
-	}
-	if IsBetaPGMajor(PostgresBetaMajorVersion) {
-		add(PostgresBetaMajorVersion)
+	if IsBetaPGMajor(PostgresBetaMajorVersion) && !slices.Contains(versions, PostgresBetaMajorVersion) {
+		versions = append(versions, PostgresBetaMajorVersion)
 	}
 	sort.Ints(versions)
 	return versions

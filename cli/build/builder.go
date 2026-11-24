@@ -824,7 +824,7 @@ func (b *ExtensionBuilder) createDEBBuildCommand(pgVer int, task *BuildTask) (*e
 
 	// Set environment
 	envPATH := b.buildPath(pgVer)
-	cmd.Env = debBuildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH, b.ExplicitPG, b.PGVersions)
+	cmd.Env = debBuildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH, b.ExplicitPG, []int{pgVer})
 
 	metadata := []string{
 		fmt.Sprintf("BUILD: %s PG%d", b.Extension.Name, pgVer),

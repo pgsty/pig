@@ -49,10 +49,84 @@ func TestRepositoryToSummaryAndDetail(t *testing.T) {
 	}
 }
 
+func TestListReposAndGetRepoInfo(t *testing.T) {
+	oldType, oldCode, oldArch, oldDir := config.OSType, config.OSCode, config.OSArch, config.ConfigDir
+	t.Cleanup(func() {
+		config.OSType, config.OSCode, config.OSArch, config.ConfigDir = oldType, oldCode, oldArch, oldDir
+	})
+	config.ConfigDir = t.TempDir()
+
+	// Linux EL9: filtered list vs showAll, plus ModuleOrder precedence.
+	config.OSType, config.OSCode, config.OSArch = config.DistroEL, "el9", "x86_64"
+	res := ListRepos(false)
+	if res == nil || !res.Success {
+		t.Fatalf("ListRepos(false) failed: %+v", res)
+	}
+	listData := res.Data.(*RepoListData)
+	if listData.RepoCount == 0 || listData.ShowAll || len(listData.Modules["pgdg"]) == 0 {
+		t.Fatalf("unexpected EL9 ListRepos(false): count=%d modules=%v", listData.RepoCount, listData.Modules)
+	}
+	allRes := ListRepos(true)
+	if allRes == nil || !allRes.Success || allRes.Data.(*RepoListData).RepoCount <= listData.RepoCount {
+		t.Fatalf("ListRepos(true) did not include unavailable repos: %+v", allRes)
+	}
+
+	// Empty compatibility beta module returns OK with zero repos rather than a bogus empty-list error.
+	betaInfo := GetRepoInfo([]string{"beta"})
+	if betaInfo == nil || !betaInfo.Success {
+		t.Fatalf("GetRepoInfo([beta]) = %+v, want OK", betaInfo)
+	}
+	if got := betaInfo.Data.(*RepoInfoData); len(got.Repos) != 0 {
+		t.Fatalf("GetRepoInfo([beta]) repos = %+v, want empty", got.Repos)
+	}
+
+	// Non-Linux host preserves catalog modules for offline inspection.
+	config.OSType, config.OSCode, config.OSArch = config.DistroMAC, "a27", "arm64"
+	macRes := ListRepos(false)
+	if macRes == nil || !macRes.Success {
+		t.Fatalf("macOS ListRepos(false) failed: %+v", macRes)
+	}
+	macData := macRes.Data.(*RepoListData)
+	if macData.RepoCount != 0 || len(macData.Modules["pgdg"]) == 0 || len(macData.Modules["all"]) <= 2 {
+		t.Fatalf("unexpected macOS ListRepos(false): count=%d modules=%v", macData.RepoCount, macData.Modules)
+	}
+	macInfo := GetRepoInfo([]string{"pgdg"})
+	if macInfo == nil || !macInfo.Success || len(macInfo.Data.(*RepoInfoData).Repos) == 0 {
+		t.Fatalf("macOS GetRepoInfo([pgdg]) = %+v", macInfo)
+	}
+}
+
 func TestGetRepoInfoEmptyArgs(t *testing.T) {
 	result := GetRepoInfo([]string{})
 	if result == nil || result.Success || result.Code != output.CodeRepoInvalidArgs {
 		t.Fatalf("GetRepoInfo(empty) = %+v, want CodeRepoInvalidArgs", result)
+	}
+}
+
+func TestReplaceReposRejectsEmptyOnlyModuleBeforeBackup(t *testing.T) {
+	oldType, oldCode, oldArch := config.OSType, config.OSCode, config.OSArch
+	oldNewMgr, oldRunCmd := newAddRepoManager, runAddRepoCommand
+	t.Cleanup(func() {
+		config.OSType, config.OSCode, config.OSArch = oldType, oldCode, oldArch
+		newAddRepoManager, runAddRepoCommand = oldNewMgr, oldRunCmd
+	})
+
+	config.OSType, config.OSCode, config.OSArch = config.DistroEL, "el9", "x86_64"
+	mgr := newELManager("9")
+	if err := mgr.LoadData(nil); err != nil {
+		t.Fatal(err)
+	}
+	mgr.RepoDir = t.TempDir()
+	mgr.BackupDir = filepath.Join(mgr.RepoDir, "backup")
+	newAddRepoManager = func(...string) (*Manager, error) { return mgr, nil }
+	runAddRepoCommand = func(args []string) error {
+		t.Fatalf("unexpected system mutation during empty replacement: %v", args)
+		return nil
+	}
+
+	res := AddReposWithOptions([]string{"beta"}, AddOptions{Region: "default", Remove: true})
+	if res == nil || res.Success || res.Code != output.CodeRepoInvalidArgs {
+		t.Fatalf("AddReposWithOptions([beta], Remove:true) = %+v, want CodeRepoInvalidArgs", res)
 	}
 }
 

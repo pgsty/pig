@@ -393,51 +393,16 @@ func GetRepoInfo(args []string) *output.Result {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
 	}
 
-	// Expand modules to repo names
-	var repoList []string
-	repoDedupe := make(map[string]bool)
-
-	for _, arg := range args {
-		if rm.Module[arg] != nil {
-			// Treat it as module name
-			for _, repoName := range rm.Module[arg] {
-				if !repoDedupe[repoName] {
-					repoList = append(repoList, repoName)
-					repoDedupe[repoName] = true
-				}
-			}
-		} else {
-			// Treat it as repo name
-			if !repoDedupe[arg] {
-				repoList = append(repoList, arg)
-				repoDedupe[arg] = true
-			}
-		}
-	}
-
-	// Find repo details
-	var repos []*RepoDetail
-	var notFound []string
-
-	for _, name := range repoList {
-		if r, ok := rm.Map[name]; ok && r != nil {
-			repos = append(repos, r.ToDetail())
-			continue
-		}
-		found := false
-		for _, r := range rm.Data {
-			if r.Name == name {
-				repos = append(repos, r.ToDetail())
-				found = true
-				break
-			}
-		}
-		if !found {
-			notFound = append(notFound, name)
-		}
-	}
+	repoList, matchedModule := expandRepoInfoTargets(rm, args)
+	repos, notFound := lookupRepoDetails(rm, repoList)
 
 	if len(repos) == 0 {
+		if len(notFound) == 0 && matchedModule {
+			return output.OK("No repositories configured for requested module(s)", &RepoInfoData{
+				Requested: args,
+				Repos:     []*RepoDetail{},
+			})
+		}
 		return output.Fail(output.CodeRepoNotFound, fmt.Sprintf("repositories not found: %v", notFound))
 	}
 
@@ -452,6 +417,54 @@ func GetRepoInfo(args []string) *output.Result {
 		result.Detail = fmt.Sprintf("not found: %v", notFound)
 	}
 	return result
+}
+
+func expandRepoInfoTargets(rm *Manager, args []string) ([]string, bool) {
+	var repoList []string
+	seen := make(map[string]bool)
+	matchedModule := false
+	addUnique := func(name string) {
+		if !seen[name] {
+			repoList = append(repoList, name)
+			seen[name] = true
+		}
+	}
+	for _, arg := range args {
+		if modRepos := rm.Module[arg]; modRepos != nil {
+			matchedModule = true
+			for _, repoName := range modRepos {
+				addUnique(repoName)
+			}
+		} else {
+			addUnique(arg)
+		}
+	}
+	return repoList, matchedModule
+}
+
+func lookupRepoDetails(rm *Manager, repoList []string) ([]*RepoDetail, []string) {
+	var repos []*RepoDetail
+	var notFound []string
+	for _, name := range repoList {
+		if r := findRepoByName(rm, name); r != nil {
+			repos = append(repos, r.ToDetail())
+		} else {
+			notFound = append(notFound, name)
+		}
+	}
+	return repos, notFound
+}
+
+func findRepoByName(rm *Manager, name string) *Repository {
+	if r, ok := rm.Map[name]; ok && r != nil {
+		return r
+	}
+	for _, r := range rm.Data {
+		if r.Name == name {
+			return r
+		}
+	}
+	return nil
 }
 
 // GetRepoStatus returns a structured Result for the repo status command

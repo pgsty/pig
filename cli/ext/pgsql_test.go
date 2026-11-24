@@ -53,12 +53,9 @@ func TestDetectPostgresIsIdempotent(t *testing.T) {
 func withSimulatedBetaPG(t *testing.T, betaMajor int) {
 	t.Helper()
 	oldBeta := PostgresBetaMajorVersion
-	oldInstallable := PostgresInstallableMajorVersions
 	PostgresBetaMajorVersion = betaMajor
-	PostgresInstallableMajorVersions = defaultInstallableMajorVersions()
 	t.Cleanup(func() {
 		PostgresBetaMajorVersion = oldBeta
-		PostgresInstallableMajorVersions = oldInstallable
 	})
 }
 
@@ -100,7 +97,7 @@ func TestBetaPGIsInstallableButNotStableDefault(t *testing.T) {
 	if got := PostgresLatestMajorVersion(); got != 19 {
 		t.Fatalf("expected latest active PG major to be 19, got %d", got)
 	}
-	if got, want := PostgresInstallableMajorVersions, []int{20, 19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
+	if got, want := PostgresInstallableMajorVersionsAsc(), []int{15, 16, 17, 18, 19, 20}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("installable versions mismatch: got %v want %v", got, want)
 	}
 }

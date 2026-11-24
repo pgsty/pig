@@ -43,12 +43,9 @@ func betaPGVersionLine() string {
 func withSimulatedBetaPG(t *testing.T, betaMajor int) {
 	t.Helper()
 	oldBeta := ext.PostgresBetaMajorVersion
-	oldInstallable := append([]int(nil), ext.PostgresInstallableMajorVersions...)
 	ext.PostgresBetaMajorVersion = betaMajor
-	ext.PostgresInstallableMajorVersions = append([]int{betaMajor}, ext.PostgresActiveMajorVersions...)
 	t.Cleanup(func() {
 		ext.PostgresBetaMajorVersion = oldBeta
-		ext.PostgresInstallableMajorVersions = oldInstallable
 	})
 }
 

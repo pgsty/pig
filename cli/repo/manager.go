@@ -124,22 +124,24 @@ func (m *Manager) LoadData(data []byte) error {
 		m.Data = append(m.Data, repoPointer)
 	}
 
+	isLinuxDistro := m.OsType == config.DistroEL || m.OsType == config.DistroDEB
 	for _, repo := range m.Data {
 		repo.Distro = repo.InferOS()
 		m.applyRepositoryDefaults(repo)
 
 		// It's user's responsibility to ensure the repo name is unique for all the combinations of os, arch
-		if repo.Available(m.OsDistroCode, m.OsArch) {
+		available := repo.Available(m.OsDistroCode, m.OsArch)
+		if available {
 			m.List = append(m.List, repo)
 			m.Map[repo.Name] = repo
-			if repo.Module != "" {
-				if _, exists := m.Module[repo.Module]; !exists {
-					m.Module[repo.Module] = make([]string, 0)
-				}
-				// append repo name to module list if not already present
-				if !slices.Contains(m.Module[repo.Module], repo.Name) {
-					m.Module[repo.Module] = append(m.Module[repo.Module], repo.Name)
-				}
+		}
+		if repo.Module != "" && (available || !isLinuxDistro) {
+			if _, exists := m.Module[repo.Module]; !exists {
+				m.Module[repo.Module] = make([]string, 0)
+			}
+			// append repo name to module list if not already present
+			if !slices.Contains(m.Module[repo.Module], repo.Name) {
+				m.Module[repo.Module] = append(m.Module[repo.Module], repo.Name)
 			}
 		}
 	}
@@ -220,7 +222,7 @@ func (m *Manager) addDefaultModules() {
 	default:
 		m.Module["pigsty"] = []string{"pigsty-infra", "pigsty-pgsql"}
 		m.Module["pgdg"] = append([]string(nil), m.Module["pgsql"]...)
-		m.Module["all"] = joinUniqueRepos([]string{"pigsty-infra"}, m.Module["pgsql"], m.Module["node"])
+		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgsql"], m.Module["node"])
 	}
 	if _, exists := m.Module["beta"]; !exists {
 		m.Module["beta"] = []string{}

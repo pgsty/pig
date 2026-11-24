@@ -435,4 +435,19 @@ func TestDebBuildCommandEnvironmentPropagatesExplicitPG(t *testing.T) {
 	if _, ok := environmentValue(implicitEnv, "PG_VERSIONS"); ok {
 		t.Fatalf("implicit DEB build should not force PG_VERSIONS")
 	}
+
+	b := &ExtensionBuilder{
+		HomeDir:    t.TempDir(),
+		OSType:     config.DistroDEB,
+		ExplicitPG: true,
+		PGVersions: []int{18, 19},
+		Extension:  &ext.Extension{Name: "pgvector", Pkg: "pgvector"},
+	}
+	cmd, _ := b.createDEBBuildCommand(18, &BuildTask{})
+	if v, _ := environmentValue(cmd.Env, "PG_VERSIONS"); v != "18" {
+		t.Fatalf("createDEBBuildCommand(18) PG_VERSIONS = %q, want 18", v)
+	}
+	if v, _ := environmentValue(cmd.Env, "PG_MAJOR"); v != "18" {
+		t.Fatalf("createDEBBuildCommand(18) PG_MAJOR = %q, want 18", v)
+	}
 }

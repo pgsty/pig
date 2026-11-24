@@ -220,6 +220,12 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 		return output.Fail(output.CodeRepoModuleNotFound,
 			fmt.Sprintf("repository replacement contains %d unknown module(s)", len(data.Failed))).WithData(data)
 	}
+	// Fail closed if replacement would clear active repositories without writing any replacement.
+	if opts.Remove && !hasConfiguredRepos(manager, expandedModules) {
+		data.DurationMs = time.Since(startTime).Milliseconds()
+		return output.Fail(output.CodeRepoInvalidArgs,
+			fmt.Sprintf("refusing to replace repositories: requested module(s) %v contain no repositories for %s", expandedModules, manager.OsDistroCode)).WithData(data)
+	}
 
 	// Resolve the repository route before moving active definitions. This keeps
 	// network detection outside the destructive replacement window.
@@ -282,6 +288,15 @@ func missingRepoModules(manager *Manager, modules []string) []*FailedRepoItem {
 		}
 	}
 	return failed
+}
+
+func hasConfiguredRepos(manager *Manager, modules []string) bool {
+	for _, module := range modules {
+		if len(manager.Module[module]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func configureRepoRoute(manager *Manager, opts AddOptions) {

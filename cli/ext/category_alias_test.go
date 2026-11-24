@@ -137,9 +137,9 @@ func TestResolveBetaCategoryAliasUsesLatestStablePGDGTemplate(t *testing.T) {
 
 func TestResolveFutureInstallableCategoryAliasDoesNotUseBetaFallback(t *testing.T) {
 	futureMajor := 21
-	oldInstallable := PostgresInstallableMajorVersions
-	PostgresInstallableMajorVersions = append([]int{futureMajor}, oldInstallable...)
-	defer func() { PostgresInstallableMajorVersions = oldInstallable }()
+	oldActive := PostgresActiveMajorVersions
+	PostgresActiveMajorVersions = append([]int{futureMajor}, oldActive...)
+	defer func() { PostgresActiveMajorVersions = oldActive }()
 
 	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"el9i:19:A:f:1:G:1.0"})
 	extPGDG.RpmPkg, extPGDG.RpmRepo, extPGDG.RpmPg = "pg_cron_$v", "PGDG", []string{"19"}
