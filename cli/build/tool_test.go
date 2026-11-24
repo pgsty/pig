@@ -151,16 +151,7 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 	cleanup := withBuildToolTestEnv(t, config.DistroEL, "10", "el10", []int{19, 18, 17, 16, 15})
 	defer cleanup()
 
-	// When no beta major is active (PostgresBetaMajorVersion=0), --beta is a no-op.
-	noBetaGot, err := buildToolInstallCommand("", true)
-	if err != nil {
-		t.Fatalf("buildToolInstallCommand(no-active-beta) returned error: %v", err)
-	}
-	if slices.Contains(noBetaGot, "postgresql0-devel") {
-		t.Fatalf("inactive beta must not emit postgresql0 packages: %v", noBetaGot)
-	}
-
-	ext.PostgresBetaMajorVersion = 20
+	// Default PG20 beta adds postgresql20-devel and postgresql20-server on EL10.
 	got, err := buildToolInstallCommand("", true)
 	if err != nil {
 		t.Fatalf("buildToolInstallCommand(beta) returned error: %v", err)
@@ -174,6 +165,17 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 			t.Fatalf("beta command missing %s:\n%v", pkg, got)
 		}
 	}
+
+	// When no beta major is active (PostgresBetaMajorVersion=0), --beta is a no-op.
+	ext.PostgresBetaMajorVersion = 0
+	noBetaGot, err := buildToolInstallCommand("", true)
+	if err != nil {
+		t.Fatalf("buildToolInstallCommand(no-active-beta) returned error: %v", err)
+	}
+	if slices.Contains(noBetaGot, "postgresql0-devel") {
+		t.Fatalf("inactive beta must not emit postgresql0 packages: %v", noBetaGot)
+	}
+	ext.PostgresBetaMajorVersion = 20
 
 	// EL 8 must not request beta PG 20+ packages.
 	config.OSCode = "el8"

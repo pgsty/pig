@@ -160,7 +160,7 @@ func TestEmbeddedELCatalogModuleHotfixPolicy(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "pgdg-common", "pgdg18", "pgdg19"} {
+	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "pgdg-common", "pgdg18", "pgdg19", "pgdg20-beta"} {
 		repository := m.Map[name]
 		if repository == nil {
 			t.Fatalf("hotfix repository %s not loaded", name)
@@ -172,8 +172,8 @@ func TestEmbeddedELCatalogModuleHotfixPolicy(t *testing.T) {
 	if got, want := m.Module["pgdg"], []string{"pgdg-common", "pgdg19", "pgdg18", "pgdg17", "pgdg16", "pgdg15"}; !slices.Equal(got, want) {
 		t.Fatalf("EL pgdg module = %v, want %v", got, want)
 	}
-	if _, ok := m.Module["beta"]; !ok {
-		t.Fatalf("expected compatibility beta module to remain defined")
+	if got, want := m.Module["beta"], []string{"pgdg20-beta"}; !slices.Equal(got, want) {
+		t.Fatalf("EL9 beta module = %v, want %v", got, want)
 	}
 }
 
@@ -183,8 +183,11 @@ func TestEmbeddedEL8CatalogOmitsPGDG19(t *testing.T) {
 	if err := m.LoadData(nil); err != nil {
 		t.Fatalf("LoadData returned error: %v", err)
 	}
-	if m.Map["pgdg19"] != nil {
-		t.Fatalf("EL8 unexpectedly loaded pgdg19: %+v", m.Map["pgdg19"])
+	if m.Map["pgdg19"] != nil || m.Map["pgdg20-beta"] != nil {
+		t.Fatalf("EL8 unexpectedly loaded pgdg19/pgdg20-beta: pgdg19=%+v pgdg20-beta=%+v", m.Map["pgdg19"], m.Map["pgdg20-beta"])
+	}
+	if len(m.Module["beta"]) != 0 {
+		t.Fatalf("EL8 beta module = %v, want empty", m.Module["beta"])
 	}
 	if m.Map["pgdg18"] == nil {
 		t.Fatal("EL8 missing pgdg18")
@@ -220,8 +223,21 @@ func TestEmbeddedDEBCatalogModulesArePlatformFiltered(t *testing.T) {
 	if got, want := m.Module["pgdg"], []string{"pgdg"}; !slices.Equal(got, want) {
 		t.Fatalf("Ubuntu 24 pgdg module = %v, want %v", got, want)
 	}
+	if got, want := m.Module["beta"], []string{"pgdg-beta"}; !slices.Equal(got, want) {
+		t.Fatalf("Ubuntu 24 beta module = %v, want %v", got, want)
+	}
 	if slices.Contains(m.Module["node"], "baseos") || slices.Contains(m.Module["node"], "crb") {
 		t.Fatalf("Ubuntu 24 node module leaks EL repos: %v", m.Module["node"])
+	}
+
+	// Debian 11 omits pgdg-beta because bullseye-pgdg-testing/20 does not exist upstream.
+	config.OSCode = "d11"
+	d11 := &Manager{OsDistroCode: "d11", OsType: config.DistroDEB, OsArch: "x86_64"}
+	if err := d11.LoadData(nil); err != nil {
+		t.Fatalf("LoadData(d11) returned error: %v", err)
+	}
+	if len(d11.Module["beta"]) != 0 {
+		t.Fatalf("Debian 11 beta module = %v, want empty", d11.Module["beta"])
 	}
 }
 

@@ -71,13 +71,23 @@ func TestListReposAndGetRepoInfo(t *testing.T) {
 		t.Fatalf("ListRepos(true) did not include unavailable repos: %+v", allRes)
 	}
 
-	// Empty compatibility beta module returns OK with zero repos rather than a bogus empty-list error.
+	// On EL9, beta resolves to pgdg20-beta.
 	betaInfo := GetRepoInfo([]string{"beta"})
 	if betaInfo == nil || !betaInfo.Success {
-		t.Fatalf("GetRepoInfo([beta]) = %+v, want OK", betaInfo)
+		t.Fatalf("EL9 GetRepoInfo([beta]) = %+v, want OK", betaInfo)
 	}
-	if got := betaInfo.Data.(*RepoInfoData); len(got.Repos) != 0 {
-		t.Fatalf("GetRepoInfo([beta]) repos = %+v, want empty", got.Repos)
+	if got := betaInfo.Data.(*RepoInfoData); len(got.Repos) != 1 || got.Repos[0].Name != "pgdg20-beta" {
+		t.Fatalf("EL9 GetRepoInfo([beta]) repos = %+v, want [pgdg20-beta]", got.Repos)
+	}
+
+	// On EL8 (no PG20 testing repo), empty beta module returns OK with zero repos rather than an empty-list error.
+	config.OSCode = "el8"
+	el8BetaInfo := GetRepoInfo([]string{"beta"})
+	if el8BetaInfo == nil || !el8BetaInfo.Success {
+		t.Fatalf("EL8 GetRepoInfo([beta]) = %+v, want OK", el8BetaInfo)
+	}
+	if got := el8BetaInfo.Data.(*RepoInfoData); len(got.Repos) != 0 {
+		t.Fatalf("EL8 GetRepoInfo([beta]) repos = %+v, want empty", got.Repos)
 	}
 
 	// Non-Linux host preserves catalog modules for offline inspection.
@@ -111,8 +121,8 @@ func TestReplaceReposRejectsEmptyOnlyModuleBeforeBackup(t *testing.T) {
 		newAddRepoManager, runAddRepoCommand = oldNewMgr, oldRunCmd
 	})
 
-	config.OSType, config.OSCode, config.OSArch = config.DistroEL, "el9", "x86_64"
-	mgr := newELManager("9")
+	config.OSType, config.OSCode, config.OSArch = config.DistroEL, "el8", "x86_64"
+	mgr := newELManager("8")
 	if err := mgr.LoadData(nil); err != nil {
 		t.Fatal(err)
 	}

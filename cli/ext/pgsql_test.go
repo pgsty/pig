@@ -60,8 +60,8 @@ func withSimulatedBetaPG(t *testing.T, betaMajor int) {
 }
 
 func TestPG19ActiveLifecycleAndDefaultVersionContract(t *testing.T) {
-	if PostgresBetaMajorVersion != 0 {
-		t.Fatalf("expected no active beta PG major after PG19 GA, got %d", PostgresBetaMajorVersion)
+	if PostgresBetaMajorVersion != 20 {
+		t.Fatalf("expected active beta PG major to point to 20, got %d", PostgresBetaMajorVersion)
 	}
 	if PostgresDefaultMajorVersion != 18 {
 		t.Fatalf("expected default PG major to remain 18, got %d", PostgresDefaultMajorVersion)
@@ -72,11 +72,11 @@ func TestPG19ActiveLifecycleAndDefaultVersionContract(t *testing.T) {
 	if got, want := PostgresActiveMajorVersions, []int{19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("stable active versions mismatch: got %v want %v", got, want)
 	}
-	if got, want := PostgresInstallableMajorVersions, []int{19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
+	if got, want := PostgresInstallableMajorVersions, []int{20, 19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("installable versions mismatch: got %v want %v", got, want)
 	}
-	if IsBetaPGMajor(19) || IsBetaPGMajor(0) {
-		t.Fatalf("expected neither PG19 nor 0 to be treated as beta")
+	if !IsBetaPGMajor(20) || IsBetaPGMajor(19) || IsBetaPGMajor(0) {
+		t.Fatalf("expected only PG20 to be treated as beta")
 	}
 	if IsActivePGMajor(14) || IsInstallablePGMajor(14) {
 		t.Fatalf("expected PG14 to leave the active/installable lifecycle window")

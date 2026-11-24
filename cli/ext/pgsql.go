@@ -48,9 +48,9 @@ var (
 const PostgresDefaultMajorVersion = 18
 
 var (
-	// PostgresBetaMajorVersion is the current beta major accepted by opt-in
-	// build/install/config flows. Zero indicates no active beta major.
-	PostgresBetaMajorVersion = 0
+	// PostgresBetaMajorVersion is the current beta/testing major accepted by opt-in
+	// build/install/config flows (PG 20 testing/devel). Zero disables beta handling.
+	PostgresBetaMajorVersion = 20
 	// PostgresActiveMajorVersions is the stable support window used for catalog
 	// display, availability matrices, build defaults, and Pigsty configuration.
 	PostgresActiveMajorVersions = []int{19, 18, 17, 16, 15}

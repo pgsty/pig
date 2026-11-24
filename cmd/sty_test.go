@@ -659,19 +659,19 @@ func writeExecutable(path, content string) error {
 	return os.Chmod(path, 0o755)
 }
 
-func TestStyConfigureVersionSummaryOmitsInactiveBeta(t *testing.T) {
-	if got := styConfigureVersionSummary(); got != "19|18|17|16|15" {
-		t.Fatalf("styConfigureVersionSummary() = %q, want %q", got, "19|18|17|16|15")
+func TestStyConfigureVersionSummaryIncludesActiveBeta(t *testing.T) {
+	if got := styConfigureVersionSummary(); got != "19|18|17|16|15 (beta: 20)" {
+		t.Fatalf("styConfigureVersionSummary() = %q, want %q", got, "19|18|17|16|15 (beta: 20)")
 	}
-	if strings.Contains(pigstyConfCmd.Long, "beta:") {
-		t.Fatalf("pig sty conf help should omit inactive beta suffix, got:\n%s", pigstyConfCmd.Long)
+	if !strings.Contains(pigstyConfCmd.Long, "19|18|17|16|15 (beta: 20)") {
+		t.Fatalf("pig sty conf help should include active PG20 beta suffix, got:\n%s", pigstyConfCmd.Long)
 	}
 
 	oldBeta := ext.PostgresBetaMajorVersion
-	ext.PostgresBetaMajorVersion = 20
+	ext.PostgresBetaMajorVersion = 0
 	t.Cleanup(func() { ext.PostgresBetaMajorVersion = oldBeta })
-	if got := styConfigureVersionSummary(); got != "19|18|17|16|15 (beta: 20)" {
-		t.Fatalf("styConfigureVersionSummary() with beta 20 = %q", got)
+	if got := styConfigureVersionSummary(); got != "19|18|17|16|15" {
+		t.Fatalf("styConfigureVersionSummary() with beta disabled = %q", got)
 	}
 }
 

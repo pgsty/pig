@@ -192,6 +192,10 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 	assertRepo("base", "EL 7 Base", "rpm", "x86_64", []int{7}, "https://archive.kernel.org/centos-vault/7.9.2009/os/$basearch/")
 	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "x86_64", []int{9, 10}, "")
 	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "aarch64", []int{9, 10}, "")
+	assertRepo("pgdg20-beta", "PostgreSQL 20b", "rpm", "x86_64", []int{9, 10}, "https://download.postgresql.org/pub/repos/yum/testing/20/redhat/rhel-$releasever-$basearch")
+	assertRepo("pgdg20-beta", "PostgreSQL 20b", "rpm", "aarch64", []int{9, 10}, "https://download.postgresql.org/pub/repos/yum/testing/20/redhat/rhel-$releasever-$basearch")
+	assertRepo("pgdg-beta", "PGDG Beta", "deb", "x86_64", []int{12, 13, 22, 24, 26}, "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 20")
+	assertRepo("pgdg-beta", "PGDG Beta", "deb", "aarch64", []int{12, 13, 22, 24, 26}, "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 20")
 	assertRepo("mongo", "MongoDB", "rpm", "x86_64", []int{8, 9, 10}, "")
 	assertRepo("gitlab-ee", "Gitlab EE", "rpm", "x86_64", []int{8, 9, 10}, "")
 	assertRepo("gitlab-ce", "Gitlab CE", "rpm", "aarch64", []int{8, 9, 10}, "")
@@ -205,11 +209,14 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 		if slices.Contains([]string{"mysql", "redis", "kubernetes"}, r.Name) && slices.Contains(r.Releases, 7) {
 			t.Fatalf("removed optional repository %s must not advertise EL7: %+v", r.Name, r)
 		}
-		if r.Name == "pgdg19" && slices.Contains(r.Releases, 8) {
-			t.Fatalf("pgdg19 must not advertise unsupported EL8 release: %+v", r)
+		if (r.Name == "pgdg19" || r.Name == "pgdg20-beta") && slices.Contains(r.Releases, 8) {
+			t.Fatalf("%s must not advertise unsupported EL8 release: %+v", r.Name, r)
 		}
-		if r.Name == "pgdg14" || r.Name == "pgdg14-nonfree" || r.Name == "pgdg19-beta" || r.Name == "pgdg-beta" {
-			t.Fatalf("retired/beta repository %s must not remain in embedded catalog: %+v", r.Name, r)
+		if r.Name == "pgdg-beta" && slices.Contains(r.Releases, 11) {
+			t.Fatalf("pgdg-beta must not advertise unsupported Debian 11 release: %+v", r)
+		}
+		if r.Name == "pgdg14" || r.Name == "pgdg14-nonfree" || r.Name == "pgdg19-beta" {
+			t.Fatalf("retired repository %s must not remain in embedded catalog: %+v", r.Name, r)
 		}
 		if slices.Contains([]string{"pgdg15-nonfree", "pgdg16-nonfree", "pgdg17-nonfree", "pgdg18-nonfree"}, r.Name) {
 			if r.Meta["skip_if_unavailable"] != "1" || r.Meta["module_hotfixes"] != "1" {

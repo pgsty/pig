@@ -1636,7 +1636,7 @@ func TestConfigureNativeInvalidVersion(t *testing.T) {
 
 	result := ConfigureNative(ConfigureOptions{
 		PigstyHome:       tmp,
-		PGVersion:        "20",
+		PGVersion:        "21",
 		DisablePreflight: true,
 	})
 	if result == nil || result.Success {
@@ -1817,9 +1817,10 @@ func TestValidatePGVersion(t *testing.T) {
 		{input: "15", want: 15},
 		{input: "18", want: 18},
 		{input: "19", want: 19},
+		{input: "20", want: 20},
 		{input: "14", wantErr: true},
 		{input: "12", wantErr: true},
-		{input: "20", wantErr: true},
+		{input: "21", wantErr: true},
 		{input: "abc", wantErr: true},
 	}
 	for _, tt := range tests {

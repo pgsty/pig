@@ -351,8 +351,43 @@ func TestRemoveAllReposRestoresPartialBackupFailure(t *testing.T) {
 	assertRollbackFixture(t, second, "b\n")
 }
 
-func TestEmptyBetaModuleWritesNoFileAndRollsBackCleanly(t *testing.T) {
-	_, repoDir := setupAddRollbackTest(t)
+func TestBetaModuleWritesPG20OnEL9AndSkipsEmptyOnEL8(t *testing.T) {
+	// EL9 writes beta.repo containing the PG20 testing repository.
+	_, el9RepoDir := setupAddRollbackTest(t)
+	el9Res := ConfigureRepos([]string{"beta"}, AddOptions{Region: "default"})
+	if !el9Res.Success {
+		t.Fatalf("expected EL9 beta module add to succeed, got %+v", el9Res)
+	}
+	el9Data := el9Res.Data.(*RepoAddData)
+	if len(el9Data.AddedRepos) != 1 || el9Data.AddedRepos[0].Module != "beta" || !slices.Equal(el9Data.AddedRepos[0].Repos, []string{"pgdg20-beta"}) {
+		t.Fatalf("unexpected EL9 beta AddedRepos entry: %+v", el9Data.AddedRepos)
+	}
+	betaBody, err := os.ReadFile(filepath.Join(el9RepoDir, "beta.repo"))
+	if err != nil || !strings.Contains(string(betaBody), "/yum/testing/20/") {
+		t.Fatalf("expected EL9 beta.repo to contain testing/20, err=%v body=%q", err, string(betaBody))
+	}
+
+	// EL8 has no PG20 testing repository, so beta resolves to an empty module.
+	withELConfig(t, 8, "8", "8.10")
+	manager, err := NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoDir := t.TempDir()
+	manager.RepoDir = repoDir
+	manager.BackupDir = filepath.Join(repoDir, "backup")
+	manager.UpdateCmd = []string{"cache-update"}
+	origKeyPath := pigstyRPMKeyPath
+	pigstyRPMKeyPath = filepath.Join(t.TempDir(), "rpm-gpg", "RPM-GPG-KEY-pigsty")
+	t.Cleanup(func() { pigstyRPMKeyPath = origKeyPath })
+
+	origManager, origRun, origSummary, origAdd := newAddRepoManager, runAddRepoCommand, runAddRepoCommandSummary, addRepoModule
+	t.Cleanup(func() {
+		newAddRepoManager, runAddRepoCommand, runAddRepoCommandSummary, addRepoModule = origManager, origRun, origSummary, origAdd
+	})
+	newAddRepoManager = func(...string) (*Manager, error) { return manager, nil }
+	runAddRepoCommand = runRepoTestCommand
+	addRepoModule = func(manager *Manager, module string) error { return manager.AddModule(module) }
 
 	// Adding beta alone succeeds without creating a beta.repo file.
 	res := ConfigureRepos([]string{"beta"}, AddOptions{Region: "default"})
