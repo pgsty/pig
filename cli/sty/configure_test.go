@@ -40,6 +40,18 @@ func betaPGVersionLine() string {
 	return fmt.Sprintf("pg_version: %d", ext.PostgresBetaMajorVersion)
 }
 
+func withSimulatedBetaPG(t *testing.T, betaMajor int) {
+	t.Helper()
+	oldBeta := ext.PostgresBetaMajorVersion
+	oldInstallable := append([]int(nil), ext.PostgresInstallableMajorVersions...)
+	ext.PostgresBetaMajorVersion = betaMajor
+	ext.PostgresInstallableMajorVersions = append([]int{betaMajor}, ext.PostgresActiveMajorVersions...)
+	t.Cleanup(func() {
+		ext.PostgresBetaMajorVersion = oldBeta
+		ext.PostgresInstallableMajorVersions = oldInstallable
+	})
+}
+
 func TestNormalizeConfigureMode(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -314,7 +326,34 @@ func TestMutateTemplateBasic(t *testing.T) {
 	}
 }
 
+func TestMutateTemplatePG19StableDoesNotInjectBeta(t *testing.T) {
+	content := `all:
+  vars:
+    node_repo_modules: 'node,infra,pgsql'
+    repo_modules: node,infra,pgsql
+    pg_version: 18
+    pg_packages: [ pg18-main ]
+`
+	got, _, warnings, err := mutateTemplate(content, mutationOptions{
+		Mode:      "meta",
+		PGVersion: 19,
+	})
+	if err != nil {
+		t.Fatalf("mutateTemplate error: %v", err)
+	}
+	if strings.Contains(got, "beta") {
+		t.Fatalf("stable PG 19 must not inject beta repo module, got:\n%s", got)
+	}
+	if !strings.Contains(got, "pg_version: 19") || !strings.Contains(got, "pg19-main") {
+		t.Fatalf("expected pg_version 19 and pg19-main replacement, got:\n%s", got)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings for stable PG 19: %v", warnings)
+	}
+}
+
 func TestMutateTemplateBetaPGEnablesBetaRepoModule(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	content := `all:
   vars:
     node_repo_modules: 'node,infra,pgsql'
@@ -340,6 +379,7 @@ func TestMutateTemplateBetaPGEnablesBetaRepoModule(t *testing.T) {
 }
 
 func TestMutateTemplateBetaPGRepoModuleIdempotent(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	// node_repo_modules already has beta (like dedicated beta templates), repo_modules does not:
 	// the former must stay single-beta, the latter must gain beta.
 	content := fmt.Sprintf(`all:
@@ -371,6 +411,7 @@ func TestMutateTemplateBetaPGRepoModuleIdempotent(t *testing.T) {
 }
 
 func TestMutateTemplateBetaPGRepoModuleOrderVariants(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	// Module lists with non-standard order (supabase: node,pgsql,infra and
 	// build/oss: infra,node,pgsql) must still gain beta right after pgsql.
 	content := `all:
@@ -402,6 +443,7 @@ func TestMutateTemplateBetaPGRepoModuleOrderVariants(t *testing.T) {
 }
 
 func TestMutateTemplateBetaPGRepoModuleMissingWarns(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	// rich-style local-only repo modules: version rewrite still applies,
 	// but the beta module cannot be enabled and a warning must be raised.
 	content := `all:
@@ -429,6 +471,7 @@ func TestMutateTemplateBetaPGRepoModuleMissingWarns(t *testing.T) {
 }
 
 func TestMutateTemplateBetaPGRepoModuleIgnoresComments(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	// A commented-out module list must neither be rewritten nor suppress
 	// the missing-beta warning.
 	content := `all:
@@ -455,6 +498,7 @@ func TestMutateTemplateBetaPGRepoModuleIgnoresComments(t *testing.T) {
 }
 
 func TestMutateTemplateBetaPGSkipsPinnedKernelModes(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	content := `all:
   vars:
     node_repo_modules: node,infra,pgsql
@@ -481,12 +525,13 @@ func TestMutateTemplateBetaPGSkipsPinnedKernelModes(t *testing.T) {
 }
 
 func TestMutateTemplatePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	for _, tt := range []struct {
 		mode   string
 		locked int
 	}{
+		{mode: "pg19", locked: 19},
 		{mode: betaPGMode(), locked: ext.PostgresBetaMajorVersion},
-		{mode: "pg20", locked: 20},
 		{mode: "pg21", locked: 21},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
@@ -520,10 +565,11 @@ func TestMutateTemplatePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 }
 
 func TestMutateTemplateBetaSkippedOnceMajorIsStable(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	// GA tripwire: once the current beta enters the stable active window, it
 	// must no longer inject the beta repo module.
 	oldActive := ext.PostgresActiveMajorVersions
-	ext.PostgresActiveMajorVersions = []int{ext.PostgresBetaMajorVersion, 18, 17, 16, 15}
+	ext.PostgresActiveMajorVersions = []int{ext.PostgresBetaMajorVersion, 19, 18, 17, 16}
 	defer func() { ext.PostgresActiveMajorVersions = oldActive }()
 
 	content := `all:
@@ -550,6 +596,7 @@ func TestMutateTemplateBetaSkippedOnceMajorIsStable(t *testing.T) {
 }
 
 func TestMutateTemplateFixedPGMajorUsesEffectiveVersion(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	content := `all:
   vars:
     node_repo_modules: node,infra,pgsql
@@ -1451,6 +1498,7 @@ func TestConfigureNativeReportsIPCollisionAsInvalidArgument(t *testing.T) {
 }
 
 func TestConfigureNativeBetaPGSuggestsDedicatedTemplate(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	tmp := t.TempDir()
 	confDir := filepath.Join(tmp, "conf")
 	if err := os.MkdirAll(confDir, 0755); err != nil {
@@ -1510,6 +1558,7 @@ func TestConfigureNativeBetaPGSuggestsDedicatedTemplate(t *testing.T) {
 }
 
 func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	tmp := t.TempDir()
 	confDir := filepath.Join(tmp, "conf")
 	if err := os.MkdirAll(confDir, 0755); err != nil {
@@ -1757,11 +1806,12 @@ func TestValidatePGVersion(t *testing.T) {
 		wantErr bool
 	}{
 		{input: "", want: 0},
-		{input: "14", want: 14},
+		{input: "15", want: 15},
 		{input: "18", want: 18},
-		{input: betaPGMajorString(), want: ext.PostgresBetaMajorVersion},
+		{input: "19", want: 19},
+		{input: "14", wantErr: true},
 		{input: "12", wantErr: true},
-		{input: fmt.Sprintf("%d", ext.PostgresBetaMajorVersion+1), wantErr: true},
+		{input: "20", wantErr: true},
 		{input: "abc", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -1778,6 +1828,11 @@ func TestValidatePGVersion(t *testing.T) {
 		if got != tt.want {
 			t.Fatalf("version mismatch for %q: got=%d want=%d", tt.input, got, tt.want)
 		}
+	}
+
+	withSimulatedBetaPG(t, 20)
+	if got, err := validatePGVersion("20"); err != nil || got != 20 {
+		t.Fatalf("simulated beta version 20 failed: got=%d err=%v", got, err)
 	}
 }
 
@@ -1930,5 +1985,35 @@ func TestMutateTemplateDocumentWarnsWhenSingleIPHasNoPlaceholder(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("single discarded --ip produced no warning: %v", result.Warnings)
+	}
+}
+
+func TestConfigureOSPGWarningEL8PG19(t *testing.T) {
+	oldGOOS := goosFn
+	oldOSCode := config.OSCode
+	t.Cleanup(func() {
+		goosFn = oldGOOS
+		config.OSCode = oldOSCode
+	})
+
+	goosFn = func() string { return "linux" }
+	config.OSCode = "el8"
+
+	if got := configureOSPGWarning(19); got == "" || !strings.Contains(got, "el8") || !strings.Contains(got, "15,16,17,18") {
+		t.Fatalf("el8 configureOSPGWarning(19) = %q, want EL8 PG19 warning", got)
+	}
+	if got := configureOSPGWarning(18); got != "" {
+		t.Fatalf("el8 configureOSPGWarning(18) = %q, want empty", got)
+	}
+
+	config.OSCode = "el9"
+	if got := configureOSPGWarning(19); got != "" {
+		t.Fatalf("el9 configureOSPGWarning(19) = %q, want empty", got)
+	}
+
+	goosFn = func() string { return "darwin" }
+	config.OSCode = "el8"
+	if got := configureOSPGWarning(19); got != "" {
+		t.Fatalf("darwin configureOSPGWarning(19) = %q, want empty", got)
 	}
 }

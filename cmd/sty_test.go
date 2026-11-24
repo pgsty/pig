@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
+	"pig/cli/ext"
 	stycli "pig/cli/sty"
 	"pig/internal/config"
 	"strings"
@@ -654,6 +655,22 @@ func writeExecutable(path, content string) error {
 		return err
 	}
 	return os.Chmod(path, 0o755)
+}
+
+func TestStyConfigureVersionSummaryOmitsInactiveBeta(t *testing.T) {
+	if got := styConfigureVersionSummary(); got != "19|18|17|16|15" {
+		t.Fatalf("styConfigureVersionSummary() = %q, want %q", got, "19|18|17|16|15")
+	}
+	if strings.Contains(pigstyConfCmd.Long, "beta:") {
+		t.Fatalf("pig sty conf help should omit inactive beta suffix, got:\n%s", pigstyConfCmd.Long)
+	}
+
+	oldBeta := ext.PostgresBetaMajorVersion
+	ext.PostgresBetaMajorVersion = 20
+	t.Cleanup(func() { ext.PostgresBetaMajorVersion = oldBeta })
+	if got := styConfigureVersionSummary(); got != "19|18|17|16|15 (beta: 20)" {
+		t.Fatalf("styConfigureVersionSummary() with beta 20 = %q", got)
+	}
 }
 
 func saveStyConfState(t *testing.T) func() {

@@ -78,6 +78,14 @@ and controller-side Grafana dashboards.
   pig sty deploy               # run the deploy.yml playbook`,
 }
 
+func styConfigureVersionSummary() string {
+	active := strings.Join(ext.PostgresActiveVersionStrings(), "|")
+	if ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) {
+		return fmt.Sprintf("%s (beta: %d)", active, ext.PostgresBetaMajorVersion)
+	}
+	return active
+}
+
 var styConfigureLong = fmt.Sprintf(`Configure Pigsty through the native Inventory workflow.
 
 MODE is equivalent to --conf MODE. Specify the mode either positionally or with
@@ -85,14 +93,14 @@ MODE is equivalent to --conf MODE. Specify the mode either positionally or with
 and build/ in that order. Relative paths such as ha/full select that template
 directly. The conf/ prefix and .yml suffix are optional.
 
-PostgreSQL major versions: %s (beta: %d). --skip uses the placeholder primary
+PostgreSQL major versions: %s. --skip uses the placeholder primary
 IP and skips the admin SSH/sudo preflight; it cannot be combined with --ip.
 The --ip flag accepts up to %d comma-separated IPv4 addresses, replacing
 10.10.10.10 through 10.10.10.19 in order. --domain replaces the exact i.pigsty
 placeholder.
 
 See https://pigsty.io/docs/setup/install/#configure for details.
-`, strings.Join(ext.PostgresActiveVersionStrings(), "|"), ext.PostgresBetaMajorVersion, stycli.MaxConfigureIPs)
+`, styConfigureVersionSummary(), stycli.MaxConfigureIPs)
 
 const styConfigureExample = `
   pig sty conf                       # native Go configure path (default)

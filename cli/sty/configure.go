@@ -370,6 +370,13 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		return output.Fail(output.CodeStyConfigureFailed, err.Error())
 	}
 	warnings = append(warnings, mutationResult.Warnings...)
+	effectivePG := mutationResult.EffectivePGVersion
+	if effectivePG == 0 {
+		effectivePG = pgVer
+	}
+	if warning := configureOSPGWarning(effectivePG); warning != "" {
+		warnings = append(warnings, warning)
+	}
 	candidate := mutationResult.Document
 	validationWarnings, failure := validateConfigureCandidate(candidate, opts.DisablePreflight)
 	if failure != nil {
@@ -454,6 +461,18 @@ func configureBetaWarning(home, mode string, pgVersion int) string {
 		return fmt.Sprintf("PG%d is a beta major, consider the dedicated template: pig sty conf -c %s", pgVersion, betaMode)
 	}
 	return fmt.Sprintf("PG%d is a beta major, template conf/%s.yml is not tuned for it", pgVersion, mode)
+}
+
+func configureOSPGWarning(pgVersion int) string {
+	if pgVersion <= 0 || goosFn() != "linux" {
+		return ""
+	}
+	osCode := strings.TrimSpace(config.OSCode)
+	if osCode == "" || ext.SupportsOSPG(osCode, pgVersion) {
+		return ""
+	}
+	return fmt.Sprintf("PostgreSQL %d packages are not available on local OS %s (supported: %s); ignore this warning if configuring remote targets on another OS",
+		pgVersion, osCode, ext.PostgresInstallableVersionStringForOS(osCode))
 }
 
 func configureCPUCount(requested int) int {
