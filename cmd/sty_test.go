@@ -564,6 +564,7 @@ func TestStyConfMirrorFlagSetsRegionChina(t *testing.T) {
 		t.Fatalf("write template: %v", err)
 	}
 
+	t.Setenv("PATH", t.TempDir())
 	config.PigstyHome = home
 	pigstyConfName = "meta"
 	pigstyConfRegion = "europe"
@@ -616,6 +617,7 @@ func TestStyConfTemplateShorthandUsesNativeRoute(t *testing.T) {
 		t.Fatalf("write configure script: %v", err)
 	}
 
+	t.Setenv("PATH", t.TempDir())
 	config.PigstyHome = home
 	pigstyConfName = ""
 	pigstyConfDomain = "infra.example.com"

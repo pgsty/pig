@@ -12,9 +12,36 @@ import (
 	"pig/internal/output"
 )
 
+// removalSafetyBin caches the inert recorder directory for the duration of a
+// top-level safety test so subtests reuse the same static script files without
+// rewriting them dozens of times.
+var removalSafetyBin string
+
+func createRemovalSafetyBinDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := `#!/bin/sh
+{
+  printf '%s' "${0##*/}"
+  printf '\t%s' "$@"
+  printf '\n'
+} >> "$PIG_TEST_REMOVAL_CALLS"
+case "${0##*/}" in sudo) exit 99;; esac
+`
+	for _, name := range []string{"apt-get", "dnf", "yum", "sudo"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 // These tests change catalog/config globals and PATH; do not run them in parallel.
 func removalSafetyPlatforms(t *testing.T, test func(*testing.T)) {
 	t.Helper()
+	oldBin := removalSafetyBin
+	removalSafetyBin = createRemovalSafetyBinDir(t)
+	t.Cleanup(func() { removalSafetyBin = oldBin })
 	for _, platform := range []struct{ distro, version, code string }{
 		{config.DistroDEB, "12", "d12"},
 		{config.DistroEL, "9", "el9"},
@@ -32,22 +59,12 @@ func removalSafetyPlatforms(t *testing.T, test func(*testing.T)) {
 // forward to a host package manager. Scripts use /bin/sh and shell builtins.
 func removalSafetyRecorder(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	calls := filepath.Join(dir, "calls")
-	script := `#!/bin/sh
-{
-  printf '%s' "${0##*/}"
-  printf '\t%s' "$@"
-  printf '\n'
-} >> "$PIG_TEST_REMOVAL_CALLS"
-case "${0##*/}" in sudo) exit 99;; esac
-`
-	for _, name := range []string{"apt-get", "dnf", "yum", "sudo"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
-			t.Fatal(err)
-		}
+	bin := removalSafetyBin
+	if bin == "" {
+		bin = createRemovalSafetyBinDir(t)
 	}
-	t.Setenv("PATH", dir)
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("PATH", bin)
 	t.Setenv("PIG_NO_SUDO", "1")
 	t.Setenv("PIG_TEST_REMOVAL_CALLS", calls)
 	return calls

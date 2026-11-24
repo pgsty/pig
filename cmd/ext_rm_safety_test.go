@@ -67,20 +67,25 @@ func TestExtRmSafetyCommandProcess(t *testing.T) {
 	os.Exit(0) // Do not append the Go test runner's PASS line to command stdout.
 }
 
-func runExtRmSafetyCommand(t *testing.T, distro string, args ...string) (string, string, int) {
+func newExtRmSafetyFakeBin(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
+	bin := filepath.Join(t.TempDir(), "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	calls := filepath.Join(dir, "package-manager-calls")
 	script := []byte("#!/bin/sh\nprintf '%s\\n' \"$0 $*\" >> \"$PIG_TEST_EXT_RM_CALLS\"\nexit 99\n")
 	for _, name := range []string{"apt", "apt-get", "dnf", "yum", "sudo", "rpm", "dpkg"} {
 		if err := os.WriteFile(filepath.Join(bin, name), script, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return bin
+}
+
+func runExtRmSafetyCommand(t *testing.T, bin, distro string, args ...string) (string, string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "package-manager-calls")
 	raw, err := json.Marshal(extRmSafetyInvocation{Distro: distro, Dir: dir, Args: args})
 	if err != nil {
 		t.Fatal(err)
@@ -130,13 +135,13 @@ func decodeExtRmSafetyOutput(t *testing.T, format, stdout string, value any) {
 	}
 }
 
-func assertExtRmSafetyBlocked(t *testing.T, distro, format string, plan bool, args []string, want ...string) {
+func assertExtRmSafetyBlocked(t *testing.T, bin, distro, format string, plan bool, args []string, want ...string) {
 	t.Helper()
 	command := append([]string{"ext", "rm", "-o", format}, args...)
 	if plan {
 		command = append(command, "--plan")
 	}
-	stdout, stderr, exitCode := runExtRmSafetyCommand(t, distro, command...)
+	stdout, stderr, exitCode := runExtRmSafetyCommand(t, bin, distro, command...)
 	if exitCode != 2 {
 		t.Fatalf("exit=%d, want 2; stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
@@ -182,6 +187,7 @@ func assertExtRmSafetyBlocked(t *testing.T, distro, format string, plan bool, ar
 }
 
 func TestExtRmSafetyBlocked(t *testing.T) {
+	bin := newExtRmSafetyFakeBin(t)
 	for _, distro := range []string{config.DistroDEB, config.DistroEL} {
 		pkg, alias := "postgresql-18", "pg18-server"
 		if distro == config.DistroEL {
@@ -191,11 +197,12 @@ func TestExtRmSafetyBlocked(t *testing.T) {
 			for _, plan := range []bool{false, true} {
 				for _, yes := range []string{"", "-y", "--yes"} {
 					t.Run(fmt.Sprintf("%s/%s/plan=%t/yes=%s", distro, format, plan, yes), func(t *testing.T) {
+						t.Parallel()
 						args := []string{"pg_trgm", "-v", "18"}
 						if yes != "" {
 							args = append(args, yes)
 						}
-						assertExtRmSafetyBlocked(t, distro, format, plan, args, "pg_trgm", pkg, alias)
+						assertExtRmSafetyBlocked(t, bin, distro, format, plan, args, "pg_trgm", pkg, alias)
 					})
 				}
 			}
@@ -204,6 +211,7 @@ func TestExtRmSafetyBlocked(t *testing.T) {
 }
 
 func TestExtRmSafetyProtectedOperands(t *testing.T) {
+	bin := newExtRmSafetyFakeBin(t)
 	for _, distro := range []string{config.DistroDEB, config.DistroEL} {
 		for _, test := range []struct {
 			name string
@@ -218,8 +226,9 @@ func TestExtRmSafetyProtectedOperands(t *testing.T) {
 		} {
 			for _, plan := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/plan=%t", distro, test.name, plan), func(t *testing.T) {
+					t.Parallel()
 					args := append(append([]string{}, test.args...), "-y")
-					assertExtRmSafetyBlocked(t, distro, "json", plan, args, test.want...)
+					assertExtRmSafetyBlocked(t, bin, distro, "json", plan, args, test.want...)
 				})
 			}
 		}
@@ -227,6 +236,7 @@ func TestExtRmSafetyProtectedOperands(t *testing.T) {
 }
 
 func TestExtRmSafetyDebianContribAlias(t *testing.T) {
+	bin := newExtRmSafetyFakeBin(t)
 	for _, operands := range [][]string{
 		{"pg18-contrib"},
 		{"pg18-contrib", "vector"},
@@ -235,8 +245,9 @@ func TestExtRmSafetyDebianContribAlias(t *testing.T) {
 		for _, format := range []string{"text", "json", "yaml"} {
 			for _, plan := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/plan=%t", strings.Join(operands, "+"), format, plan), func(t *testing.T) {
+					t.Parallel()
 					args := append(append([]string{}, operands...), "-v", "18", "-y")
-					assertExtRmSafetyBlocked(t, config.DistroDEB, format, plan, args, "pg18-contrib")
+					assertExtRmSafetyBlocked(t, bin, config.DistroDEB, format, plan, args, "pg18-contrib")
 				})
 			}
 		}
@@ -244,6 +255,7 @@ func TestExtRmSafetyDebianContribAlias(t *testing.T) {
 }
 
 func TestExtRmSafetyExplicitAliasPlans(t *testing.T) {
+	bin := newExtRmSafetyFakeBin(t)
 	for _, test := range []struct {
 		name     string
 		distro   string
@@ -258,8 +270,9 @@ func TestExtRmSafetyExplicitAliasPlans(t *testing.T) {
 	} {
 		for _, format := range []string{"text", "json", "yaml"} {
 			t.Run(test.name+"/"+format, func(t *testing.T) {
+				t.Parallel()
 				args := append([]string{"ext", "rm", "--plan", "-o", format}, test.args...)
-				stdout, stderr, exitCode := runExtRmSafetyCommand(t, test.distro, args...)
+				stdout, stderr, exitCode := runExtRmSafetyCommand(t, bin, test.distro, args...)
 				if exitCode != 0 || stderr != "" {
 					t.Fatalf("exit=%d; stdout=%s stderr=%s", exitCode, stdout, stderr)
 				}
@@ -302,7 +315,7 @@ func TestExtRmSafetyExplicitAliasPlans(t *testing.T) {
 }
 
 func TestExtRmSafetyHelp(t *testing.T) {
-	stdout, stderr, exitCode := runExtRmSafetyCommand(t, config.DistroEL, "ext", "rm", "--help")
+	stdout, stderr, exitCode := runExtRmSafetyCommand(t, newExtRmSafetyFakeBin(t), config.DistroEL, "ext", "rm", "--help")
 	if exitCode != 0 || stderr != "" {
 		t.Fatalf("help exit=%d; stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}

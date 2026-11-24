@@ -110,6 +110,7 @@ func TestEarlyOutputParseErrors(t *testing.T) {
 			} {
 				args := append(append([]string{}, flags...), invalid...)
 				t.Run(strings.Join(args, " "), func(t *testing.T) {
+					t.Parallel()
 					raw, err := json.Marshal(args)
 					if err != nil {
 						t.Fatal(err)

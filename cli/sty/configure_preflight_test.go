@@ -137,6 +137,7 @@ func TestCheckAdminWarningsSkipNoCommandRun(t *testing.T) {
 }
 
 func TestConfigureNativeCarriesSSHPort(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	restore := savePreflightHooks()
 	defer restore()
 
@@ -299,6 +300,7 @@ func TestConfigureIPPromptUsesLegacyColors(t *testing.T) {
 }
 
 func TestConfigureNativePrintsKnownValuesBeforeIPPrompt(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	restore := savePreflightHooks()
 	defer restore()
 	t.Setenv("PIG_NON_INTERACTIVE", "")

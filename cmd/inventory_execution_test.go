@@ -27,6 +27,7 @@ func TestInventoryCommandSources(t *testing.T) {
 	for _, family := range []string{"deploy", "do"} {
 		for _, source := range []string{"absolute", "relative", "tilde", "environment", "config", "default", "ansible-config", "dynamic", "directory", "missing", "missing-env", "missing-config", "missing-default"} {
 			t.Run(family+"/"+source, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				root, _ = filepath.EvalSymlinks(root)
 				home, caller, bin := filepath.Join(root, "home"), filepath.Join(root, "caller"), filepath.Join(root, "bin")

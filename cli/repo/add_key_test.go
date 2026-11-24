@@ -367,7 +367,7 @@ func TestConfigureReposMissingExplicitCustomKeyFailsBeforeMutation(t *testing.T)
 					t.Fatal("explicit key failure reached backup/cache update")
 					return nil
 				}
-				result := ConfigureRepos([]string{"infra"}, AddOptions{Remove: remove, Update: true})
+				result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default", Remove: remove, Update: true})
 				if result.Success || !strings.Contains(result.Message, "explicitly configures a signing key") {
 					t.Fatalf("missing custom key was accepted: %+v", result)
 				}
@@ -386,7 +386,7 @@ func TestConfigureReposMissingExplicitCustomKeyFailsBeforeMutation(t *testing.T)
 
 func TestConfigureReposFallbackPreservesExistingAPTReference(t *testing.T) {
 	manager, keyPath := setupAddKeyTest(t, config.DistroDEB, "d12", "aarch64")
-	result := ConfigureRepos([]string{"infra"}, AddOptions{})
+	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
 	if !result.Success {
 		t.Fatal(result)
 	}
@@ -404,7 +404,7 @@ func TestConfigureReposFallbackPreservesExistingAPTReference(t *testing.T) {
 	fresh.RepoDir = manager.RepoDir
 	newAddRepoManager = func(...string) (*Manager, error) { return fresh, nil }
 	putPigstyKey = func(string, []byte, os.FileMode) error { return os.ErrPermission }
-	result = ConfigureRepos([]string{"pigsty"}, AddOptions{})
+	result = ConfigureRepos([]string{"pigsty"}, AddOptions{Region: "default"})
 	if !result.Success || len(result.Data.(*RepoAddData).Warnings) != 1 {
 		t.Fatalf("fallback failed: %+v", result)
 	}
@@ -427,7 +427,7 @@ func TestConfigureReposFallbackDoesNotDowngradeExplicitCustomKey(t *testing.T) {
 	manager.Map["pigsty-infra"].Meta["trusted"] = "no"
 	before := maps.Clone(manager.Map["pigsty-infra"].Meta)
 	putPigstyKey = func(string, []byte, os.FileMode) error { return os.ErrPermission }
-	result := ConfigureRepos([]string{"pigsty"}, AddOptions{})
+	result := ConfigureRepos([]string{"pigsty"}, AddOptions{Region: "default"})
 	if !result.Success || len(result.Data.(*RepoAddData).Warnings) != 1 {
 		t.Fatalf("unrelated default key failure blocked custom key: %+v", result)
 	}

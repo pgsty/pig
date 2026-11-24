@@ -1158,6 +1158,7 @@ func pigstyConfTestRoot(t *testing.T) string {
 }
 
 func TestConfigureNativeEndToEndAbsoluteOutput(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	tmp := t.TempDir()
 	confDir := filepath.Join(tmp, "conf")
 	if err := os.MkdirAll(confDir, 0755); err != nil {
@@ -1212,6 +1213,7 @@ func TestConfigureNativeEndToEndAbsoluteOutput(t *testing.T) {
 }
 
 func TestConfigureNativeMultipleIPsAndDomain(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	tmp := t.TempDir()
 	confDir := filepath.Join(tmp, "conf")
 	if err := os.MkdirAll(confDir, 0755); err != nil {
@@ -1301,6 +1303,7 @@ func TestConfigureNativeMultipleIPsAndDomain(t *testing.T) {
 
 func TestConfigureNativeReportsAppliedAndDiscardedIPs(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
+	t.Setenv("PATH", t.TempDir())
 	tmp := t.TempDir()
 	confDir := filepath.Join(tmp, "conf")
 	if err := os.MkdirAll(confDir, 0755); err != nil {
@@ -1376,11 +1379,13 @@ func TestConfigureNativeOutputUsesPrivateFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(tmp, "generated.yml")
+	t.Setenv("PATH", t.TempDir())
 	locale := false
 	result := ConfigureNative(ConfigureOptions{
 		PigstyHome:       tmp,
 		Mode:             "meta",
 		PrimaryIP:        "192.168.0.10",
+		Region:           "default",
 		OutputFile:       outPath,
 		Generate:         true,
 		LocaleAvailable:  &locale,
@@ -1430,10 +1435,12 @@ func TestConfigureNativeRejectsTemplateAsOutput(t *testing.T) {
 			if err := os.WriteFile(templatePath, original, 0644); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("PATH", t.TempDir())
 			locale := false
 			result := ConfigureNative(ConfigureOptions{
 				PigstyHome:       home,
 				Mode:             "meta",
+				Region:           "default",
 				OutputFile:       test.outputFile(t, home, templatePath),
 				Skip:             true,
 				LocaleAvailable:  &locale,
@@ -1519,11 +1526,13 @@ func TestConfigureNativeBetaPGSuggestsDedicatedTemplate(t *testing.T) {
 	}
 
 	outPath := filepath.Join(tmp, "out.yml")
+	t.Setenv("PATH", t.TempDir())
 	locale := false
 	result := ConfigureNative(ConfigureOptions{
 		PigstyHome:       tmp,
 		Mode:             "meta",
 		PrimaryIP:        "192.168.0.10",
+		Region:           "default",
 		PGVersion:        betaPGMajorString(),
 		OutputFile:       outPath,
 		NonInteractive:   true,
@@ -1577,6 +1586,7 @@ func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 	}
 
 	outPath := filepath.Join(tmp, "out.yml")
+	t.Setenv("PATH", t.TempDir())
 	locale := false
 	result := ConfigureNative(ConfigureOptions{
 		PigstyHome:       tmp,
@@ -1669,8 +1679,9 @@ func TestConfigureNativeValidationFailureDoesNotOverwriteOutput(t *testing.T) {
 	if err := os.WriteFile(outPath, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", t.TempDir())
 	result := ConfigureNative(ConfigureOptions{
-		PigstyHome: tmp, Mode: "meta", PrimaryIP: defaultPrimaryIP,
+		PigstyHome: tmp, Mode: "meta", PrimaryIP: defaultPrimaryIP, Region: "default",
 		OutputFile: outPath, DisablePreflight: true,
 	})
 	if result == nil || result.Success {

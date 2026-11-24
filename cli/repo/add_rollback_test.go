@@ -50,7 +50,7 @@ func TestAddReposQuietUsesSummaryRunnerForCacheUpdate(t *testing.T) {
 		return nil
 	}
 
-	result := AddReposWithOptions([]string{"node"}, AddOptions{Update: true, Quiet: true})
+	result := AddReposWithOptions([]string{"node"}, AddOptions{Region: "default", Update: true, Quiet: true})
 	if !result.Success || len(call) != 1 || call[0] != "cache-update" {
 		t.Fatalf("quiet cache update result = %+v call=%v", result, call)
 	}
@@ -203,7 +203,7 @@ func TestReplaceReposRollsBackAfterCacheFailure(t *testing.T) {
 		}
 		return runRepoTestCommand(args)
 	}
-	result := AddReposWithOptions([]string{"node", "pigsty"}, AddOptions{Remove: true, Update: true})
+	result := AddReposWithOptions([]string{"node", "pigsty"}, AddOptions{Region: "default", Remove: true, Update: true})
 	if result.Success || result.Code != output.CodeRepoCacheUpdateFailed {
 		t.Fatalf("cache failure result = %+v", result)
 	}
@@ -256,7 +256,7 @@ func TestReplaceReposRollsBackAfterModuleFailure(t *testing.T) {
 		return got.AddModule(module)
 	}
 
-	result := AddReposWithOptions([]string{"node", "pigsty"}, AddOptions{Remove: true, Update: true})
+	result := AddReposWithOptions([]string{"node", "pigsty"}, AddOptions{Region: "default", Remove: true, Update: true})
 	if result.Success || result.Code != output.CodeRepoAddFailed {
 		t.Fatalf("module failure result = %+v", result)
 	}
@@ -286,7 +286,7 @@ func TestReplaceReposRestoresPartialBackupFailure(t *testing.T) {
 		return runRepoTestCommand(args)
 	}
 
-	result := AddReposWithOptions([]string{"node"}, AddOptions{Remove: true})
+	result := AddReposWithOptions([]string{"node"}, AddOptions{Region: "default", Remove: true})
 	if result.Success || result.Code != output.CodeRepoBackupFailed {
 		t.Fatalf("partial backup result = %+v", result)
 	}
@@ -311,7 +311,7 @@ func TestReplaceReposReportsIncompleteRollback(t *testing.T) {
 		return runRepoTestCommand(args)
 	}
 
-	result := AddReposWithOptions([]string{"node", "pigsty"}, AddOptions{Remove: true, Update: true})
+	result := AddReposWithOptions([]string{"node", "pigsty"}, AddOptions{Region: "default", Remove: true, Update: true})
 	data := result.Data.(*RepoAddData)
 	if result.Success || data.RollbackInfo == nil || data.RollbackInfo.Success {
 		t.Fatalf("incomplete rollback result = %+v data=%+v", result, data)
