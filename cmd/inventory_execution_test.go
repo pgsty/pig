@@ -108,7 +108,7 @@ func TestInventoryCommandSources(t *testing.T) {
 				raw, _ := json.Marshal(args)
 				child := exec.Command(os.Args[0], "-test.run=^TestInventoryCommandSources$")
 				child.Dir = caller
-				child.Env = append(os.Environ(), "HOME="+home, "PIGSTY_HOME=", "PIGSTY_INVENTORY="+envInventory, "PIGSTY_CONFIG=", "ANSIBLE_INVENTORY=/wrong/default", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "PIG_TEST_INVENTORY_COMMAND="+string(raw), "PIG_TEST_INVENTORY_CAPTURE="+capture)
+				child.Env = cleanSubprocessEnv(t, "HOME="+home, "PIGSTY_HOME=", "PIGSTY_INVENTORY="+envInventory, "PIGSTY_CONFIG=", "ANSIBLE_INVENTORY=/wrong/default", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "PIG_TEST_INVENTORY_COMMAND="+string(raw), "PIG_TEST_INVENTORY_CAPTURE="+capture)
 				out, err := child.CombinedOutput()
 				data, readErr := os.ReadFile(capture)
 				reject := strings.HasPrefix(source, "missing") || (family == "deploy" && source == "directory")

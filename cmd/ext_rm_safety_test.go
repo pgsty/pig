@@ -92,7 +92,7 @@ func runExtRmSafetyCommand(t *testing.T, bin, distro string, args ...string) (st
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestExtRmSafetyCommandProcess$")
 	child.Dir = dir
-	child.Env = append(os.Environ(),
+	child.Env = cleanSubprocessEnv(t,
 		extRmSafetyProcessEnv+"="+string(raw),
 		"PATH="+bin,
 		"PIG_TEST_EXT_RM_CALLS="+calls,

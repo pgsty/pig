@@ -74,6 +74,27 @@ func TestOutputHelpOrderingRespectsBoundaries(t *testing.T) {
 	}
 }
 
+// cleanSubprocessEnv isolates GOCOVERDIR per parallel subprocess when running
+// under `go test -cover` so concurrent child exits do not race on covmeta files
+// or emit GOCOVERDIR warnings on stderr.
+func cleanSubprocessEnv(t *testing.T, extra ...string) []string {
+	t.Helper()
+	base := os.Environ()
+	env := make([]string, 0, len(base)+len(extra)+1)
+	hasCoverDir := false
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "GOCOVERDIR=") {
+			hasCoverDir = true
+			continue
+		}
+		env = append(env, kv)
+	}
+	if hasCoverDir {
+		env = append(env, "GOCOVERDIR="+t.TempDir())
+	}
+	return append(env, extra...)
+}
+
 // Exercise Execute itself in a child process to verify the OS exit code and both
 // streams. Parsing must fail before any configuration or operational work.
 func TestEarlyOutputParseErrors(t *testing.T) {
@@ -116,7 +137,7 @@ func TestEarlyOutputParseErrors(t *testing.T) {
 						t.Fatal(err)
 					}
 					child := exec.Command(os.Args[0], "-test.run=^TestEarlyOutputParseErrors$")
-					child.Env = append(os.Environ(), env+"="+string(raw))
+					child.Env = cleanSubprocessEnv(t, env+"="+string(raw))
 					var stdout, stderr bytes.Buffer
 					child.Stdout, child.Stderr = &stdout, &stderr
 					var exitErr *exec.ExitError
