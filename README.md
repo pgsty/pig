@@ -357,8 +357,8 @@ Name                  Status     Version  Cate  Flags   License            Repo 
 citus                 available  14.3.0   OLAP  -dsl--  AGPL-3.0-only      PIGSTY   16-18  postgresql-18-citus           Distributed PostgreSQL as an extension
 citus_columnar        available  14.3.0   OLAP  -ds---  AGPL-3.0-only      PIGSTY   16-18  postgresql-18-citus           Citus columnar storage engine
 columnar              not_avail  1.1.2    OLAP  -ds---  AGPL-3.0           PIGSTY   15-16  postgresql-18-hydra           Hydra Columnar extension
-pg_duckdb             available  1.2.1    OLAP  -dsl--  MIT                PIGSTY   15-19  postgresql-18-pg-duckdb       DuckDB Embedded in Postgres
-pg_mooncake           available  0.3.0    OLAP  -dsl--  MIT                PIGSTY   15-18  postgresql-18-pg-mooncake     Columnstore Table in Postgres
+pg_duckdb             available  1.2.2    OLAP  -dsl--  MIT                PIGSTY   15-19  postgresql-18-pg-duckdb       DuckDB Embedded in Postgres
+pg_mooncake           available  0.3.4    OLAP  -dsl--  MIT                PIGSTY   15-19  postgresql-18-pg-mooncake     Columnstore Table in Postgres
 storage_engine        available  2.4.0    OLAP  -dsl--  AGPL-3.0           PIGSTY   15-19  postgresql-18-storage-engine  colcompress and rowcompress Table Access Methods with vectorized
 pg_clickhouse         available  0.11     OLAP  -ds--r  Apache-2.0         PIGSTY   15-19  postgresql-18-clickhouse      Interfaces to query ClickHouse databases from PostgreSQL
 duckdb_fdw            available  2.0.2    OLAP  -ds--r  MIT                PIGSTY   15-19  postgresql-18-duckdb-fdw      DuckDB Foreign Data Wrapper
@@ -379,7 +379,7 @@ pg_lake_iceberg       available  3.7      OLAP  -ds---  Apache-2.0         PIGST
 pg_lake_table         available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Data lake tables and Iceberg tables
 pg_lake_copy          available  3.7      OLAP  -dsl--  Apache-2.0         PIGSTY   16-19  postgresql-18-pg-lake         Copy to/from data lake files
 pg_table_range        available  0.1.2    OLAP  -ds---  MIT                PIGSTY   16-19  postgresql-18-pg-table-range  Planning-time partition pruning by per-partition data ranges
-pg_improv             available  0.14.0   OLAP  -ds---  Apache-2.0 OR MIT  PIGSTY   15-19  postgresql-18-pg-improv       Incremental multidimensional models and formula functions over PostgreSQL
+pg_improv             available  0.15.0   OLAP  -ds---  Apache-2.0 OR MIT  PIGSTY   15-19  postgresql-18-pg-improv       Incremental multidimensional models and formula functions over PostgreSQL
 tablefunc             available  1.0      OLAP  -ds-tr  PostgreSQL         CONTRIB  15-19  postgresql-18                 functions that manipulate whole tables, including crosstab
 
 (27 Rows)
@@ -405,8 +405,8 @@ Extension Availability on u24.aarch64 : https://pigsty.io/ext/os/u24.aarch64
 Showing 457 packages with 627 extensions  (green = PIGSTY, blue = PGDG)
 
 Pkg                     19          18          17          16          15
-timescaledb                         2.32.1      2.32.1      2.32.1      2.28.3
-timescaledb_toolkit                 1.27.0      1.27.0      1.27.0      1.27.0
+timescaledb             -           2.32.1      2.32.1      2.32.1      2.28.3
+timescaledb_toolkit     1.28.0      1.28.0      1.28.0      1.28.0      1.27.0
 pg_timeseries           0.2.1       0.2.1       0.2.1       0.2.1       0.2.1
 periods                             1.2.3       1.2.3       1.2.3       1.2.3
 temporal_tables         1.2.2       1.2.2       1.2.2       1.2.2       1.2.2
@@ -414,16 +414,16 @@ emaj                    5.0.1       5.0.1       5.0.1       5.0.1       5.0.1
 table_version           1.11.1      1.11.1      1.11.1      1.11.1      1.11.1
 pg_cron                 1.6.8       1.6.8       1.6.8       1.6.8       1.6.8
 pg_task                 3.0.0       3.0.0       3.0.0       3.0.0       3.0.0
-pg_later                            0.4.0       0.4.0       0.4.0       0.4.0
+pg_later                0.4.0       0.4.0       0.4.0       0.4.0       0.4.0
 pg_dispatch             0.1.5       0.1.5       0.1.5       0.1.5       0.1.5
 pg_background           2.0.5       2.0.5       2.0.5       2.0.5       2.0.5
-pg_when                             0.1.10      0.1.10      0.1.10      0.1.10
-edtf_postgres           1.3.2       1.3.2       1.3.2       1.3.2       1.3.2
-pg_stl                  1.0.0       1.0.0       1.0.0       -           -
+pg_when                 0.1.11      0.1.11      0.1.11      0.1.11      0.1.11
+edtf_postgres           1.3.5       1.3.5       1.3.5       1.3.5       1.3.5
+pg_stl                  1.0.0       1.0.0       1.0.0       1.0.0       -
 cron_utils              0.1.0       0.1.0       0.1.0       0.1.0       0.1.0
 postgis                 3.7.0       3.7.0       3.7.0       3.7.0       3.7.0
-pgrouting               4.0.1       4.0.1       4.0.1       4.0.1       4.0.1
-pointcloud              1.2.5       1.2.5       1.2.5       1.2.5       1.2.5
+pgrouting               4.0.2       4.0.2       4.0.2       4.0.2       4.0.2
+pointcloud                          1.2.5       1.2.5       1.2.5       1.2.5
 ...
 
 ```
