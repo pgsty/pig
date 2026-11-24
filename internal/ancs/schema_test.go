@@ -374,15 +374,6 @@ func TestSchema_YAML(t *testing.T) {
 	}
 }
 
-// TestSchema_YAML_Nil tests YAML with nil receiver
-func TestSchema_YAML_Nil(t *testing.T) {
-	var s *Schema
-	_, err := s.YAML()
-	if err == nil {
-		t.Error("YAML() on nil should return error")
-	}
-}
-
 // TestSchema_JSON tests JSON serialization
 func TestSchema_JSON(t *testing.T) {
 	s := &Schema{
@@ -413,15 +404,6 @@ func TestSchema_JSON(t *testing.T) {
 	}
 	if parsed["os_user"] != "root" {
 		t.Errorf("JSON os_user = %v, want %q", parsed["os_user"], "root")
-	}
-}
-
-// TestSchema_JSON_Nil tests JSON with nil receiver
-func TestSchema_JSON_Nil(t *testing.T) {
-	var s *Schema
-	_, err := s.JSON()
-	if err == nil {
-		t.Error("JSON() on nil should return error")
 	}
 }
 

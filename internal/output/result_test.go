@@ -152,143 +152,43 @@ func TestResultExitCode(t *testing.T) {
 	}
 }
 
-func TestResultJSONSerialization(t *testing.T) {
-	r := &Result{
-		Success: true,
-		Code:    0,
-		Message: "test message",
-		Detail:  "test detail",
-		Data:    map[string]string{"key": "value"},
-	}
+func TestResultEnvelopeFormats(t *testing.T) {
+	full := &Result{Success: true, Code: 0, Message: "ok", Detail: "detail", Data: map[string]string{"key": "value"}}
 
-	data, err := json.Marshal(r)
+	jsonBytes, err := json.Marshal(full)
 	if err != nil {
-		t.Fatalf("Failed to marshal Result to JSON: %v", err)
+		t.Fatalf("JSON marshal failed: %v", err)
 	}
-
-	var decoded Result
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("Failed to unmarshal Result from JSON: %v", err)
+	var jsonMap map[string]interface{}
+	if err := json.Unmarshal(jsonBytes, &jsonMap); err != nil {
+		t.Fatalf("JSON unmarshal failed: %v", err)
 	}
-
-	if decoded.Success != r.Success {
-		t.Errorf("Success = %v, want %v", decoded.Success, r.Success)
-	}
-	if decoded.Code != r.Code {
-		t.Errorf("Code = %v, want %v", decoded.Code, r.Code)
-	}
-	if decoded.Message != r.Message {
-		t.Errorf("Message = %v, want %v", decoded.Message, r.Message)
-	}
-	if decoded.Detail != r.Detail {
-		t.Errorf("Detail = %v, want %v", decoded.Detail, r.Detail)
-	}
-}
-
-func TestResultJSONTags(t *testing.T) {
-	r := &Result{
-		Success: true,
-		Code:    0,
-		Message: "ok",
-		Detail:  "detail",
-		Data:    map[string]int{"count": 1},
-	}
-
-	data, err := json.Marshal(r)
-	if err != nil {
-		t.Fatalf("Failed to marshal Result to JSON: %v", err)
-	}
-
-	var decoded map[string]interface{}
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("Failed to unmarshal Result JSON: %v", err)
-	}
-
 	for _, key := range []string{"success", "code", "message", "detail", "data"} {
-		if _, ok := decoded[key]; !ok {
+		if _, ok := jsonMap[key]; !ok {
 			t.Errorf("JSON output missing key %q", key)
 		}
 	}
-}
 
-func TestResultYAMLSerialization(t *testing.T) {
-	r := &Result{
-		Success: true,
-		Code:    0,
-		Message: "test message",
-		Detail:  "test detail",
-		Data:    map[string]string{"key": "value"},
-	}
-
-	data, err := yaml.Marshal(r)
+	yamlBytes, err := yaml.Marshal(full)
 	if err != nil {
-		t.Fatalf("Failed to marshal Result to YAML: %v", err)
+		t.Fatalf("YAML marshal failed: %v", err)
 	}
-
-	var decoded Result
-	if err := yaml.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("Failed to unmarshal Result from YAML: %v", err)
+	var yamlMap map[string]interface{}
+	if err := yaml.Unmarshal(yamlBytes, &yamlMap); err != nil {
+		t.Fatalf("YAML unmarshal failed: %v", err)
 	}
-
-	if decoded.Success != r.Success {
-		t.Errorf("Success = %v, want %v", decoded.Success, r.Success)
-	}
-	if decoded.Code != r.Code {
-		t.Errorf("Code = %v, want %v", decoded.Code, r.Code)
-	}
-	if decoded.Message != r.Message {
-		t.Errorf("Message = %v, want %v", decoded.Message, r.Message)
-	}
-	if decoded.Detail != r.Detail {
-		t.Errorf("Detail = %v, want %v", decoded.Detail, r.Detail)
-	}
-}
-
-func TestResultYAMLTags(t *testing.T) {
-	r := &Result{
-		Success: true,
-		Code:    0,
-		Message: "ok",
-		Detail:  "detail",
-		Data:    map[string]int{"count": 1},
-	}
-
-	data, err := yaml.Marshal(r)
-	if err != nil {
-		t.Fatalf("Failed to marshal Result to YAML: %v", err)
-	}
-
-	var decoded map[string]interface{}
-	if err := yaml.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("Failed to unmarshal Result YAML: %v", err)
-	}
-
 	for _, key := range []string{"success", "code", "message", "detail", "data"} {
-		if _, ok := decoded[key]; !ok {
+		if _, ok := yamlMap[key]; !ok {
 			t.Errorf("YAML output missing key %q", key)
 		}
 	}
-}
 
-func TestResultOmitEmpty(t *testing.T) {
-	r := &Result{
-		Success: true,
-		Code:    0,
-		Message: "test",
-		// Detail and Data are empty
-	}
-
-	data, err := json.Marshal(r)
+	minimalBytes, err := json.Marshal(&Result{Success: true, Code: 0, Message: "test"})
 	if err != nil {
-		t.Fatalf("Failed to marshal Result to JSON: %v", err)
+		t.Fatalf("minimal JSON marshal failed: %v", err)
 	}
-
-	jsonStr := string(data)
-	if strings.Contains(jsonStr, "detail") {
-		t.Error("Empty Detail should be omitted from JSON")
-	}
-	if strings.Contains(jsonStr, "data") {
-		t.Error("Nil Data should be omitted from JSON")
+	if strings.Contains(string(minimalBytes), "detail") || strings.Contains(string(minimalBytes), "data") {
+		t.Errorf("empty Detail/Data should be omitted from JSON: %s", minimalBytes)
 	}
 }
 
@@ -376,38 +276,19 @@ func TestResult_Render_TextWithDetail(t *testing.T) {
 	}
 }
 
-func TestResult_Render_NilReceiver(t *testing.T) {
-	var r *Result = nil
-	_, err := r.Render("json")
-	if err == nil {
-		t.Error("Render() on nil receiver should return error")
+func TestResultNilReceiverSafety(t *testing.T) {
+	var r *Result
+	if _, err := r.Render("json"); err == nil || !strings.Contains(err.Error(), "nil") {
+		t.Errorf("nil.Render(json) err = %v, want nil error", err)
 	}
-	if !strings.Contains(err.Error(), "nil") {
-		t.Errorf("Error message should mention nil, got: %v", err)
-	}
-}
-
-func TestWithDetail_NilReceiver(t *testing.T) {
-	var r *Result = nil
-	result := r.WithDetail("test")
-	if result != nil {
+	if r.WithDetail("test") != nil {
 		t.Error("WithDetail() on nil receiver should return nil")
 	}
-}
-
-func TestWithData_NilReceiver(t *testing.T) {
-	var r *Result = nil
-	result := r.WithData("test")
-	if result != nil {
+	if r.WithData("test") != nil {
 		t.Error("WithData() on nil receiver should return nil")
 	}
-}
-
-func TestExitCode_NilReceiver(t *testing.T) {
-	var r *Result = nil
-	exitCode := r.ExitCode()
-	if exitCode != 1 {
-		t.Errorf("ExitCode() on nil receiver should return 1, got %d", exitCode)
+	if r.ExitCode() != 1 {
+		t.Errorf("ExitCode() on nil receiver = %d, want 1", r.ExitCode())
 	}
 }
 

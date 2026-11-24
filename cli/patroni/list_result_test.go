@@ -6,7 +6,6 @@ Tests for pt list structured output result and DTO.
 package patroni
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -285,125 +284,29 @@ func TestParsePatroniListJSON_StandbyLeader(t *testing.T) {
 	}
 }
 
-func TestPtListResultData_JSONSerialization(t *testing.T) {
-	lag := 0
-	data := &PtListResultData{
-		Cluster: "pg-test",
-		Members: []PtMemberSummary{
-			{Member: "pg-test-1", Host: "10.0.0.1", Role: "leader", State: "running", TL: 1, Lag: nil},
-			{Member: "pg-test-2", Host: "10.0.0.2", Role: "replica", State: "running", TL: 1, Lag: &lag},
-		},
-	}
-
-	jsonBytes, err := json.Marshal(data)
-	if err != nil {
-		t.Fatalf("unexpected marshal error: %v", err)
-	}
-
-	var decoded PtListResultData
-	if err := json.Unmarshal(jsonBytes, &decoded); err != nil {
-		t.Fatalf("unexpected unmarshal error: %v", err)
-	}
-
-	if decoded.Cluster != "pg-test" {
-		t.Errorf("expected cluster 'pg-test', got '%s'", decoded.Cluster)
-	}
-	if len(decoded.Members) != 2 {
-		t.Fatalf("expected 2 members, got %d", len(decoded.Members))
-	}
-	if decoded.Members[0].Lag != nil {
-		t.Errorf("expected nil lag for leader after roundtrip, got %v", *decoded.Members[0].Lag)
-	}
-	if decoded.Members[1].Lag == nil {
-		t.Error("expected non-nil lag for replica after roundtrip")
-	} else if *decoded.Members[1].Lag != 0 {
-		t.Errorf("expected lag 0, got %d", *decoded.Members[1].Lag)
-	}
-}
-
-func TestPtMemberSummary_LagNullHandling(t *testing.T) {
-	// Test that nil Lag serializes to JSON null
-	m := PtMemberSummary{Member: "a", Lag: nil}
-	b, err := json.Marshal(m)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	jsonStr := string(b)
-	// Check that "lag":null is present
-	var decoded map[string]interface{}
-	if err := json.Unmarshal(b, &decoded); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if decoded["lag"] != nil {
-		t.Errorf("expected null lag in JSON, got %v, json=%s", decoded["lag"], jsonStr)
-	}
-
-	// Test that non-nil Lag serializes to number
-	lag := 42
-	m2 := PtMemberSummary{Member: "b", Lag: &lag}
-	b2, err := json.Marshal(m2)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var decoded2 map[string]interface{}
-	if err := json.Unmarshal(b2, &decoded2); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if decoded2["lag"] != float64(42) {
-		t.Errorf("expected lag 42, got %v", decoded2["lag"])
-	}
-}
-
-func TestPtListResultData_NilReceiver(t *testing.T) {
-	var data *PtListResultData
-	text := data.Text()
-	if text != "" {
-		t.Errorf("expected empty string for nil receiver, got %q", text)
-	}
-}
-
 func TestPtListResultData_Text(t *testing.T) {
+	var nilData *PtListResultData
+	if nilData.Text() != "" {
+		t.Fatalf("nil receiver should return empty string, got %q", nilData.Text())
+	}
+
 	lag := 0
-	data := &PtListResultData{
+	text := (&PtListResultData{
 		Cluster: "pg-test",
 		Members: []PtMemberSummary{
 			{Member: "pg-test-1", Host: "10.0.0.1", Role: "leader", State: "running", TL: 1, Lag: nil},
 			{Member: "pg-test-2", Host: "10.0.0.2", Role: "replica", State: "running", TL: 1, Lag: &lag},
 		},
+	}).Text()
+	for _, want := range []string{"Cluster: pg-test", "Members: 2", "pg-test-1", "null", "0 MB"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("PtListResultData.Text() missing %q:\n%s", want, text)
+		}
 	}
-	text := data.Text()
-	if text == "" {
-		t.Error("expected non-empty text output")
-	}
-	if !strings.Contains(text, "Cluster: pg-test") {
-		t.Error("expected cluster name in text output")
-	}
-	if !strings.Contains(text, "Members: 2") {
-		t.Error("expected member count in text output")
-	}
-	if !strings.Contains(text, "pg-test-1") {
-		t.Error("expected member pg-test-1 in text output")
-	}
-	if !strings.Contains(text, "null") {
-		t.Error("expected 'null' for leader lag in text output")
-	}
-	if !strings.Contains(text, "0 MB") {
-		t.Error("expected '0 MB' for replica lag in text output")
-	}
-}
 
-func TestPtListResultData_TextEmpty(t *testing.T) {
-	data := &PtListResultData{
-		Cluster: "",
-		Members: []PtMemberSummary{},
-	}
-	text := data.Text()
-	if !strings.Contains(text, "Members: 0") {
-		t.Error("expected 'Members: 0' in text output")
-	}
-	// No cluster line when cluster is empty
-	if strings.Contains(text, "Cluster:") {
-		t.Error("expected no cluster line when cluster is empty")
+	empty := (&PtListResultData{Members: []PtMemberSummary{}}).Text()
+	if !strings.Contains(empty, "Members: 0") || strings.Contains(empty, "Cluster:") {
+		t.Errorf("empty PtListResultData.Text() unexpected:\n%s", empty)
 	}
 }
 

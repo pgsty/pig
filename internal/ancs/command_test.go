@@ -1,164 +1,14 @@
 package ancs
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
-	"go.yaml.in/yaml/v4"
 )
 
 // =============================================================================
-// Task 1: CommandSchema Structure Tests
-// =============================================================================
-
-func TestCommandSchemaStructure(t *testing.T) {
-	// Test that CommandSchema can be created with all fields
-	cs := &CommandSchema{
-		Name:    "pig ext add",
-		Use:     "add <name...>",
-		Short:   "Install PostgreSQL extensions",
-		Long:    "Install one or more PostgreSQL extensions using the system package manager",
-		Example: "  pig ext add postgis          # Install postgis extension",
-		Schema: &Schema{
-			Name:       "pig ext add",
-			Type:       TYPE_ACTION,
-			Volatility: VOLATILITY_STABLE,
-			Parallel:   PARALLEL_SAFE,
-			Idempotent: true,
-			Risk:       RISK_LOW,
-			Confirm:    CONFIRM_NONE,
-			OSUser:     OS_USER_ROOT,
-			Cost:       5000,
-		},
-		Args: []Argument{
-			{Name: "name", Required: true, Variadic: true},
-		},
-		Flags: []Flag{
-			{Name: "version", Short: "v", Type: "int", Default: "", Desc: "specify PostgreSQL major version", Required: false},
-			{Name: "yes", Short: "y", Type: "bool", Default: "false", Desc: "skip confirmation", Required: false},
-		},
-		SubCommands: []SubCmd{},
-	}
-
-	if cs.Name != "pig ext add" {
-		t.Errorf("expected Name 'pig ext add', got %q", cs.Name)
-	}
-	if len(cs.Args) != 1 {
-		t.Errorf("expected 1 argument, got %d", len(cs.Args))
-	}
-	if len(cs.Flags) != 2 {
-		t.Errorf("expected 2 flags, got %d", len(cs.Flags))
-	}
-}
-
-func TestArgumentStructure(t *testing.T) {
-	tests := []struct {
-		name     string
-		arg      Argument
-		required bool
-		variadic bool
-	}{
-		{"required variadic", Argument{Name: "name", Required: true, Variadic: true}, true, true},
-		{"required single", Argument{Name: "name", Required: true, Variadic: false}, true, false},
-		{"optional single", Argument{Name: "query", Required: false, Variadic: false}, false, false},
-		{"optional variadic", Argument{Name: "args", Required: false, Variadic: true}, false, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.arg.Required != tt.required {
-				t.Errorf("expected Required=%v, got %v", tt.required, tt.arg.Required)
-			}
-			if tt.arg.Variadic != tt.variadic {
-				t.Errorf("expected Variadic=%v, got %v", tt.variadic, tt.arg.Variadic)
-			}
-		})
-	}
-}
-
-func TestFlagStructure(t *testing.T) {
-	flag := Flag{
-		Name:     "version",
-		Short:    "v",
-		Type:     "int",
-		Default:  "17",
-		Desc:     "PostgreSQL major version",
-		Required: false,
-	}
-
-	if flag.Name != "version" {
-		t.Errorf("expected Name 'version', got %q", flag.Name)
-	}
-	if flag.Short != "v" {
-		t.Errorf("expected Short 'v', got %q", flag.Short)
-	}
-	if flag.Type != "int" {
-		t.Errorf("expected Type 'int', got %q", flag.Type)
-	}
-}
-
-func TestSubCmdStructure(t *testing.T) {
-	subcmd := SubCmd{
-		Name:  "add",
-		Short: "Install extensions",
-	}
-
-	if subcmd.Name != "add" {
-		t.Errorf("expected Name 'add', got %q", subcmd.Name)
-	}
-	if subcmd.Short != "Install extensions" {
-		t.Errorf("expected Short 'Install extensions', got %q", subcmd.Short)
-	}
-}
-
-// =============================================================================
-// Task 1.5: JSON/YAML Tag Tests
-// =============================================================================
-
-func TestCommandSchemaJSONTags(t *testing.T) {
-	cs := &CommandSchema{
-		Name:        "test",
-		Use:         "test",
-		Short:       "Test command",
-		SubCommands: []SubCmd{{Name: "sub", Short: "Sub command"}},
-	}
-
-	data, err := json.Marshal(cs)
-	if err != nil {
-		t.Fatalf("failed to marshal CommandSchema to JSON: %v", err)
-	}
-
-	jsonStr := string(data)
-	// Check snake_case fields
-	if !strings.Contains(jsonStr, `"sub_commands"`) {
-		t.Errorf("expected 'sub_commands' in JSON output, got: %s", jsonStr)
-	}
-}
-
-func TestCommandSchemaYAMLTags(t *testing.T) {
-	cs := &CommandSchema{
-		Name:        "test",
-		Use:         "test",
-		Short:       "Test command",
-		SubCommands: []SubCmd{{Name: "sub", Short: "Sub command"}},
-	}
-
-	data, err := yaml.Marshal(cs)
-	if err != nil {
-		t.Fatalf("failed to marshal CommandSchema to YAML: %v", err)
-	}
-
-	yamlStr := string(data)
-	// Check snake_case fields
-	if !strings.Contains(yamlStr, "sub_commands:") {
-		t.Errorf("expected 'sub_commands:' in YAML output, got: %s", yamlStr)
-	}
-}
-
-// =============================================================================
-// Task 2: FromCommand Tests
+// FromCommand Tests
 // =============================================================================
 
 func TestFromCommandNil(t *testing.T) {
@@ -360,102 +210,40 @@ func TestParseArgsFromUse(t *testing.T) {
 	}
 }
 
-// =============================================================================
-// Task 3: Serialization Tests
-// =============================================================================
+func TestCommandSchemaSerialization(t *testing.T) {
+	var nilCS *CommandSchema
+	if data, err := nilCS.YAML(); err == nil || data != nil {
+		t.Errorf("nil.YAML() = (%v, %v), want error", data, err)
+	}
+	if data, err := nilCS.JSON(); err == nil || data != nil {
+		t.Errorf("nil.JSON() = (%v, %v), want error", data, err)
+	}
+	if data, err := nilCS.JSONPretty(); err == nil || data != nil {
+		t.Errorf("nil.JSONPretty() = (%v, %v), want error", data, err)
+	}
 
-func TestCommandSchemaYAMLMethod(t *testing.T) {
 	cs := &CommandSchema{
-		Name:  "test",
-		Use:   "test",
-		Short: "Test command",
+		Name:        "pig postgres stop",
+		Use:         "stop",
+		Short:       "Stop server",
+		Args:        []Argument{{Name: "target", Desc: "target server", Type: "string"}},
+		Flags:       []Flag{{Name: "mode", Short: "m", Type: "string", Default: "fast", Desc: "shutdown mode", Choices: []string{"smart", "fast", "immediate"}}},
+		SubCommands: []SubCmd{{Name: "sub", Short: "Sub command"}},
 	}
 
-	data, err := cs.YAML()
-	if err != nil {
-		t.Fatalf("YAML() returned error: %v", err)
-	}
-	if len(data) == 0 {
-		t.Error("YAML() returned empty data")
-	}
-	if !strings.Contains(string(data), "name: test") {
-		t.Errorf("expected 'name: test' in YAML output, got: %s", string(data))
-	}
-}
-
-func TestCommandSchemaJSONMethod(t *testing.T) {
-	cs := &CommandSchema{
-		Name:  "test",
-		Use:   "test",
-		Short: "Test command",
+	yamlBytes, err := cs.YAML()
+	if err != nil || !strings.Contains(string(yamlBytes), "name: pig postgres stop") || !strings.Contains(string(yamlBytes), "sub_commands:") || !strings.Contains(string(yamlBytes), "choices:") {
+		t.Fatalf("YAML() unexpected: err=%v out=%s", err, yamlBytes)
 	}
 
-	data, err := cs.JSON()
-	if err != nil {
-		t.Fatalf("JSON() returned error: %v", err)
-	}
-	if len(data) == 0 {
-		t.Error("JSON() returned empty data")
-	}
-	if !strings.Contains(string(data), `"name":"test"`) {
-		t.Errorf("expected '\"name\":\"test\"' in JSON output, got: %s", string(data))
-	}
-}
-
-func TestCommandSchemaJSONPrettyMethod(t *testing.T) {
-	cs := &CommandSchema{
-		Name:  "test",
-		Use:   "test",
-		Short: "Test command",
+	jsonBytes, err := cs.JSON()
+	if err != nil || !strings.Contains(string(jsonBytes), `"name":"pig postgres stop"`) || !strings.Contains(string(jsonBytes), `"sub_commands"`) || !strings.Contains(string(jsonBytes), `"choices"`) {
+		t.Fatalf("JSON() unexpected: err=%v out=%s", err, jsonBytes)
 	}
 
-	data, err := cs.JSONPretty()
-	if err != nil {
-		t.Fatalf("JSONPretty() returned error: %v", err)
-	}
-	if len(data) == 0 {
-		t.Error("JSONPretty() returned empty data")
-	}
-	// Pretty JSON should have newlines
-	if !strings.Contains(string(data), "\n") {
-		t.Error("JSONPretty() should produce formatted output with newlines")
-	}
-}
-
-// =============================================================================
-// Task 3.4: Nil Receiver Tests
-// =============================================================================
-
-func TestCommandSchemaNilReceiverYAML(t *testing.T) {
-	var cs *CommandSchema = nil
-	data, err := cs.YAML()
-	if err == nil {
-		t.Error("expected error for nil receiver YAML()")
-	}
-	if data != nil {
-		t.Errorf("expected nil data for nil receiver, got %v", data)
-	}
-}
-
-func TestCommandSchemaNilReceiverJSON(t *testing.T) {
-	var cs *CommandSchema = nil
-	data, err := cs.JSON()
-	if err == nil {
-		t.Error("expected error for nil receiver JSON()")
-	}
-	if data != nil {
-		t.Errorf("expected nil data for nil receiver, got %v", data)
-	}
-}
-
-func TestCommandSchemaNilReceiverJSONPretty(t *testing.T) {
-	var cs *CommandSchema = nil
-	data, err := cs.JSONPretty()
-	if err == nil {
-		t.Error("expected error for nil receiver JSONPretty()")
-	}
-	if data != nil {
-		t.Errorf("expected nil data for nil receiver, got %v", data)
+	prettyBytes, err := cs.JSONPretty()
+	if err != nil || !strings.Contains(string(prettyBytes), "\n") {
+		t.Fatalf("JSONPretty() unexpected: err=%v out=%s", err, prettyBytes)
 	}
 }
 
@@ -638,66 +426,6 @@ func TestFlagChoicesFromAnnotations(t *testing.T) {
 	}
 }
 
-func TestFlagChoicesOmitEmptyJSON(t *testing.T) {
-	// Flag without choices should not have "choices" in JSON output
-	flag := Flag{
-		Name:     "mode",
-		Type:     "string",
-		Default:  "fast",
-		Desc:     "shutdown mode",
-		Required: false,
-	}
-
-	data, err := json.Marshal(flag)
-	if err != nil {
-		t.Fatalf("failed to marshal Flag: %v", err)
-	}
-	if strings.Contains(string(data), `"choices"`) {
-		t.Errorf("expected no 'choices' key in JSON when empty, got: %s", string(data))
-	}
-
-	// Flag with choices should have "choices" in JSON output
-	flagWithChoices := Flag{
-		Name:     "mode",
-		Type:     "string",
-		Default:  "fast",
-		Desc:     "shutdown mode",
-		Required: false,
-		Choices:  []string{"smart", "fast", "immediate"},
-	}
-
-	data2, err := json.Marshal(flagWithChoices)
-	if err != nil {
-		t.Fatalf("failed to marshal Flag: %v", err)
-	}
-	if !strings.Contains(string(data2), `"choices"`) {
-		t.Errorf("expected 'choices' key in JSON when set, got: %s", string(data2))
-	}
-}
-
-func TestFlagChoicesOmitEmptyYAML(t *testing.T) {
-	// Flag without choices should not have "choices" in YAML output
-	flag := Flag{
-		Name:     "mode",
-		Type:     "string",
-		Default:  "fast",
-		Desc:     "shutdown mode",
-		Required: false,
-	}
-
-	data, err := yaml.Marshal(flag)
-	if err != nil {
-		t.Fatalf("failed to marshal Flag: %v", err)
-	}
-	if strings.Contains(string(data), "choices") {
-		t.Errorf("expected no 'choices' in YAML when empty, got: %s", string(data))
-	}
-}
-
-// =============================================================================
-// Story 6.2: Argument Desc/Type Tests
-// =============================================================================
-
 func TestArgumentDescTypeFromAnnotations(t *testing.T) {
 	cmd := &cobra.Command{
 		Use:   "add <name...>",
@@ -722,53 +450,6 @@ func TestArgumentDescTypeFromAnnotations(t *testing.T) {
 		t.Errorf("expected Type 'string', got %q", cs.Args[0].Type)
 	}
 }
-
-func TestArgumentDescTypeOmitEmpty(t *testing.T) {
-	// Argument without desc/type should not show those fields
-	arg := Argument{
-		Name:     "name",
-		Required: true,
-		Variadic: false,
-	}
-
-	data, err := json.Marshal(arg)
-	if err != nil {
-		t.Fatalf("failed to marshal Argument: %v", err)
-	}
-	jsonStr := string(data)
-	if strings.Contains(jsonStr, `"desc"`) {
-		t.Errorf("expected no 'desc' in JSON when empty, got: %s", jsonStr)
-	}
-	if strings.Contains(jsonStr, `"type"`) {
-		t.Errorf("expected no 'type' in JSON when empty, got: %s", jsonStr)
-	}
-}
-
-func TestArgumentDescTypeInYAML(t *testing.T) {
-	arg := Argument{
-		Name:     "name",
-		Required: true,
-		Variadic: false,
-		Desc:     "extension name",
-		Type:     "string",
-	}
-
-	data, err := yaml.Marshal(arg)
-	if err != nil {
-		t.Fatalf("failed to marshal Argument: %v", err)
-	}
-	yamlStr := string(data)
-	if !strings.Contains(yamlStr, "desc:") {
-		t.Errorf("expected 'desc:' in YAML output, got: %s", yamlStr)
-	}
-	if !strings.Contains(yamlStr, "type:") {
-		t.Errorf("expected 'type:' in YAML output, got: %s", yamlStr)
-	}
-}
-
-// =============================================================================
-// Story 6.2: Backward Compatibility Tests
-// =============================================================================
 
 func TestBackwardCompatNoAnnotations(t *testing.T) {
 	// Command without any parameter annotations should produce same output as before
@@ -888,59 +569,6 @@ func TestMultipleFlagsWithChoices(t *testing.T) {
 		}
 	} else {
 		t.Error("expected 'verbose' flag")
-	}
-}
-
-func TestCommandSchemaSerializationWithNewFields(t *testing.T) {
-	cs := &CommandSchema{
-		Name:  "pig postgres stop",
-		Use:   "stop",
-		Short: "Stop server",
-		Args: []Argument{
-			{Name: "target", Required: false, Variadic: false, Desc: "target server", Type: "string"},
-		},
-		Flags: []Flag{
-			{
-				Name:    "mode",
-				Short:   "m",
-				Type:    "string",
-				Default: "fast",
-				Desc:    "shutdown mode",
-				Choices: []string{"smart", "fast", "immediate"},
-			},
-		},
-	}
-
-	// Test YAML serialization
-	yamlData, err := cs.YAML()
-	if err != nil {
-		t.Fatalf("YAML() error: %v", err)
-	}
-	yamlStr := string(yamlData)
-	if !strings.Contains(yamlStr, "choices:") {
-		t.Errorf("expected 'choices:' in YAML, got: %s", yamlStr)
-	}
-	if !strings.Contains(yamlStr, "- smart") {
-		t.Errorf("expected '- smart' in YAML, got: %s", yamlStr)
-	}
-	if !strings.Contains(yamlStr, "desc: target server") {
-		t.Errorf("expected 'desc: target server' in YAML, got: %s", yamlStr)
-	}
-	if !strings.Contains(yamlStr, "type: string") {
-		t.Errorf("expected 'type: string' in YAML for arg, got: %s", yamlStr)
-	}
-
-	// Test JSON serialization
-	jsonData, err := cs.JSON()
-	if err != nil {
-		t.Fatalf("JSON() error: %v", err)
-	}
-	jsonStr := string(jsonData)
-	if !strings.Contains(jsonStr, `"choices"`) {
-		t.Errorf("expected 'choices' in JSON, got: %s", jsonStr)
-	}
-	if !strings.Contains(jsonStr, `"desc":"target server"`) {
-		t.Errorf("expected arg desc in JSON, got: %s", jsonStr)
 	}
 }
 

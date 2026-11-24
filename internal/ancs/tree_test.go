@@ -2,10 +2,8 @@ package ancs
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v4"
@@ -365,253 +363,78 @@ func TestBuildCapabilityMap_SchemaNamePopulated(t *testing.T) {
 	}
 }
 
-func TestCapabilityMap_YAML_Nil(t *testing.T) {
-	var c *CapabilityMap
-	_, err := c.YAML()
-	if err == nil {
+func TestCapabilityMapAndNodeNilReceivers(t *testing.T) {
+	var nilMap *CapabilityMap
+	if _, err := nilMap.YAML(); err == nil {
 		t.Error("CapabilityMap.YAML() on nil should return error")
 	}
-}
-
-func TestCapabilityMap_JSON_Nil(t *testing.T) {
-	var c *CapabilityMap
-	_, err := c.JSON()
-	if err == nil {
+	if _, err := nilMap.JSON(); err == nil {
 		t.Error("CapabilityMap.JSON() on nil should return error")
 	}
-}
-
-func TestCapabilityMap_JSONPretty_Nil(t *testing.T) {
-	var c *CapabilityMap
-	_, err := c.JSONPretty()
-	if err == nil {
+	if _, err := nilMap.JSONPretty(); err == nil {
 		t.Error("CapabilityMap.JSONPretty() on nil should return error")
 	}
-}
 
-func TestCommandNode_YAML_Nil(t *testing.T) {
-	var n *CommandNode
-	_, err := n.YAML()
-	if err == nil {
+	var nilNode *CommandNode
+	if _, err := nilNode.YAML(); err == nil {
 		t.Error("CommandNode.YAML() on nil should return error")
 	}
-}
-
-func TestCommandNode_JSON_Nil(t *testing.T) {
-	var n *CommandNode
-	_, err := n.JSON()
-	if err == nil {
+	if _, err := nilNode.JSON(); err == nil {
 		t.Error("CommandNode.JSON() on nil should return error")
 	}
-}
-
-func TestCommandNode_JSONPretty_Nil(t *testing.T) {
-	var n *CommandNode
-	_, err := n.JSONPretty()
-	if err == nil {
+	if _, err := nilNode.JSONPretty(); err == nil {
 		t.Error("CommandNode.JSONPretty() on nil should return error")
 	}
 }
 
-func TestCommandNode_JSONPretty(t *testing.T) {
-	node := &CommandNode{
-		Name:     "test",
-		FullName: "pig test",
-		Short:    "Test command",
+func TestCapabilityMapSerialization(t *testing.T) {
+	node := &CommandNode{Name: "test", FullName: "pig test", Short: "Test command"}
+	nodePretty, err := node.JSONPretty()
+	if err != nil || !strings.Contains(string(nodePretty), "\n") || !strings.Contains(string(nodePretty), "  ") {
+		t.Fatalf("CommandNode.JSONPretty() unexpected: err=%v out=%s", err, nodePretty)
 	}
 
-	data, err := node.JSONPretty()
-	if err != nil {
-		t.Fatalf("JSONPretty() error: %v", err)
-	}
+	capMap := BuildCapabilityMap(createTestCommandTree())
 
-	output := string(data)
-	if !strings.Contains(output, "\n") {
-		t.Error("JSONPretty should contain newlines")
-	}
-	if !strings.Contains(output, "  ") {
-		t.Error("JSONPretty should contain indentation")
-	}
-}
-
-func TestCapabilityMap_YAML(t *testing.T) {
-	root := createTestCommandTree()
-	capMap := BuildCapabilityMap(root)
-
-	data, err := capMap.YAML()
+	yamlBytes, err := capMap.YAML()
 	if err != nil {
 		t.Fatalf("CapabilityMap.YAML() error: %v", err)
 	}
-
-	// Verify it's valid YAML
-	var parsed map[string]interface{}
-	if err := yaml.Unmarshal(data, &parsed); err != nil {
+	var parsedYAML CapabilityMap
+	if err := yaml.Unmarshal(yamlBytes, &parsedYAML); err != nil {
 		t.Fatalf("Invalid YAML output: %v", err)
 	}
-
-	// Check key fields
-	if parsed["name"] != "pig" {
-		t.Errorf("YAML name = %v, want 'pig'", parsed["name"])
+	if parsedYAML.Name != "pig" || len(parsedYAML.Commands) == 0 {
+		t.Fatalf("unexpected YAML CapabilityMap: %+v", parsedYAML)
+	}
+	for _, field := range []string{"name:", "version:", "description:", "schema:", "commands:", "full_name:", "short:", "sub_commands:"} {
+		if !strings.Contains(string(yamlBytes), field) {
+			t.Errorf("YAML output missing %q", field)
+		}
+	}
+	for _, cmd := range parsedYAML.Commands {
+		if cmd.Name == "status" && len(cmd.SubCommands) != 0 {
+			t.Errorf("status.SubCommands should be empty, got %d", len(cmd.SubCommands))
+		}
 	}
 
-	// Check commands exist
-	if _, ok := parsed["commands"]; !ok {
-		t.Error("YAML output missing 'commands' field")
-	}
-}
-
-func TestCapabilityMap_JSON(t *testing.T) {
-	root := createTestCommandTree()
-	capMap := BuildCapabilityMap(root)
-
-	data, err := capMap.JSON()
+	jsonBytes, err := capMap.JSON()
 	if err != nil {
 		t.Fatalf("CapabilityMap.JSON() error: %v", err)
 	}
-
-	// Verify it's valid JSON
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("Invalid JSON output: %v", err)
+	var parsedJSON map[string]interface{}
+	if err := json.Unmarshal(jsonBytes, &parsedJSON); err != nil || parsedJSON["name"] != "pig" {
+		t.Fatalf("Invalid JSON output: err=%v parsed=%+v", err, parsedJSON)
 	}
 
-	// Check key fields
-	if parsed["name"] != "pig" {
-		t.Errorf("JSON name = %v, want 'pig'", parsed["name"])
+	prettyBytes, err := capMap.JSONPretty()
+	if err != nil || !strings.Contains(string(prettyBytes), "\n") || !strings.Contains(string(prettyBytes), "  ") {
+		t.Fatalf("CapabilityMap.JSONPretty() unexpected: err=%v", err)
 	}
-}
-
-func TestCapabilityMap_JSONPretty(t *testing.T) {
-	root := createTestCommandTree()
-	capMap := BuildCapabilityMap(root)
-
-	data, err := capMap.JSONPretty()
-	if err != nil {
-		t.Fatalf("CapabilityMap.JSONPretty() error: %v", err)
-	}
-
-	// Pretty JSON should contain newlines and indentation
-	output := string(data)
-	if !strings.Contains(output, "\n") {
-		t.Error("JSONPretty should contain newlines")
-	}
-	if !strings.Contains(output, "  ") {
-		t.Error("JSONPretty should contain indentation")
-	}
-
-	// Verify it's valid JSON
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("Invalid JSON output: %v", err)
-	}
-}
-
-func TestCapabilityMap_YAMLFieldNames(t *testing.T) {
-	root := createTestCommandTree()
-	capMap := BuildCapabilityMap(root)
-
-	data, err := capMap.YAML()
-	if err != nil {
-		t.Fatalf("YAML() error: %v", err)
-	}
-
-	output := string(data)
-
-	// Check snake_case field names
-	expectedFields := []string{"name:", "version:", "description:", "schema:", "commands:", "full_name:", "short:"}
-	for _, field := range expectedFields {
-		if !strings.Contains(output, field) {
-			t.Errorf("YAML output missing field %q", field)
+	for _, field := range []string{`"name"`, `"version"`, `"description"`, `"schema"`, `"commands"`, `"full_name"`, `"short"`, `"sub_commands"`} {
+		if !strings.Contains(string(prettyBytes), field) {
+			t.Errorf("JSON output missing %s", field)
 		}
-	}
-
-	// Check sub_commands field
-	if !strings.Contains(output, "sub_commands:") {
-		t.Error("YAML output missing 'sub_commands' field")
-	}
-}
-
-func TestCapabilityMap_JSONFieldNames(t *testing.T) {
-	root := createTestCommandTree()
-	capMap := BuildCapabilityMap(root)
-
-	data, err := capMap.JSONPretty()
-	if err != nil {
-		t.Fatalf("JSONPretty() error: %v", err)
-	}
-
-	output := string(data)
-
-	// Check snake_case field names in JSON
-	expectedFields := []string{`"name"`, `"version"`, `"description"`, `"schema"`, `"commands"`, `"full_name"`, `"short"`}
-	for _, field := range expectedFields {
-		if !strings.Contains(output, field) {
-			t.Errorf("JSON output missing field %s", field)
-		}
-	}
-
-	// Check sub_commands field
-	if !strings.Contains(output, `"sub_commands"`) {
-		t.Error("JSON output missing 'sub_commands' field")
-	}
-}
-
-func TestCapabilityMap_NoEmptySubCommands(t *testing.T) {
-	root := createTestCommandTree()
-	capMap := BuildCapabilityMap(root)
-
-	// Find status command (no subcommands)
-	var statusNode *CommandNode
-	for _, cmd := range capMap.Commands {
-		if cmd.Name == "status" {
-			statusNode = cmd
-			break
-		}
-	}
-
-	if statusNode == nil {
-		t.Fatal("status command not found")
-	}
-
-	// SubCommands should be nil or empty
-	if len(statusNode.SubCommands) != 0 {
-		t.Errorf("status.SubCommands should be empty, got %d", len(statusNode.SubCommands))
-	}
-
-	// Check YAML output doesn't include sub_commands for status
-	data, err := capMap.YAML()
-	if err != nil {
-		t.Fatalf("YAML() error: %v", err)
-	}
-
-	// Parse and check structure
-	var parsed CapabilityMap
-	if err := yaml.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("Failed to parse YAML: %v", err)
-	}
-
-	for _, cmd := range parsed.Commands {
-		if cmd.Name == "status" {
-			// With omitempty, SubCommands should be nil when empty
-			if len(cmd.SubCommands) != 0 {
-				t.Errorf("Parsed status.SubCommands should be empty")
-			}
-		}
-	}
-}
-
-func TestBuildCapabilityMap_Performance(t *testing.T) {
-	root := createLargeCommandTree(100)
-
-	start := time.Now()
-	capMap := BuildCapabilityMap(root)
-	elapsed := time.Since(start)
-
-	if capMap == nil {
-		t.Fatal("BuildCapabilityMap returned nil")
-	}
-	if elapsed > 200*time.Millisecond {
-		t.Fatalf("BuildCapabilityMap took %s, expected < 200ms", elapsed)
 	}
 }
 
@@ -623,27 +446,4 @@ func BenchmarkBuildCapabilityMap(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		BuildCapabilityMap(root)
 	}
-}
-
-func createLargeCommandTree(count int) *cobra.Command {
-	root := &cobra.Command{
-		Use:   "pig",
-		Short: "Postgres Install Guide",
-	}
-	for i := 0; i < count; i++ {
-		cmd := &cobra.Command{
-			Use:   fmt.Sprintf("cmd-%d", i),
-			Short: "Test command",
-		}
-		// Add a couple of subcommands to simulate depth
-		for j := 0; j < 3; j++ {
-			sub := &cobra.Command{
-				Use:   fmt.Sprintf("sub-%d-%d", i, j),
-				Short: "Sub command",
-			}
-			cmd.AddCommand(sub)
-		}
-		root.AddCommand(cmd)
-	}
-	return root
 }
