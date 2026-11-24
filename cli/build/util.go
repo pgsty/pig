@@ -46,7 +46,10 @@ func parsePgVersions(pgVersions string) ([]int, error) {
 
 		// Validate installable PostgreSQL major versions, including beta targets.
 		if !ext.IsInstallablePGMajor(ver) {
-			return nil, fmt.Errorf("PG version %d is not supported (valid: %s)", ver, ext.PostgresInstallableVersionString())
+			return nil, fmt.Errorf("PG version %d is not supported (valid: %s)", ver, ext.PostgresInstallableVersionStringForOS(config.OSCode))
+		}
+		if config.OSType != config.DistroMAC && !ext.SupportsOSPG(config.OSCode, ver) {
+			return nil, fmt.Errorf("PG version %d is not supported on %s (valid: %s)", ver, config.OSCode, ext.PostgresInstallableVersionStringForOS(config.OSCode))
 		}
 
 		if !seen[ver] {

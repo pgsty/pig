@@ -41,6 +41,7 @@ type ExtensionBuilder struct {
 	PackageName string         // Original package name from user
 	Extension   *ext.Extension // The extension being built
 	PGVersions  []int          // PostgreSQL versions to build for
+	ExplicitPG  bool           // Whether PGVersions were explicitly selected via --pg
 	NoDebug     bool           // Explicitly disable automatic debug packages
 
 	// System configuration
@@ -78,6 +79,26 @@ func buildCommandEnvironment(base []string, osType string, noDebug bool, envPATH
 	options, _ := environmentValue(base, "DEB_BUILD_OPTIONS")
 	options = appendEnvironmentOption(options, debNoAutoDebugOption)
 	return setEnvironmentValue(env, "DEB_BUILD_OPTIONS", options)
+}
+
+func debBuildCommandEnvironment(base []string, osType string, noDebug bool, envPATH string, explicitPG bool, pgVersions []int) []string {
+	env := buildCommandEnvironment(base, osType, noDebug, envPATH)
+	if osType != config.DistroDEB || !explicitPG || len(pgVersions) == 0 {
+		return env
+	}
+	verStrs := make([]string, len(pgVersions))
+	for i, v := range pgVersions {
+		verStrs[i] = strconv.Itoa(v)
+	}
+	joined := strings.Join(verStrs, " ")
+	env = setEnvironmentValue(env, "PG_VERSIONS", joined)
+	env = setEnvironmentValue(env, "PG_SUPPORTED_VERSIONS", joined)
+	if len(pgVersions) == 1 {
+		v := verStrs[0]
+		env = setEnvironmentValue(env, "PG_MAJOR", v)
+		env = setEnvironmentValue(env, "PG_CONFIG", fmt.Sprintf("/usr/lib/postgresql/%s/bin/pg_config", v))
+	}
+	return env
 }
 
 func environmentValue(env []string, key string) (string, bool) {
@@ -151,8 +172,8 @@ func defaultBuilderPGVersions(extension *ext.Extension) []int {
 			available = append(available, v)
 		}
 	}
-	if len(available) > 0 {
-		declared = available
+	if len(available) == 0 {
+		return nil
 	}
 
 	// Debian builds typically produce packages only for locally installed PG majors.
@@ -161,17 +182,11 @@ func defaultBuilderPGVersions(extension *ext.Extension) []int {
 	if config.OSType == config.DistroDEB {
 		installed := detectInstalledPGVersionsInDir(debianPgLibDir)
 		if len(installed) > 0 {
-			if inter := intersectSortedInts(declared, installed); len(inter) > 0 {
-				return inter
-			}
-			// If there is no overlap, fall back to installed set; the build system will
-			// still decide what it can actually build, but artifact detection should be
-			// driven by what's present locally.
-			return installed
+			return intersectSortedInts(available, installed)
 		}
 	}
 
-	return declared
+	return available
 }
 
 func detectInstalledPGVersionsInDir(baseDir string) []int {
@@ -190,7 +205,7 @@ func detectInstalledPGVersionsInDir(baseDir string) []int {
 		if err != nil {
 			continue
 		}
-		if v < 10 || v > 99 {
+		if !ext.IsInstallablePGMajorForOS(config.OSCode, v) {
 			continue
 		}
 		if _, ok := seen[v]; ok {
@@ -227,16 +242,20 @@ func (b *ExtensionBuilder) UpdateVersion(pgVersions string) error {
 	if pgVersions == "" || b.Extension == nil {
 		return nil
 	}
-	if versions, err := parsePgVersions(pgVersions); err != nil {
+	versions, err := parsePgVersions(pgVersions)
+	if err != nil {
 		return err
-	} else {
-		b.PGVersions = versions
 	}
+	b.PGVersions = versions
+	b.ExplicitPG = len(versions) > 0
 	return nil
 }
 
 // Build executes the build process
 func (b *ExtensionBuilder) Build() error {
+	if b.Extension != nil && len(b.PGVersions) == 0 {
+		return fmt.Errorf("no supported PostgreSQL versions to build %s on %s", b.PackageName, config.OSCode)
+	}
 	if err := b.initLogger(); err != nil {
 		return fmt.Errorf("failed to initialize logger: %w", err)
 	}
@@ -701,7 +720,7 @@ func (b *ExtensionBuilder) buildForAll() {
 			envPATH += cargoPath
 		}
 	}
-	cmd.Env = buildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH)
+	cmd.Env = debBuildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH, b.ExplicitPG, b.PGVersions)
 
 	// Prepare metadata
 	metadata := []string{
@@ -805,7 +824,7 @@ func (b *ExtensionBuilder) createDEBBuildCommand(pgVer int, task *BuildTask) (*e
 
 	// Set environment
 	envPATH := b.buildPath(pgVer)
-	cmd.Env = buildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH)
+	cmd.Env = debBuildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH, b.ExplicitPG, b.PGVersions)
 
 	metadata := []string{
 		fmt.Sprintf("BUILD: %s PG%d", b.Extension.Name, pgVer),

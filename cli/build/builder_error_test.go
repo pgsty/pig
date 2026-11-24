@@ -362,3 +362,77 @@ func TestBuildSourceForLog(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultBuilderPGVersionsEmptyAndPlatformFiltering(t *testing.T) {
+	oldOSType, oldOSCode, oldOSArch := config.OSType, config.OSCode, config.OSArch
+	oldDebLib := debianPgLibDir
+	t.Cleanup(func() {
+		config.OSType, config.OSCode, config.OSArch = oldOSType, oldOSCode, oldOSArch
+		debianPgLibDir = oldDebLib
+	})
+
+	// PG19-only extension on EL8 must yield empty target list instead of falling back to PG19.
+	config.OSType, config.OSCode, config.OSArch = config.DistroEL, "el8", "amd64"
+	pg19Only := &ext.Extension{Name: "pg19_only", Pkg: "pg19_only", PgVer: []string{"19"}, RpmPg: []string{"19"}, DebPg: []string{"19"}}
+	if got := defaultBuilderPGVersions(pg19Only); len(got) != 0 {
+		t.Fatalf("el8 defaultBuilderPGVersions(pg19_only) = %v, want empty", got)
+	}
+
+	// Build() must fail fast when an extension resolves to zero supported PG versions.
+	b := &ExtensionBuilder{
+		PackageName: "pg19_only",
+		Extension:   pg19Only,
+		OSType:      config.DistroEL,
+		PGVersions:  nil,
+	}
+	if err := b.Build(); err == nil || !strings.Contains(err.Error(), "no supported PostgreSQL versions") {
+		t.Fatalf("Build() with empty PGVersions = %v, want error", err)
+	}
+
+	// DEB installed detection ignores retired PG14 and returns nil on zero overlap.
+	config.OSType, config.OSCode, config.OSArch = config.DistroDEB, "d12", "amd64"
+	tmp := t.TempDir()
+	debianPgLibDir = tmp
+	for _, dir := range []string{"14", "17", "18"} {
+		if err := os.MkdirAll(filepath.Join(tmp, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := detectInstalledPGVersionsInDir(tmp); !reflect.DeepEqual(got, []int{17, 18}) {
+		t.Fatalf("detectInstalledPGVersionsInDir = %v, want [17 18]", got)
+	}
+	if got := defaultBuilderPGVersions(pg19Only); len(got) != 0 {
+		t.Fatalf("d12 defaultBuilderPGVersions(pg19_only with 17/18 installed) = %v, want empty", got)
+	}
+}
+
+func TestDebBuildCommandEnvironmentPropagatesExplicitPG(t *testing.T) {
+	base := []string{"PATH=/usr/bin"}
+
+	singleEnv := debBuildCommandEnvironment(base, config.DistroDEB, false, "/usr/bin", true, []int{19})
+	if v, _ := environmentValue(singleEnv, "PG_VERSIONS"); v != "19" {
+		t.Fatalf("single PG_VERSIONS = %q, want 19", v)
+	}
+	if v, _ := environmentValue(singleEnv, "PG_SUPPORTED_VERSIONS"); v != "19" {
+		t.Fatalf("single PG_SUPPORTED_VERSIONS = %q, want 19", v)
+	}
+	if v, _ := environmentValue(singleEnv, "PG_MAJOR"); v != "19" {
+		t.Fatalf("single PG_MAJOR = %q, want 19", v)
+	}
+	if v, _ := environmentValue(singleEnv, "PG_CONFIG"); v != "/usr/lib/postgresql/19/bin/pg_config" {
+		t.Fatalf("single PG_CONFIG = %q", v)
+	}
+
+	multiEnv := debBuildCommandEnvironment(base, config.DistroDEB, false, "/usr/bin", true, []int{18, 19})
+	if v, _ := environmentValue(multiEnv, "PG_VERSIONS"); v != "18 19" {
+		t.Fatalf("multi PG_VERSIONS = %q, want '18 19'", v)
+	}
+	if _, ok := environmentValue(multiEnv, "PG_MAJOR"); ok {
+		t.Fatalf("multi PG build should not set single PG_MAJOR")
+	}
+
+	implicitEnv := debBuildCommandEnvironment(base, config.DistroDEB, false, "/usr/bin", false, []int{18, 19})
+	if _, ok := environmentValue(implicitEnv, "PG_VERSIONS"); ok {
+		t.Fatalf("implicit DEB build should not force PG_VERSIONS")
+	}
+}

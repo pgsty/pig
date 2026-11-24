@@ -15,17 +15,25 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-const DefaultPgrxVersion = "0.19.3"
+const DefaultPgrxVersion = "0.20.1"
 
 func SetupPgrx(pgrxVersion string, pgVersions string, includeBeta bool) error {
 	if pgrxVersion == "" {
 		pgrxVersion = DefaultPgrxVersion
 	}
-	cargoBin := config.HomeDir + "/.cargo/bin/cargo"
 
-	// Check if cargo is installed
-	if _, err := os.Stat(cargoBin); err != nil {
-		return fmt.Errorf("cargo not found at %s, please install rust first with: pig build rust", cargoBin)
+	var versions []string
+	if pgVersions != "" && pgVersions != "init" {
+		parsed, err := parsePgrxVersions(pgVersions)
+		if err != nil {
+			return err
+		}
+		versions = parsed
+	}
+
+	cargoBin, err := resolveCargoBin()
+	if err != nil {
+		return err
 	}
 
 	// Check if pgrx is already installed, always install/update
@@ -33,7 +41,7 @@ func SetupPgrx(pgrxVersion string, pgVersions string, includeBeta bool) error {
 	output, err := checkCmd.CombinedOutput()
 	if err == nil {
 		currentVersion := strings.TrimSpace(string(output))
-		if strings.Contains(currentVersion, pgrxVersion) {
+		if pgrxVersionMatches(currentVersion, pgrxVersion) {
 			logrus.Infof("cargo-pgrx %s already installed", pgrxVersion)
 		} else {
 			logrus.Infof("Current pgrx version: %s, updating to %s", currentVersion, pgrxVersion)
@@ -63,15 +71,19 @@ func SetupPgrx(pgrxVersion string, pgVersions string, includeBeta bool) error {
 		return nil
 	}
 
-	versions := splitPgrxVersionStrings(pgVersions)
-
 	// Build pgrx init arguments based on OS type
 	var initArgs []string
 	switch config.OSType {
 	case config.DistroEL:
 		initArgs = buildELPgrxArgs(cargoBin, versions, includeBeta)
+		if err := validateLinuxPgrxInitArgs(initArgs, len(versions) > 0); err != nil {
+			return err
+		}
 	case config.DistroDEB:
 		initArgs = buildDEBPgrxArgs(cargoBin, versions, includeBeta)
+		if err := validateLinuxPgrxInitArgs(initArgs, len(versions) > 0); err != nil {
+			return err
+		}
 	case config.DistroMAC:
 		initArgs = buildMacPgrxArgs(cargoBin, versions, includeBeta)
 	default:
@@ -88,6 +100,34 @@ func SetupPgrx(pgrxVersion string, pgVersions string, includeBeta bool) error {
 	return nil
 }
 
+func resolveCargoBin() (string, error) {
+	var candidates []string
+	if cargoHome := strings.TrimSpace(os.Getenv("CARGO_HOME")); cargoHome != "" {
+		candidates = append(candidates, filepath.Join(cargoHome, "bin", "cargo"))
+	}
+	if config.HomeDir != "" {
+		candidates = append(candidates, filepath.Join(config.HomeDir, ".cargo", "bin", "cargo"))
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+	if path, err := exec.LookPath("cargo"); err == nil {
+		return path, nil
+	}
+	fallback := filepath.Join(config.HomeDir, ".cargo", "bin", "cargo")
+	return "", fmt.Errorf("cargo not found in CARGO_HOME, %s, or PATH; please install rust first with: pig build rust", fallback)
+}
+
+func pgrxVersionMatches(output, wantVersion string) bool {
+	fields := strings.Fields(strings.TrimSpace(output))
+	if len(fields) == 0 {
+		return false
+	}
+	return fields[len(fields)-1] == strings.TrimSpace(wantVersion)
+}
+
 func installPgrx(cargoBin string, pgrxVersion string) error {
 	if err := utils.Command([]string{cargoBin, "install", "--locked", fmt.Sprintf("cargo-pgrx@%s", pgrxVersion)}); err != nil {
 		return fmt.Errorf("failed to install cargo-pgrx %s: %v", pgrxVersion, err)
@@ -97,34 +137,46 @@ func installPgrx(cargoBin string, pgrxVersion string) error {
 }
 
 func pgrxAutoDetectVersionStrings(includeBeta bool) []string {
-	versions := ext.PostgresActiveVersionStrings()
-	if includeBeta && ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) {
-		betaVersion := strconv.Itoa(ext.PostgresBetaMajorVersion)
-		if !pgrxVersionStringsContain(versions, betaVersion) {
-			versions = append([]string{betaVersion}, versions...)
-		}
+	active := ext.PostgresActiveMajorVersionsForOS(config.OSCode)
+	versions := make([]string, 0, len(active)+1)
+	if includeBeta && ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) && ext.SupportsOSPG(config.OSCode, ext.PostgresBetaMajorVersion) {
+		versions = append(versions, strconv.Itoa(ext.PostgresBetaMajorVersion))
+	}
+	for _, v := range active {
+		versions = append(versions, strconv.Itoa(v))
 	}
 	return versions
 }
 
-func splitPgrxVersionStrings(pgVersions string) []string {
-	var versions []string
-	for _, version := range strings.Split(pgVersions, ",") {
-		version = strings.TrimSpace(version)
-		if version != "" {
-			versions = append(versions, version)
-		}
+func parsePgrxVersions(pgVersions string) ([]string, error) {
+	parsed, err := parsePgVersions(pgVersions)
+	if err != nil {
+		return nil, err
 	}
-	return versions
+	return intVersionsToStrings(parsed), nil
 }
 
-func pgrxVersionStringsContain(versions []string, target string) bool {
-	for _, version := range versions {
-		if version == target {
-			return true
+func validateLinuxPgrxInitArgs(args []string, explicit bool) error {
+	if len(args) <= 3 {
+		return fmt.Errorf("no supported PostgreSQL installations found for pgrx init on %s (expected pg_config for PG %s)",
+			config.OSCode, ext.PostgresInstallableVersionStringForOS(config.OSCode))
+	}
+	if !explicit {
+		return nil
+	}
+	var missing []string
+	for _, arg := range args[3:] {
+		if idx := strings.Index(arg, "="); idx > 0 {
+			pgConfig := arg[idx+1:]
+			if _, err := os.Stat(pgConfig); err != nil {
+				missing = append(missing, pgConfig)
+			}
 		}
 	}
-	return false
+	if len(missing) > 0 {
+		return fmt.Errorf("requested PostgreSQL pg_config not found: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 func buildELPgrxArgs(cargoBin string, versions []string, includeBeta bool) []string {

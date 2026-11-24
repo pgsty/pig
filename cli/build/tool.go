@@ -14,11 +14,11 @@ import (
 var buildTools = map[string][]string{
 	"el8": {
 		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "rpmdevtools", "dnf-utils", "pgdg-srpm-macros",
-		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "krb5-devel",
+		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "openssl-devel", "krb5-devel",
 	},
 	"el9": {
 		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "rpmdevtools", "dnf-utils", "pgdg-srpm-macros",
-		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "krb5-devel",
+		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "openssl-devel", "krb5-devel",
 	},
 	"el10": {
 		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "rpmdevtools", "dnf-utils", "pgdg-srpm-macros",
@@ -47,7 +47,7 @@ var buildTools = map[string][]string{
 }
 
 func postgresELBuildPackages() []string {
-	versions := ext.PostgresActiveMajorVersionsAsc()
+	versions := ext.PostgresActiveMajorVersionsAscForOS(config.OSCode)
 	packages := make([]string, 0, len(versions)*2)
 	for _, version := range versions {
 		packages = append(packages,
@@ -59,6 +59,9 @@ func postgresELBuildPackages() []string {
 }
 
 func postgresBetaBuildPackages() []string {
+	if !ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) || !ext.SupportsOSPG(config.OSCode, ext.PostgresBetaMajorVersion) {
+		return nil
+	}
 	switch config.OSType {
 	case config.DistroEL:
 		return []string{

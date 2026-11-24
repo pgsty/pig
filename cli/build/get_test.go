@@ -110,6 +110,17 @@ func TestGetSourceFilesSpecialSourceMapping(t *testing.T) {
 			pkg:      "one_sparse",
 			expected: []string{"onesparse-1.0.0.tar.gz", "graphblas-10.2.0.tar.gz", "lagraph-1.2.1.tar.gz"},
 		},
+		{
+			name: "libpgfeutils active PG 15-19 source bundle",
+			pkg:  "libpgfeutils",
+			expected: []string{
+				"postgresql-15.20.tar.gz",
+				"postgresql-16.16.tar.gz",
+				"postgresql-17.12.tar.gz",
+				"postgresql-18.7.tar.gz",
+				"postgresql-19.0.tar.gz",
+			},
+		},
 	}
 
 	for _, tt := range tests {

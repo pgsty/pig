@@ -18,6 +18,7 @@ func withBuildToolTestEnv(t *testing.T, osType, osVersion, osCode string, active
 	oldOSVersion := config.OSVersion
 	oldOSCode := config.OSCode
 	oldActivePG := ext.PostgresActiveMajorVersions
+	oldBeta := ext.PostgresBetaMajorVersion
 
 	config.OSType = osType
 	config.OSVersion = osVersion
@@ -29,13 +30,13 @@ func withBuildToolTestEnv(t *testing.T, osType, osVersion, osCode string, active
 		config.OSVersion = oldOSVersion
 		config.OSCode = oldOSCode
 		ext.PostgresActiveMajorVersions = oldActivePG
+		ext.PostgresBetaMajorVersion = oldBeta
 	}
 }
 
 func TestBuildToolInstallCommandELEnumeratesExactPostgresPackages(t *testing.T) {
-	activePG := []int{18, 17, 16, 15, 14}
-	wantPGPackages := []string{
-		"postgresql14-devel", "postgresql14-server",
+	activePG := []int{19, 18, 17, 16, 15}
+	basePGPackages := []string{
 		"postgresql15-devel", "postgresql15-server",
 		"postgresql16-devel", "postgresql16-server",
 		"postgresql17-devel", "postgresql17-server",
@@ -45,10 +46,11 @@ func TestBuildToolInstallCommandELEnumeratesExactPostgresPackages(t *testing.T) 
 	tests := []struct {
 		osCode    string
 		osVersion string
+		wantPG19  bool
 	}{
-		{osCode: "el8", osVersion: "8"},
-		{osCode: "el9", osVersion: "9"},
-		{osCode: "el10", osVersion: "10"},
+		{osCode: "el8", osVersion: "8", wantPG19: false},
+		{osCode: "el9", osVersion: "9", wantPG19: true},
+		{osCode: "el10", osVersion: "10", wantPG19: true},
 	}
 
 	for _, tt := range tests {
@@ -64,17 +66,22 @@ func TestBuildToolInstallCommandELEnumeratesExactPostgresPackages(t *testing.T) 
 				t.Fatalf("install command prefix = %v, want dnf install -y", got)
 			}
 
-			for _, pkg := range wantPGPackages {
+			for _, pkg := range basePGPackages {
 				if !slices.Contains(got, pkg) {
 					t.Fatalf("%s command missing %s:\n%v", tt.osCode, pkg, got)
 				}
 			}
-			for _, pkg := range []string{
-				fmt.Sprintf("postgresql%d-devel", ext.PostgresBetaMajorVersion),
-				fmt.Sprintf("postgresql%d-server", ext.PostgresBetaMajorVersion),
-			} {
+			if !slices.Contains(got, "openssl-devel") {
+				t.Fatalf("%s command missing openssl-devel:\n%v", tt.osCode, got)
+			}
+			for _, pkg := range []string{"postgresql19-devel", "postgresql19-server"} {
+				if slices.Contains(got, pkg) != tt.wantPG19 {
+					t.Fatalf("%s PG19 package %s presence = %t, want %t:\n%v", tt.osCode, pkg, slices.Contains(got, pkg), tt.wantPG19, got)
+				}
+			}
+			for _, pkg := range []string{"postgresql14-devel", "postgresql14-server"} {
 				if slices.Contains(got, pkg) {
-					t.Fatalf("%s default command should not include beta package %s:\n%v", tt.osCode, pkg, got)
+					t.Fatalf("%s default command should not include retired package %s:\n%v", tt.osCode, pkg, got)
 				}
 			}
 			for _, token := range got {
@@ -141,9 +148,19 @@ func TestBuildToolInstallCommandMiniDropsPostgresBuildDependencies(t *testing.T)
 }
 
 func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
-	cleanup := withBuildToolTestEnv(t, config.DistroEL, "10", "el10", []int{18, 17, 16, 15, 14})
+	cleanup := withBuildToolTestEnv(t, config.DistroEL, "10", "el10", []int{19, 18, 17, 16, 15})
 	defer cleanup()
 
+	// When no beta major is active (PostgresBetaMajorVersion=0), --beta is a no-op.
+	noBetaGot, err := buildToolInstallCommand("", true)
+	if err != nil {
+		t.Fatalf("buildToolInstallCommand(no-active-beta) returned error: %v", err)
+	}
+	if slices.Contains(noBetaGot, "postgresql0-devel") {
+		t.Fatalf("inactive beta must not emit postgresql0 packages: %v", noBetaGot)
+	}
+
+	ext.PostgresBetaMajorVersion = 20
 	got, err := buildToolInstallCommand("", true)
 	if err != nil {
 		t.Fatalf("buildToolInstallCommand(beta) returned error: %v", err)
@@ -157,11 +174,23 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 			t.Fatalf("beta command missing %s:\n%v", pkg, got)
 		}
 	}
+
+	// EL 8 must not request beta PG 20+ packages.
+	config.OSCode = "el8"
+	config.OSVersion = "8"
+	el8Got, err := buildToolInstallCommand("", true)
+	if err != nil {
+		t.Fatalf("buildToolInstallCommand(el8,beta) returned error: %v", err)
+	}
+	if slices.Contains(el8Got, "postgresql20-devel") || slices.Contains(el8Got, "postgresql20-server") {
+		t.Fatalf("el8 beta command must not include PG20 packages: %v", el8Got)
+	}
 }
 
 func TestBuildToolInstallCommandBetaAddsDebianBetaPackages(t *testing.T) {
-	cleanup := withBuildToolTestEnv(t, config.DistroDEB, "12", "d12", []int{18, 17, 16, 15, 14})
+	cleanup := withBuildToolTestEnv(t, config.DistroDEB, "12", "d12", []int{19, 18, 17, 16, 15})
 	defer cleanup()
+	ext.PostgresBetaMajorVersion = 20
 
 	got, err := buildToolInstallCommand("", true)
 	if err != nil {

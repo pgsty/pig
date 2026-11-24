@@ -89,11 +89,11 @@ var SpecialSourceMapping = map[string][]string{
 
 	// Multi-version PostgreSQL source packages
 	"libpgfeutils": {
-		"postgresql-14.23.tar.gz",
-		"postgresql-15.18.tar.gz",
-		"postgresql-16.14.tar.gz",
-		"postgresql-17.10.tar.gz",
-		"postgresql-18.4.tar.gz",
+		"postgresql-15.20.tar.gz",
+		"postgresql-16.16.tar.gz",
+		"postgresql-17.12.tar.gz",
+		"postgresql-18.7.tar.gz",
+		"postgresql-19.0.tar.gz",
 	},
 }
 

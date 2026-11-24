@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"pig/cli/ext"
 	"pig/internal/config"
 	"pig/internal/utils"
+	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -41,13 +43,14 @@ func InstallDepsList(packages []string, pgVersionsStr string) error {
 		return fmt.Errorf("no packages specified")
 	}
 
-	// Parse PG versions if provided
+	// Parse and validate PG versions if provided
 	var pgVersions []string
-	if pgVersionsStr != "" {
-		pgVersions = strings.Split(pgVersionsStr, ",")
-		for i := range pgVersions {
-			pgVersions[i] = strings.TrimSpace(pgVersions[i])
+	if strings.TrimSpace(pgVersionsStr) != "" {
+		parsed, err := parsePgVersions(pgVersionsStr)
+		if err != nil {
+			return err
 		}
+		pgVersions = intVersionsToStrings(parsed)
 	}
 
 	var failed []string
@@ -113,13 +116,19 @@ func installRpmDep(pkg string, pgVersion string) error {
 		// Prefer user-provided PG major when available.
 		if reqPgVer != "" {
 			pgVer = reqPgVer
-		} else if inferred := inferRPMPGMajorFromSpec(specFile); inferred != "" {
-			pgVer = inferred
+		} else {
+			if e, err := ResolvePackage(pkg); err == nil && len(e.RpmPg) > 0 {
+				return fmt.Errorf("[FAIL] %s has no compatible PostgreSQL version on %s (declared rpm_pg: %s)",
+					pkgName, config.OSCode, strings.Join(e.RpmPg, ","))
+			}
+			if inferred := inferRPMPGMajorFromSpec(specFile); inferred != "" {
+				pgVer = inferred
+			}
 		}
 	}
 	if pgVer == "" {
-		// Last-resort fallback for legacy specs without pgmajorversion macro.
-		pgVer = "16"
+		// Last-resort fallback for specs without pgmajorversion macro.
+		pgVer = strconv.Itoa(ext.PostgresDefaultMajorVersion)
 		if extPkg {
 			logrus.Warnf("unable to infer PG major for %s, fallback to PG%s", pkgName, pgVer)
 		}
@@ -150,8 +159,8 @@ func resolveRPMBuildSpecAndPG(pkg string, reqPgVer string) (string, string, bool
 
 		pgVer := reqPgVer
 		if pgVer == "" && len(ext.RpmPg) > 0 {
-			// Use extension's highest/first declared RPM PG version.
-			pgVer = ext.RpmPg[0]
+			// Use extension's first OS-compatible declared RPM PG version.
+			pgVer = selectRPMBuildPGVersion(ext.RpmPg, config.OSCode)
 		}
 		return pkgName, pgVer, true
 	}
@@ -164,6 +173,24 @@ func resolveRPMBuildSpecAndPG(pkg string, reqPgVer string) (string, string, bool
 	}
 
 	return pkg, reqPgVer, false
+}
+
+func selectRPMBuildPGVersion(rpmPg []string, osCode string) string {
+	var fallback string
+	for _, raw := range rpmPg {
+		verStr := strings.TrimSpace(raw)
+		ver, err := strconv.Atoi(verStr)
+		if err != nil || !ext.SupportsOSPG(osCode, ver) {
+			continue
+		}
+		if ext.IsInstallablePGMajor(ver) {
+			return verStr
+		}
+		if fallback == "" {
+			fallback = verStr
+		}
+	}
+	return fallback
 }
 
 func inferRPMPGMajorFromSpec(specFile string) string {
@@ -293,21 +320,26 @@ func resolveDebPGVersionsForDeps(pkg string, pgVersion string, deps []string) ([
 		return []string{strings.TrimSpace(pgVersion)}, nil
 	}
 
-	if ext, err := ResolvePackage(pkg); err == nil {
+	if e, err := ResolvePackage(pkg); err == nil {
 		installed := intVersionsToStrings(detectInstalledPGVersionsInDir(debianPgLibDir))
-		if len(ext.DebPg) > 0 {
+		if len(e.DebPg) > 0 {
+			declared := filterCompatibleBuildPGStrings(e.DebPg, config.OSCode)
+			if len(declared) == 0 {
+				return nil, fmt.Errorf("[FAIL] %s build dep missing: no compatible PostgreSQL version on %s (declared deb_pg: %s)",
+					pkg, config.OSCode, strings.Join(e.DebPg, ","))
+			}
 			if len(installed) > 0 {
-				if inter := intersectStringSets(installed, ext.DebPg); len(inter) > 0 {
+				if inter := intersectStringSets(installed, declared); len(inter) > 0 {
 					return inter, nil
 				}
 			}
-			return dedupeStrings(ext.DebPg), nil
+			return declared, nil
 		}
 		if len(installed) > 0 {
 			return dedupeStrings(installed), nil
 		}
-		if len(ext.PgVer) > 0 {
-			return dedupeStrings(ext.PgVer), nil
+		if declared := filterCompatibleBuildPGStrings(e.PgVer, config.OSCode); len(declared) > 0 {
+			return declared, nil
 		}
 	} else {
 		installed := detectInstalledPGVersionsInDir(debianPgLibDir)
@@ -317,6 +349,32 @@ func resolveDebPGVersionsForDeps(pkg string, pgVersion string, deps []string) ([
 	}
 
 	return nil, fmt.Errorf("[FAIL] %s build dep missing: PGVERSION placeholder exists but no PG version can be resolved (use --pg <major>)", pkg)
+}
+
+func filterCompatibleBuildPGStrings(versions []string, osCode string) []string {
+	var installable []string
+	var legacy []string
+	seen := make(map[string]struct{}, len(versions))
+	for _, raw := range versions {
+		verStr := strings.TrimSpace(raw)
+		ver, err := strconv.Atoi(verStr)
+		if err != nil || !ext.SupportsOSPG(osCode, ver) {
+			continue
+		}
+		if _, ok := seen[verStr]; ok {
+			continue
+		}
+		seen[verStr] = struct{}{}
+		if ext.IsInstallablePGMajor(ver) {
+			installable = append(installable, verStr)
+		} else {
+			legacy = append(legacy, verStr)
+		}
+	}
+	if len(installable) > 0 {
+		return installable
+	}
+	return legacy
 }
 
 func containsPGVersionPlaceholder(deps []string) bool {

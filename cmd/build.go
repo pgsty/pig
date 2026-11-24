@@ -416,7 +416,7 @@ func init() {
 	buildRustCmd.Flags().BoolVarP(&buildRustMirror, "mirror", "m", false, "use China mirrors for rustup and Cargo")
 
 	// Add pgrx specific flags
-	buildPgrxCmd.Flags().StringVar(&buildPgrxPg, "pg", "", "comma-separated PG versions to init (e.g. '18,17,16'), 'init' for no args, or auto-detect if empty")
+	buildPgrxCmd.Flags().StringVar(&buildPgrxPg, "pg", "", "comma-separated PG versions to init (e.g. '19,18,17'), 'init' for no args, or auto-detect if empty")
 
 	// Add spec specific flags
 	buildSpecCmd.Flags().BoolVarP(&buildSpecForce, "force", "f", false, "force re-download tarball even if exists")
@@ -427,16 +427,16 @@ func init() {
 	buildGetCmd.Flags().BoolVarP(&buildGetMirror, "mirror", "m", false, "prefer mirror (pigsty.cc) as primary source")
 
 	// Add dep specific flags
-	buildDepCmd.Flags().StringVar(&buildDepPg, "pg", "", "comma-separated PG versions (e.g. '17,16'), auto-detect from extension if empty")
+	buildDepCmd.Flags().StringVar(&buildDepPg, "pg", "", "comma-separated PG versions (e.g. '19,18'), auto-detect from extension if empty")
 
 	// Add ext specific flags (formerly pkg)
-	buildExtCmd.Flags().StringVar(&buildPkgPg, "pg", "", "comma-separated PG versions (e.g. '17,16'), auto-detect from extension if empty")
+	buildExtCmd.Flags().StringVar(&buildPkgPg, "pg", "", "comma-separated PG versions (e.g. '19,18'), auto-detect from extension if empty")
 	buildExtCmd.Flags().BoolVar(&buildPkgNoDebug, "nodbg", false, "disable automatic debug packages (RPM debuginfo/debugsource; DEB dbgsym)")
 	buildExtCmd.Flags().BoolVarP(&buildPkgSymbol, "symbol", "s", false, "build with debug symbols")
 	_ = buildExtCmd.Flags().MarkDeprecated("symbol", "debug packages are built by default; omit --symbol or use --nodbg to disable them")
 
 	// Add pkg specific flags (formerly all)
-	buildPkgCmd.Flags().StringVar(&buildAllPg, "pg", "", "comma-separated PG versions (e.g. '17,16'), auto-detect from extension if empty")
+	buildPkgCmd.Flags().StringVar(&buildAllPg, "pg", "", "comma-separated PG versions (e.g. '19,18'), auto-detect from extension if empty")
 	buildPkgCmd.Flags().BoolVar(&buildAllNoDebug, "nodbg", false, "disable automatic debug packages (RPM debuginfo/debugsource; DEB dbgsym)")
 	buildPkgCmd.Flags().BoolVarP(&buildAllSymbol, "symbol", "s", false, "build with debug symbols")
 	_ = buildPkgCmd.Flags().MarkDeprecated("symbol", "debug packages are built by default; omit --symbol or use --nodbg to disable them")
