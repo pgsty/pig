@@ -32,6 +32,9 @@ func (m *Manager) AddModule(module string) error {
 		return fmt.Errorf("failed to determine module path: %s", module)
 	}
 	moduleContent := m.getModuleContent(module)
+	if moduleContent == "" && len(m.Module[module]) == 0 {
+		return nil
+	}
 	if err := utils.PutFile(modulePath, []byte(moduleContent)); err != nil {
 		return fmt.Errorf("failed to write module file: %w", err)
 	}
@@ -330,6 +333,9 @@ func addRepoModules(manager *Manager, modules []string, data *RepoAddData, stopO
 			}
 			continue
 		}
+		if len(repos) == 0 && manager.getModuleContent(module) == "" {
+			path = ""
+		}
 		data.AddedRepos = append(data.AddedRepos, &AddedRepoItem{
 			Module: module, FilePath: path, Repos: repos,
 		})
@@ -378,7 +384,7 @@ func rollbackReposStructured(manager *Manager, data *RepoAddData) (*RollbackInfo
 	}
 	addedPaths := make([]string, 0, len(data.AddedRepos))
 	for _, item := range data.AddedRepos {
-		if item == nil {
+		if item == nil || strings.TrimSpace(item.FilePath) == "" {
 			continue
 		}
 		addedPaths = append(addedPaths, item.FilePath)

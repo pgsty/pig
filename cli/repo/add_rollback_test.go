@@ -350,3 +350,51 @@ func TestRemoveAllReposRestoresPartialBackupFailure(t *testing.T) {
 	assertRollbackFixture(t, first, "a\n")
 	assertRollbackFixture(t, second, "b\n")
 }
+
+func TestEmptyBetaModuleWritesNoFileAndRollsBackCleanly(t *testing.T) {
+	_, repoDir := setupAddRollbackTest(t)
+
+	// Adding beta alone succeeds without creating a beta.repo file.
+	res := ConfigureRepos([]string{"beta"}, AddOptions{Region: "default"})
+	if !res.Success {
+		t.Fatalf("expected empty beta module add to succeed, got %+v", res)
+	}
+	data := res.Data.(*RepoAddData)
+	if len(data.AddedRepos) != 1 || data.AddedRepos[0].Module != "beta" || data.AddedRepos[0].FilePath != "" || len(data.AddedRepos[0].Repos) != 0 {
+		t.Fatalf("unexpected beta AddedRepos entry: %+v", data.AddedRepos)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, "beta.repo")); !os.IsNotExist(err) {
+		t.Fatalf("empty beta module must not write beta.repo, stat err=%v", err)
+	}
+	if text := data.Text(); !strings.Contains(text, "Skipped empty module: beta") {
+		t.Fatalf("unexpected empty beta Text() output: %q", text)
+	}
+
+	// Replacement rollback with beta + node skips unwritten beta path cleanly.
+	legacy := "legacy node\n"
+	writeRollbackFixture(t, filepath.Join(repoDir, "legacy.repo"), legacy)
+	var rmTargets []string
+	runAddRepoCommand = func(args []string) error {
+		if len(args) > 0 && args[0] == "cache-update" {
+			return errors.New("cache error")
+		}
+		if len(args) >= 3 && args[0] == "rm" {
+			rmTargets = append(rmTargets, args[2])
+		}
+		return runRepoTestCommand(args)
+	}
+	replaceRes := AddReposWithOptions([]string{"beta", "node"}, AddOptions{Region: "default", Remove: true, Update: true})
+	if replaceRes.Success || replaceRes.Code != output.CodeRepoCacheUpdateFailed {
+		t.Fatalf("expected cache failure, got %+v", replaceRes)
+	}
+	replaceData := replaceRes.Data.(*RepoAddData)
+	if replaceData.RollbackInfo == nil || !replaceData.RollbackInfo.Success {
+		t.Fatalf("rollback failed with empty beta module: %+v", replaceData.RollbackInfo)
+	}
+	for _, target := range rmTargets {
+		if strings.HasSuffix(target, "beta.repo") || target == "." {
+			t.Fatalf("rollback tried to remove unwritten beta path: %v", rmTargets)
+		}
+	}
+	assertRollbackFixture(t, filepath.Join(repoDir, "legacy.repo"), legacy)
+}

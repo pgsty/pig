@@ -238,6 +238,10 @@ func (r *RepoAddData) Text() string {
 		if item == nil {
 			continue
 		}
+		if item.FilePath == "" && len(item.Repos) == 0 {
+			sb.WriteString(fmt.Sprintf("Skipped empty module: %s (no repositories configured)\n", item.Module))
+			continue
+		}
 		sb.WriteString(fmt.Sprintf("Added module: %s -> %s  repos: %s\n", item.Module, item.FilePath, strings.Join(item.Repos, ", ")))
 	}
 	for _, item := range r.Failed {

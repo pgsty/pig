@@ -160,7 +160,7 @@ func TestEmbeddedELCatalogModuleHotfixPolicy(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "pgdg-common", "pgdg18"} {
+	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "pgdg-common", "pgdg18", "pgdg19"} {
 		repository := m.Map[name]
 		if repository == nil {
 			t.Fatalf("hotfix repository %s not loaded", name)
@@ -168,6 +168,60 @@ func TestEmbeddedELCatalogModuleHotfixPolicy(t *testing.T) {
 		if got := repository.Meta["module_hotfixes"]; got != "1" {
 			t.Errorf("repository %s module_hotfixes = %q, want 1", name, got)
 		}
+	}
+	if got, want := m.Module["pgdg"], []string{"pgdg-common", "pgdg19", "pgdg18", "pgdg17", "pgdg16", "pgdg15"}; !slices.Equal(got, want) {
+		t.Fatalf("EL pgdg module = %v, want %v", got, want)
+	}
+	if _, ok := m.Module["beta"]; !ok {
+		t.Fatalf("expected compatibility beta module to remain defined")
+	}
+}
+
+func TestEmbeddedEL8CatalogOmitsPGDG19(t *testing.T) {
+	withELConfig(t, 8, "8", "8.10")
+	m := newELManager("8")
+	if err := m.LoadData(nil); err != nil {
+		t.Fatalf("LoadData returned error: %v", err)
+	}
+	if m.Map["pgdg19"] != nil {
+		t.Fatalf("EL8 unexpectedly loaded pgdg19: %+v", m.Map["pgdg19"])
+	}
+	if m.Map["pgdg18"] == nil {
+		t.Fatal("EL8 missing pgdg18")
+	}
+	if got, want := m.Module["pgdg"], []string{"pgdg-common", "pgdg18", "pgdg17", "pgdg16", "pgdg15"}; !slices.Equal(got, want) {
+		t.Fatalf("EL8 pgdg module = %v, want %v", got, want)
+	}
+	if slices.Contains(m.Module["pgsql"], "pgdg19") || slices.Contains(m.Module["all"], "pgdg19") {
+		t.Fatalf("EL8 modules unexpectedly advertise pgdg19: pgsql=%v all=%v", m.Module["pgsql"], m.Module["all"])
+	}
+	if !slices.Contains(m.Module["node"], "powertools") || slices.Contains(m.Module["node"], "crb") || slices.Contains(m.Module["node"], "security") {
+		t.Fatalf("EL8 node module contains wrong platform repos: %v", m.Module["node"])
+	}
+}
+
+func TestEmbeddedDEBCatalogModulesArePlatformFiltered(t *testing.T) {
+	origType, origCode, origArch := config.OSType, config.OSCode, config.OSArch
+	t.Cleanup(func() {
+		config.OSType, config.OSCode, config.OSArch = origType, origCode, origArch
+	})
+	config.OSType, config.OSCode, config.OSArch = config.DistroDEB, "u24", "x86_64"
+	m := &Manager{
+		OsDistroCode: "u24",
+		OsType:       config.DistroDEB,
+		OsArch:       "x86_64",
+	}
+	if err := m.LoadData(nil); err != nil {
+		t.Fatalf("LoadData returned error: %v", err)
+	}
+	if got, want := m.Module["pgsql"], []string{"pigsty-pgsql", "pgdg"}; !slices.Equal(got, want) {
+		t.Fatalf("Ubuntu 24 pgsql module = %v, want %v", got, want)
+	}
+	if got, want := m.Module["pgdg"], []string{"pgdg"}; !slices.Equal(got, want) {
+		t.Fatalf("Ubuntu 24 pgdg module = %v, want %v", got, want)
+	}
+	if slices.Contains(m.Module["node"], "baseos") || slices.Contains(m.Module["node"], "crb") {
+		t.Fatalf("Ubuntu 24 node module leaks EL repos: %v", m.Module["node"])
 	}
 }
 
@@ -178,8 +232,8 @@ func TestEmbeddedEL7CatalogIsAvailableWithoutModuleHotfixes(t *testing.T) {
 		t.Fatalf("LoadData returned error: %v", err)
 	}
 
-	if len(m.List) != 19 || len(m.Map) != 19 {
-		t.Fatalf("EL7 repository count: list=%d map=%d, want 19", len(m.List), len(m.Map))
+	if len(m.List) != 17 || len(m.Map) != 17 {
+		t.Fatalf("EL7 repository count: list=%d map=%d, want 17", len(m.List), len(m.Map))
 	}
 	for _, repository := range m.List {
 		if !slices.Contains(repository.Releases, 7) {
@@ -189,7 +243,7 @@ func TestEmbeddedEL7CatalogIsAvailableWithoutModuleHotfixes(t *testing.T) {
 			t.Errorf("EL7 repository %s unexpectedly enables module_hotfixes", repository.Name)
 		}
 	}
-	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "base", "epel", "pgdg-common", "pgdg14", "pgdg15", "timescaledb", "grafana"} {
+	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "base", "epel", "pgdg-common", "pgdg15", "timescaledb", "grafana"} {
 		if m.Map[name] == nil {
 			t.Errorf("EL7 repository %s not loaded", name)
 		}
@@ -197,6 +251,17 @@ func TestEmbeddedEL7CatalogIsAvailableWithoutModuleHotfixes(t *testing.T) {
 	for _, name := range []string{"mysql", "redis", "kubernetes"} {
 		if m.Map[name] != nil {
 			t.Errorf("removed optional EL7 repository %s unexpectedly loaded", name)
+		}
+	}
+	if got, want := m.Module["pgdg"], []string{"pgdg-common", "pgdg15"}; !slices.Equal(got, want) {
+		t.Fatalf("EL7 pgdg module = %v, want %v", got, want)
+	}
+	if got, want := m.Module["pgsql"], []string{"pigsty-pgsql", "pgdg-common", "pgdg15"}; !slices.Equal(got, want) {
+		t.Fatalf("EL7 pgsql module = %v, want %v", got, want)
+	}
+	for _, mod := range []string{"mysql", "redis", "kube"} {
+		if _, exists := m.Module[mod]; exists {
+			t.Errorf("EL7 unexpectedly exposed unavailable module %s: %v", mod, m.Module[mod])
 		}
 	}
 }

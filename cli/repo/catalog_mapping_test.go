@@ -190,8 +190,8 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 	assertRepo("grafana", "Grafana", "rpm", "x86_64", []int{7, 8, 9, 10}, "")
 	assertRepo("pigsty-pgsql", "Pigsty PGSQL", "rpm", "aarch64", []int{7, 8, 9, 10}, "")
 	assertRepo("base", "EL 7 Base", "rpm", "x86_64", []int{7}, "https://archive.kernel.org/centos-vault/7.9.2009/os/$basearch/")
-	assertRepo("pgdg19-beta", "PostgreSQL 19b", "rpm", "x86_64", []int{8, 9, 10}, "")
-	assertRepo("pgdg19-beta", "PostgreSQL 19b", "rpm", "aarch64", []int{9, 10}, "")
+	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "x86_64", []int{9, 10}, "")
+	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "aarch64", []int{9, 10}, "")
 	assertRepo("mongo", "MongoDB", "rpm", "x86_64", []int{8, 9, 10}, "")
 	assertRepo("gitlab-ee", "Gitlab EE", "rpm", "x86_64", []int{8, 9, 10}, "")
 	assertRepo("gitlab-ce", "Gitlab CE", "rpm", "aarch64", []int{8, 9, 10}, "")
@@ -205,8 +205,16 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 		if slices.Contains([]string{"mysql", "redis", "kubernetes"}, r.Name) && slices.Contains(r.Releases, 7) {
 			t.Fatalf("removed optional repository %s must not advertise EL7: %+v", r.Name, r)
 		}
-		if r.Name == "pgdg19-beta" && slices.Contains(r.Releases, 8) && slicesContains(r.Arch, "aarch64") {
-			t.Fatalf("pgdg19-beta must not advertise unavailable EL8 aarch64 metadata: %+v", r)
+		if r.Name == "pgdg19" && slices.Contains(r.Releases, 8) {
+			t.Fatalf("pgdg19 must not advertise unsupported EL8 release: %+v", r)
+		}
+		if r.Name == "pgdg14" || r.Name == "pgdg14-nonfree" || r.Name == "pgdg19-beta" || r.Name == "pgdg-beta" {
+			t.Fatalf("retired/beta repository %s must not remain in embedded catalog: %+v", r.Name, r)
+		}
+		if slices.Contains([]string{"pgdg15-nonfree", "pgdg16-nonfree", "pgdg17-nonfree", "pgdg18-nonfree"}, r.Name) {
+			if r.Meta["skip_if_unavailable"] != "1" || r.Meta["module_hotfixes"] != "1" {
+				t.Fatalf("%s must set skip_if_unavailable=1 and module_hotfixes=1, got %v", r.Name, r.Meta)
+			}
 		}
 	}
 }
@@ -251,7 +259,7 @@ func TestEmbeddedEL7SpecialGroupBetweenELAndDEB(t *testing.T) {
 	}
 	for _, name := range []string{
 		"pigsty-local", "pigsty-infra", "pigsty-pgsql", "nginx", "docker-ce",
-		"pgdg-common", "pgdg14", "pgdg15", "pgdg-extras", "pgdg14-nonfree", "pgdg15-nonfree",
+		"pgdg-common", "pgdg15", "pgdg-extras", "pgdg15-nonfree",
 		"timescaledb", "grafana",
 	} {
 		if !sharedEL7[name] {
@@ -283,12 +291,12 @@ func TestEmbeddedEL7CatalogMatchesSelectedPigstyRepositories(t *testing.T) {
 		{"nginx", "Nginx Repo", "nginx"}, {"docker-ce", "Docker CE", "docker"},
 		{"base", "EL 7 Base", "node"}, {"updates", "EL 7 Updates", "node"}, {"extras", "EL 7 Extras", "node"}, {"epel", "EL 7 EPEL", "node"},
 		{"centos-sclo", "EL 7 SCLo", "node"}, {"centos-sclo-rh", "EL 7 SCLo rh", "node"},
-		{"pgdg-common", "PostgreSQL Common", "pgsql"}, {"pgdg14", "PostgreSQL 14", "pgsql"}, {"pgdg15", "PostgreSQL 15", "pgsql"},
-		{"pgdg-extras", "PostgreSQL Extra", "extra"}, {"pgdg14-nonfree", "PostgreSQL 14+", "extra"}, {"pgdg15-nonfree", "PostgreSQL 15+", "extra"},
+		{"pgdg-common", "PostgreSQL Common", "pgsql"}, {"pgdg15", "PostgreSQL 15", "pgsql"},
+		{"pgdg-extras", "PostgreSQL Extra", "extra"}, {"pgdg15-nonfree", "PostgreSQL 15+", "extra"},
 		{"timescaledb", "TimescaleDB", "extra"}, {"grafana", "Grafana", "grafana"},
 	}
 	if len(el7) != len(want) {
-		t.Fatalf("EL7 catalog contains %d unique repositories, want %d selected from Pigsty el7.x86_64.yml", len(el7), len(want))
+		t.Fatalf("EL7 catalog contains %d unique repositories, want %d", len(el7), len(want))
 	}
 	for _, item := range want {
 		r, ok := el7[item.name]
@@ -320,7 +328,7 @@ func TestEmbeddedEL7CatalogMatchesSelectedPigstyRepositories(t *testing.T) {
 	if !strings.Contains(el7["epel"].BaseURL["china"], "/epel-archive/") {
 		t.Errorf("EL7 EPEL China mirror must use the archive tree: %q", el7["epel"].BaseURL["china"])
 	}
-	for _, name := range []string{"pgdg14-nonfree", "pgdg15-nonfree"} {
+	for _, name := range []string{"pgdg15-nonfree"} {
 		if el7[name].Meta["skip_if_unavailable"] != "1" {
 			t.Errorf("EL7 repository %s must preserve Pigsty skip_if_unavailable", name)
 		}
@@ -362,7 +370,7 @@ func TestPGDGChinaMirrorContract(t *testing.T) {
 	}
 
 	var yumCount int
-	var aptStable, aptBeta bool
+	var aptStable bool
 	for _, r := range repos {
 		defaultURL := r.BaseURL["default"]
 		chinaURL := r.BaseURL["china"]
@@ -390,17 +398,11 @@ func TestPGDGChinaMirrorContract(t *testing.T) {
 				t.Fatalf("PGDG APT China mirror = %q, want %q", chinaURL, want)
 			}
 			aptStable = true
-		case r.Name == "pgdg-beta" && strings.Contains(defaultURL, "apt.postgresql.org"):
-			want := "https://mirrors.cloud.tencent.com/postgresql/repos/apt/ ${distro_codename}-pgdg-testing main 19"
-			if chinaURL != want {
-				t.Fatalf("PGDG beta APT China mirror = %q, want %q", chinaURL, want)
-			}
-			aptBeta = true
 		}
 	}
 
-	if yumCount == 0 || !aptStable || !aptBeta {
-		t.Fatalf("incomplete PGDG mirror coverage: yum=%d apt-stable=%t apt-beta=%t", yumCount, aptStable, aptBeta)
+	if yumCount == 0 || !aptStable {
+		t.Fatalf("incomplete PGDG mirror coverage: yum=%d apt-stable=%t", yumCount, aptStable)
 	}
 }
 

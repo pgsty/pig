@@ -132,14 +132,14 @@ func (m *Manager) LoadData(data []byte) error {
 		if repo.Available(m.OsDistroCode, m.OsArch) {
 			m.List = append(m.List, repo)
 			m.Map[repo.Name] = repo
-		}
-		if repo.Module != "" {
-			if _, exists := m.Module[repo.Module]; !exists {
-				m.Module[repo.Module] = make([]string, 0)
-			}
-			// append repo name to module list if not already present
-			if !slices.Contains(m.Module[repo.Module], repo.Name) {
-				m.Module[repo.Module] = append(m.Module[repo.Module], repo.Name)
+			if repo.Module != "" {
+				if _, exists := m.Module[repo.Module]; !exists {
+					m.Module[repo.Module] = make([]string, 0)
+				}
+				// append repo name to module list if not already present
+				if !slices.Contains(m.Module[repo.Module], repo.Name) {
+					m.Module[repo.Module] = append(m.Module[repo.Module], repo.Name)
+				}
 			}
 		}
 	}
@@ -179,21 +179,51 @@ func mergeRepoMeta(defaults, overrides map[string]string) map[string]string {
 	return defaults
 }
 
+func (m *Manager) availableRepos(names ...string) []string {
+	result := make([]string, 0, len(names))
+	for _, name := range names {
+		if _, ok := m.Map[name]; ok {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+func joinUniqueRepos(groups ...[]string) []string {
+	var result []string
+	seen := make(map[string]bool)
+	for _, group := range groups {
+		for _, name := range group {
+			if name != "" && !seen[name] {
+				seen[name] = true
+				result = append(result, name)
+			}
+		}
+	}
+	if result == nil {
+		return []string{}
+	}
+	return result
+}
+
 // adjustRepoMeta adjusts the repository metadata
 func (m *Manager) addDefaultModules() {
 	switch m.OsType {
 	case config.DistroEL:
-		m.Module["pigsty"] = []string{"pigsty-infra", "pigsty-pgsql"}
-		m.Module["pgdg"] = []string{"pgdg-common", "pgdg18", "pgdg17", "pgdg16", "pgdg15", "pgdg14"}
-		m.Module["all"] = append(m.Module["pigsty"], append(m.Module["pgdg"], m.Module["node"]...)...)
+		m.Module["pigsty"] = m.availableRepos("pigsty-infra", "pigsty-pgsql")
+		m.Module["pgdg"] = m.availableRepos("pgdg-common", "pgdg19", "pgdg18", "pgdg17", "pgdg16", "pgdg15")
+		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgdg"], m.Module["node"])
 	case config.DistroDEB:
-		m.Module["pigsty"] = []string{"pigsty-infra", "pigsty-pgsql"}
-		m.Module["pgdg"] = []string{"pgdg"}
-		m.Module["all"] = append(m.Module["pigsty"], append(m.Module["pgdg"], m.Module["node"]...)...)
+		m.Module["pigsty"] = m.availableRepos("pigsty-infra", "pigsty-pgsql")
+		m.Module["pgdg"] = m.availableRepos("pgdg")
+		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgdg"], m.Module["node"])
 	default:
 		m.Module["pigsty"] = []string{"pigsty-infra", "pigsty-pgsql"}
-		m.Module["pgdg"] = m.Module["pgsql"]
-		m.Module["all"] = append([]string{"pigsty-infra"}, append(m.Module["pgsql"], m.Module["node"]...)...)
+		m.Module["pgdg"] = append([]string(nil), m.Module["pgsql"]...)
+		m.Module["all"] = joinUniqueRepos([]string{"pigsty-infra"}, m.Module["pgsql"], m.Module["node"])
+	}
+	if _, exists := m.Module["beta"]; !exists {
+		m.Module["beta"] = []string{}
 	}
 }
 
