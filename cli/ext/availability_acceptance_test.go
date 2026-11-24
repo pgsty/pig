@@ -96,3 +96,68 @@ func TestAvailabilityGlobalTextRecognizesArchitectureAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestAvailabilityEL8OmitsPG19InGlobalMatrixAndRendersNA(t *testing.T) {
+	oldCatalog := Catalog
+	oldOS, oldCode := config.OSType, config.OSCode
+	t.Cleanup(func() {
+		Catalog = oldCatalog
+		config.OSType, config.OSCode = oldOS, oldCode
+	})
+
+	e := &Extension{
+		Name: "postgis", Pkg: "postgis", Lead: true,
+		PgVer:   []string{"19", "18", "17", "16", "15"},
+		RpmRepo: "PGDG",
+		RpmPg:   []string{"19", "18", "17", "16", "15"},
+		Extra: map[string]interface{}{
+			"matrix": []interface{}{
+				"el8i:19:N:f:0::",
+				"el8i:18:A:f:1:G:3.7.0",
+				"el8i:17:M:f:0::",
+				"el9i:19:A:f:1:G:3.7.0",
+			},
+		},
+	}
+	Catalog = &ExtensionCatalog{Extensions: []*Extension{e}, ExtNameMap: map[string]*Extension{e.Name: e}}
+
+	config.OSType, config.OSCode = config.DistroEL, "el8"
+	if got := e.Availability("el8"); got != "15-18" {
+		t.Fatalf("Availability(el8) = %q, want 15-18", got)
+	}
+	if got := e.Availability("el9"); got != "15-19" {
+		t.Fatalf("Availability(el9) = %q, want 15-19", got)
+	}
+
+	res := getGlobalAvailability("el8", "amd64")
+	data := res.Data.(*ExtensionAvailData)
+	if !res.Success || data.PackageCount != 1 {
+		t.Fatalf("unexpected global availability on el8: %+v", data)
+	}
+	if _, has19 := data.Packages[0].Versions["19"]; has19 {
+		t.Fatalf("el8 global availability must not expose PG 19: %+v", data.Packages[0].Versions)
+	}
+	text := data.Text()
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "Pkg") {
+			if strings.Contains(line, "19") {
+				t.Fatalf("el8 global matrix header must omit PG 19 column: %q", line)
+			}
+			if !strings.Contains(line, "18") || !strings.Contains(line, "15") {
+				t.Fatalf("el8 global matrix header missing active columns: %q", line)
+			}
+		}
+	}
+
+	// Single-extension matrix keeps PG 19 column and renders PkgNA as n/a (not blank or ambiguous dash).
+	single := buildExtensionAvailData(e).Text()
+	if !strings.Contains(single, "n/a") {
+		t.Fatalf("expected PkgNA cell in single-extension matrix to render n/a, got:\n%s", single)
+	}
+	if got := strings.TrimSpace(formatCell(&PkgMatrixEntry{State: PkgNA}, cellWidth)); got != "n/a" {
+		t.Fatalf("formatCell(PkgNA) = %q, want n/a", got)
+	}
+	if got := strings.TrimSpace(formatCell(&PkgMatrixEntry{State: PkgMiss}, cellWidth)); got != "" {
+		t.Fatalf("formatCell(PkgMiss) = %q, want blank", got)
+	}
+}

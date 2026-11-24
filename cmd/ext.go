@@ -144,13 +144,13 @@ Description:
   pig ext add     postgis timescaledb        # install multiple extensions
   pig ext add     pgvector pgvectorscale     # other alias: add, ins, install, a
   pig ext ins     pg_search -y               # auto confirm installation
-  pig ext install pgsql                      # install the latest version of postgresql kernel
-  pig ext a pg17                             # install postgresql 17 kernel packages
-  pig ext ins pg16                           # install postgresql 16 kernel packages
-  pig ext install pg15-core                  # install postgresql 15 core packages
-  pig ext install pg14-main -y               # install pg 14 + essential extensions (vector, repack, wal2json)
-  pig ext install pg14-devel --yes           # install pg 14 devel packages (auto-confirm)
-  pig ext install pg14-mini                  # install postgresql 14 minimal packages
+  pig ext install pgsql                      # install the default version of postgresql kernel (PG 18)
+  pig ext a pg19                             # install postgresql 19 kernel packages
+  pig ext ins pg18                           # install postgresql 18 kernel packages
+  pig ext install pg17-core                  # install postgresql 17 core packages
+  pig ext install pg18-main -y               # install pg 18 + essential extensions (vector, repack, wal2json)
+  pig ext install pg16-devel --yes           # install pg 16 devel packages (auto-confirm)
+  pig ext install pg15-mini                  # install postgresql 15 minimal packages
   pig ext install pgsql-common               # install common utils such as patroni pgbouncer pgbackrest,...
   pig ext add postgis --plan                 # preview install plan without executing
   pig ext add postgis -o json --plan         # plan output in JSON format
@@ -400,7 +400,7 @@ func probePostgresMajorVersion(opts pgMajorProbeOptions) (int, error) {
 	}
 
 	if opts.DefaultVersion != 0 {
-		logrus.Debugf("no active PostgreSQL found, fall back to the latest Major %d", opts.DefaultVersion)
+		logrus.Debugf("no active PostgreSQL found, fall back to the default Major %d", opts.DefaultVersion)
 		return opts.DefaultVersion, nil
 	}
 

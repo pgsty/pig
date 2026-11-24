@@ -41,7 +41,7 @@ func BuildAddPlan(pgVer int, names []string, yes bool) *output.Plan {
 	}
 
 	if pgVer == 0 {
-		pgVer = PostgresLatestMajorVersion()
+		pgVer = PostgresDefaultMajorVersion
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, true)
@@ -203,7 +203,7 @@ func BuildRmPlan(pgVer int, names []string, yes bool) (*output.Plan, error) {
 	}
 
 	if pgVer == 0 {
-		pgVer = PostgresLatestMajorVersion()
+		pgVer = PostgresDefaultMajorVersion
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, false)

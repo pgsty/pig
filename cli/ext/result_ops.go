@@ -199,9 +199,9 @@ func getGlobalAvailability(osCode, arch string) *output.Result {
 		matrix := ext.GetPkgMatrix()
 		versions := make(map[string]string)
 
-		// Use the centralized PostgreSQL version list
+		// Use the OS-compatible active PostgreSQL version list
 		normArch := normalizeMatrixArch(arch)
-		for _, pg := range PostgresActiveMajorVersions {
+		for _, pg := range PostgresActiveMajorVersionsForOS(osCode) {
 			if matrix != nil {
 				entry := matrix.Get(osCode, normArch, pg)
 				if entry != nil && entry.State == PkgAvail {
@@ -238,9 +238,10 @@ func buildExtensionAvailData(e *Extension) *ExtensionAvailData {
 
 	leadExt := getLeadExtension(e)
 	matrix := leadExt.GetPkgMatrix()
+	activeMatrix := matrix.FilterActivePG()
 
-	entries := make([]*MatrixEntry, 0, len(matrix))
-	for _, entry := range matrix {
+	entries := make([]*MatrixEntry, 0, len(activeMatrix))
+	for _, entry := range activeMatrix {
 		if entry != nil {
 			entries = append(entries, &MatrixEntry{
 				OS:      entry.OS,

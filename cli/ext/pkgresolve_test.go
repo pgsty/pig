@@ -117,6 +117,7 @@ func TestResolveExtensionPackagesWithVersionSpec(t *testing.T) {
 }
 
 func TestResolveExtensionPackagesBetaPGDirectExtension(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	ext := &Extension{
 		Name:   "test_ext",
 		Pkg:    "test_pkg",

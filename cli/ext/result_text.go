@@ -419,7 +419,7 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 			return packages[i].ID < packages[j].ID
 		})
 
-		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, PostgresActiveMajorVersions))
+		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, PostgresActiveMajorVersionsForOS(osCode)))
 		return sb.String()
 	}
 

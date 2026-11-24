@@ -101,19 +101,20 @@ func TestResolveCategoryAliasVisibleOnly(t *testing.T) {
 }
 
 func TestResolveBetaCategoryAliasUsesLatestStablePGDGTemplate(t *testing.T) {
-	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"el9i:18:A:f:1:G:1.0"})
-	extPGDG.RpmPkg, extPGDG.RpmRepo, extPGDG.RpmPg = "pg_cron_$v", "PGDG", []string{"18"}
+	withSimulatedBetaPG(t, 20)
+	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"el9i:19:A:f:1:G:1.0"})
+	extPGDG.RpmPkg, extPGDG.RpmRepo, extPGDG.RpmPg = "pg_cron_$v", "PGDG", []string{"19"}
 
 	// Non-delimited $v pattern: must be rendered for the target version directly,
-	// not derived from the PG18 name via "_18" text rewriting.
-	extNonDelim := newTestCategoryExt(105, "dbt2", "dbt2", "TIME", []string{"el9i:18:A:f:1:G:0.61"})
-	extNonDelim.RpmPkg, extNonDelim.RpmRepo, extNonDelim.RpmPg = "dbt2-pg$v-extensions", "PGDG", []string{"18"}
+	// not derived from the PG19 name via "_19" text rewriting.
+	extNonDelim := newTestCategoryExt(105, "dbt2", "dbt2", "TIME", []string{"el9i:19:A:f:1:G:0.61"})
+	extNonDelim.RpmPkg, extNonDelim.RpmRepo, extNonDelim.RpmPg = "dbt2-pg$v-extensions", "PGDG", []string{"19"}
 
-	extPigsty := newTestCategoryExt(110, "pg_task", "pg_task", "TIME", []string{"el9i:18:A:f:1:P:1.0"})
-	extPigsty.RpmPkg, extPigsty.RpmRepo, extPigsty.RpmPg = "pg_task_$v", "PIGSTY", []string{"18"}
+	extPigsty := newTestCategoryExt(110, "pg_task", "pg_task", "TIME", []string{"el9i:19:A:f:1:P:1.0"})
+	extPigsty.RpmPkg, extPigsty.RpmRepo, extPigsty.RpmPg = "pg_task_$v", "PIGSTY", []string{"19"}
 
-	extHidden := newTestCategoryExt(120, "pg_hidden", "pg_hidden", "TIME", []string{"el9i:18:A:t:1:G:1.0"})
-	extHidden.RpmPkg, extHidden.RpmRepo, extHidden.RpmPg = "pg_hidden_$v", "PGDG", []string{"18"}
+	extHidden := newTestCategoryExt(120, "pg_hidden", "pg_hidden", "TIME", []string{"el9i:19:A:t:1:G:1.0"})
+	extHidden.RpmPkg, extHidden.RpmRepo, extHidden.RpmPg = "pg_hidden_$v", "PGDG", []string{"19"}
 
 	cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{
 		extPGDG, extNonDelim, extPigsty, extHidden,
@@ -135,13 +136,13 @@ func TestResolveBetaCategoryAliasUsesLatestStablePGDGTemplate(t *testing.T) {
 }
 
 func TestResolveFutureInstallableCategoryAliasDoesNotUseBetaFallback(t *testing.T) {
-	futureMajor := PostgresBetaMajorVersion + 1
+	futureMajor := 21
 	oldInstallable := PostgresInstallableMajorVersions
 	PostgresInstallableMajorVersions = append([]int{futureMajor}, oldInstallable...)
 	defer func() { PostgresInstallableMajorVersions = oldInstallable }()
 
-	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"el9i:18:A:f:1:G:1.0"})
-	extPGDG.RpmPkg, extPGDG.RpmRepo, extPGDG.RpmPg = "pg_cron_$v", "PGDG", []string{"18"}
+	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"el9i:19:A:f:1:G:1.0"})
+	extPGDG.RpmPkg, extPGDG.RpmRepo, extPGDG.RpmPg = "pg_cron_$v", "PGDG", []string{"19"}
 
 	cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{extPGDG})
 	defer cleanup()
@@ -157,11 +158,12 @@ func TestResolveFutureInstallableCategoryAliasDoesNotUseBetaFallback(t *testing.
 }
 
 func TestResolveBetaPgsqlCategoryAliasUsesLatestStableDEBTemplate(t *testing.T) {
-	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"u24i:18:A:f:1:G:1.0"})
-	extPGDG.DebPkg, extPGDG.DebRepo, extPGDG.DebPg = "postgresql-$v-cron", "PGDG", []string{"18"}
+	withSimulatedBetaPG(t, 20)
+	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"u24i:19:A:f:1:G:1.0"})
+	extPGDG.DebPkg, extPGDG.DebRepo, extPGDG.DebPg = "postgresql-$v-cron", "PGDG", []string{"19"}
 
-	extPigsty := newTestCategoryExt(110, "pg_task", "pg_task", "TIME", []string{"u24i:18:A:f:1:P:1.0"})
-	extPigsty.DebPkg, extPigsty.DebRepo, extPigsty.DebPg = "postgresql-$v-pg-task", "PIGSTY", []string{"18"}
+	extPigsty := newTestCategoryExt(110, "pg_task", "pg_task", "TIME", []string{"u24i:19:A:f:1:P:1.0"})
+	extPigsty.DebPkg, extPigsty.DebRepo, extPigsty.DebPg = "postgresql-$v-pg-task", "PIGSTY", []string{"19"}
 
 	cleanup := withCategoryAliasTestEnv(t, config.DistroDEB, "u24", "amd64", []*Extension{
 		extPGDG, extPigsty,
@@ -175,6 +177,70 @@ func TestResolveBetaPgsqlCategoryAliasUsesLatestStableDEBTemplate(t *testing.T) 
 	want := []string{fmt.Sprintf("postgresql-%d-cron", PostgresBetaMajorVersion)}
 	if !reflect.DeepEqual(res.Packages, want) {
 		t.Fatalf("resolved packages mismatch\nwant: %v\ngot:  %v", want, res.Packages)
+	}
+}
+
+func TestResolvePG19CategoryAliasUsesNativeMatrixAndDefault18(t *testing.T) {
+	extOnly18 := newTestCategoryExt(100, "timescaledb", "timescaledb", "TIME", []string{
+		"el9i:19:M:f:0::",
+		"el9i:18:A:f:1:P:2.31.0",
+	})
+	extOnly18.RpmPkg, extOnly18.RpmRepo, extOnly18.RpmPg = "timescaledb-tsl_$v", "PIGSTY", []string{"18"}
+
+	extBoth := newTestCategoryExt(110, "pg_cron", "pg_cron", "TIME", []string{
+		"el9i:19:A:f:1:G:1.6.7",
+		"el9i:18:A:f:1:G:1.6.7",
+		"el8i:19:M:f:0::",
+		"el8i:18:A:f:1:G:1.6.7",
+	})
+	extBoth.RpmPkg, extBoth.RpmRepo, extBoth.RpmPg = "pg_cron_$v", "PGDG", []string{"19", "18"}
+
+	t.Run("el9 default pgsql-time uses PG18 while explicit PG19 uses PG19 matrix", func(t *testing.T) {
+		cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{extOnly18, extBoth})
+		defer cleanup()
+
+		defPkgs, ok := resolveCategoryAliasPackages("pgsql-time", 0)
+		if !ok || !reflect.DeepEqual(defPkgs, []string{"timescaledb-tsl_18", "pg_cron_18"}) {
+			t.Fatalf("default pgsql-time = %v (ok=%v), want PG18 packages", defPkgs, ok)
+		}
+
+		pg19Res := ResolveExtensionPackages(19, []string{"pg19-time"}, false)
+		if !reflect.DeepEqual(pg19Res.Packages, []string{"pg_cron_19"}) {
+			t.Fatalf("pg19-time = %v, want [pg_cron_19]", pg19Res.Packages)
+		}
+	})
+
+	t.Run("el8 PG19 category alias returns no_package without borrowing PG18", func(t *testing.T) {
+		cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el8", "amd64", []*Extension{extOnly18, extBoth})
+		defer cleanup()
+
+		res := ResolveExtensionPackages(19, []string{"pg19-time"}, false)
+		if len(res.Packages) != 0 || !reflect.DeepEqual(res.NoPackage, []string{"pg19-time"}) {
+			t.Fatalf("el8 pg19-time = packages:%v no_package:%v, want empty no_package", res.Packages, res.NoPackage)
+		}
+	})
+}
+
+func TestResolveLegacyPG14CategoryAliasFallsBackWhenMatrixPruned(t *testing.T) {
+	// Matrix contains only active 15..19 rows, while RpmPg still declares 14.
+	extLegacy := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{
+		"el9i:19:A:f:1:G:1.6.7",
+		"el9i:18:A:f:1:G:1.6.7",
+		"el9i:15:A:f:1:G:1.6.7",
+	})
+	extLegacy.RpmPkg, extLegacy.RpmRepo, extLegacy.RpmPg = "pg_cron_$v", "PGDG", []string{"19", "18", "15", "14"}
+
+	extNo14 := newTestCategoryExt(110, "pg_only18", "pg_only18", "TIME", []string{"el9i:18:A:f:1:P:1.0"})
+	extNo14.RpmPkg, extNo14.RpmRepo, extNo14.RpmPg = "pg_only18_$v", "PIGSTY", []string{"18"}
+
+	cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{extLegacy, extNo14})
+	defer cleanup()
+
+	for _, alias := range []string{"pg14-time", "pgsql-time"} {
+		res := ResolveExtensionPackages(14, []string{alias}, false)
+		if !reflect.DeepEqual(res.Packages, []string{"pg_cron_14"}) {
+			t.Fatalf("%s -v 14 = %v, want [pg_cron_14]", alias, res.Packages)
+		}
 	}
 }
 

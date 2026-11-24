@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"math"
+	"pig/cli/ext"
 	"pig/internal/output"
 	"testing"
 )
@@ -127,6 +128,41 @@ func TestCalculateTuneParams_PG18IOWorkers(t *testing.T) {
 
 	assertEqual(t, "io_workers", m["io_workers"], "4") // clamp(ceil(16*0.25)=4,4,16)=4
 	assertEqual(t, "hash_mem_multiplier", m["hash_mem_multiplier"], "8.0")
+}
+
+func TestCalculateTuneParams_PG19OmitsRemovedIOWorkers(t *testing.T) {
+	spec := TuneSpec{CPU: 16, MemMB: 65536, DiskGB: 1000}
+	for _, profile := range []string{"oltp", "olap", "tiny", "crit"} {
+		t.Run(profile, func(t *testing.T) {
+			params := CalculateTuneParams(spec, tuneProfiles[profile], 100, 0.25, 19)
+			m := paramMap(params)
+			if _, ok := m["io_workers"]; ok {
+				t.Fatalf("io_workers was removed in PG 19 and must not be emitted for profile %s: %v", profile, m["io_workers"])
+			}
+			assertEqual(t, "hash_mem_multiplier", m["hash_mem_multiplier"], "8.0")
+			assertEqual(t, "maintenance_io_concurrency", m["maintenance_io_concurrency"], "100")
+		})
+	}
+}
+
+func TestResolvePgVersionFallsBackToDefaultMajor(t *testing.T) {
+	dbsu := withCurrentUserAsDBSU(t)
+	oldInited, oldInstalls, oldActive, oldPostgres := ext.Inited, ext.Installs, ext.Active, ext.Postgres
+	ext.Inited = true
+	ext.Installs = map[int]*ext.PostgresInstall{}
+	ext.Active = nil
+	ext.Postgres = nil
+	t.Cleanup(func() {
+		ext.Inited = oldInited
+		ext.Installs = oldInstalls
+		ext.Active = oldActive
+		ext.Postgres = oldPostgres
+	})
+
+	got := resolvePgVersion(&Config{PgData: t.TempDir(), DbSU: dbsu})
+	if got != 18 {
+		t.Fatalf("resolvePgVersion fallback = %d, want %d", got, ext.PostgresDefaultMajorVersion)
+	}
 }
 
 func TestCalculateTuneParams_PG12NoExtras(t *testing.T) {

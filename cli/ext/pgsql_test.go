@@ -50,28 +50,63 @@ func TestDetectPostgresIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestBetaPGIsInstallableButNotStableDefault(t *testing.T) {
-	if PostgresBetaMajorVersion != 19 {
-		t.Fatalf("expected beta PG major placeholder to be 19, got %d", PostgresBetaMajorVersion)
+func withSimulatedBetaPG(t *testing.T, betaMajor int) {
+	t.Helper()
+	oldBeta := PostgresBetaMajorVersion
+	oldInstallable := PostgresInstallableMajorVersions
+	PostgresBetaMajorVersion = betaMajor
+	PostgresInstallableMajorVersions = defaultInstallableMajorVersions()
+	t.Cleanup(func() {
+		PostgresBetaMajorVersion = oldBeta
+		PostgresInstallableMajorVersions = oldInstallable
+	})
+}
+
+func TestPG19ActiveLifecycleAndDefaultVersionContract(t *testing.T) {
+	if PostgresBetaMajorVersion != 0 {
+		t.Fatalf("expected no active beta PG major after PG19 GA, got %d", PostgresBetaMajorVersion)
 	}
+	if PostgresDefaultMajorVersion != 18 {
+		t.Fatalf("expected default PG major to remain 18, got %d", PostgresDefaultMajorVersion)
+	}
+	if got := PostgresLatestMajorVersion(); got != 19 {
+		t.Fatalf("expected latest active PG major to be 19, got %d", got)
+	}
+	if got, want := PostgresActiveMajorVersions, []int{19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stable active versions mismatch: got %v want %v", got, want)
+	}
+	if got, want := PostgresInstallableMajorVersions, []int{19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("installable versions mismatch: got %v want %v", got, want)
+	}
+	if IsBetaPGMajor(19) || IsBetaPGMajor(0) {
+		t.Fatalf("expected neither PG19 nor 0 to be treated as beta")
+	}
+	if IsActivePGMajor(14) || IsInstallablePGMajor(14) {
+		t.Fatalf("expected PG14 to leave the active/installable lifecycle window")
+	}
+	if !IsLegacyPGMajor(14) || !IsKnownPGMajor(14) {
+		t.Fatalf("expected PG14 to remain a known legacy major for explicit operations")
+	}
+}
+
+func TestBetaPGIsInstallableButNotStableDefault(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	if !IsInstallablePGMajor(PostgresBetaMajorVersion) {
 		t.Fatalf("expected PG%d to be accepted as an installable beta major", PostgresBetaMajorVersion)
 	}
 	if IsActivePGMajor(PostgresBetaMajorVersion) {
 		t.Fatalf("expected PG%d to stay out of the stable active display window", PostgresBetaMajorVersion)
 	}
-	if got := PostgresLatestMajorVersion(); got != 18 {
-		t.Fatalf("expected stable default latest PG major to remain 18, got %d", got)
+	if got := PostgresLatestMajorVersion(); got != 19 {
+		t.Fatalf("expected latest active PG major to be 19, got %d", got)
 	}
-	if got, want := PostgresActiveMajorVersions, []int{18, 17, 16, 15, 14}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("stable active versions changed: got %v want %v", got, want)
-	}
-	if got, want := PostgresInstallableMajorVersions, []int{PostgresBetaMajorVersion, 18, 17, 16, 15, 14}; !reflect.DeepEqual(got, want) {
+	if got, want := PostgresInstallableMajorVersions, []int{20, 19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("installable versions mismatch: got %v want %v", got, want)
 	}
 }
 
 func TestIsBetaPGMajorUsesPlaceholderAndStableWindow(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	if !IsBetaPGMajor(PostgresBetaMajorVersion) {
 		t.Fatalf("expected PG%d to be treated as the current beta major", PostgresBetaMajorVersion)
 	}
@@ -87,21 +122,76 @@ func TestIsBetaPGMajorUsesPlaceholderAndStableWindow(t *testing.T) {
 	}
 }
 
-func TestLatestInstallPrefersStableOverBeta(t *testing.T) {
-	pg17 := &PostgresInstall{MajorVersion: 17}
+func TestLatestInstallPrefersStableOverBetaAndLegacy(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
+	pg14 := &PostgresInstall{MajorVersion: 14}
 	pg18 := &PostgresInstall{MajorVersion: 18}
+	pg19 := &PostgresInstall{MajorVersion: 19}
 	pgBeta := &PostgresInstall{MajorVersion: PostgresBetaMajorVersion}
 
-	if got := latestInstall(map[int]*PostgresInstall{17: pg17, 18: pg18, PostgresBetaMajorVersion: pgBeta}); got != pg18 {
-		t.Fatalf("expected stable PG18 to win over beta PG%d, got %+v", PostgresBetaMajorVersion, got)
+	if got := latestInstall(map[int]*PostgresInstall{14: pg14, 18: pg18, 19: pg19, PostgresBetaMajorVersion: pgBeta}); got != pg19 {
+		t.Fatalf("expected stable PG19 to win over beta PG%d, got %+v", PostgresBetaMajorVersion, got)
 	}
-	if got := latestInstall(map[int]*PostgresInstall{17: pg17, 18: pg18}); got != pg18 {
-		t.Fatalf("expected latest stable PG18, got %+v", got)
+	if got := latestInstall(map[int]*PostgresInstall{14: pg14, 18: pg18}); got != pg18 {
+		t.Fatalf("expected active PG18 to win over legacy PG14, got %+v", got)
+	}
+	if got := latestInstall(map[int]*PostgresInstall{14: pg14}); got != pg14 {
+		t.Fatalf("expected legacy-only PG14 host to fall back to PG14, got %+v", got)
 	}
 	if got := latestInstall(map[int]*PostgresInstall{PostgresBetaMajorVersion: pgBeta}); got != pgBeta {
 		t.Fatalf("expected beta-only host to fall back to PG%d, got %+v", PostgresBetaMajorVersion, got)
 	}
 	if got := latestInstall(nil); got != nil {
 		t.Fatalf("expected nil for empty install map, got %+v", got)
+	}
+}
+
+func TestSupportsOSPGAndPlatformVersionHelpers(t *testing.T) {
+	if SupportsOSPG("el8", 19) || SupportsOSPG("el8", 20) || !SupportsOSPG("el8", 18) || !SupportsOSPG("el8", 15) {
+		t.Fatalf("el8 OSxPG boundary mismatch")
+	}
+	if SupportsOSPG("d11", 19) || !SupportsOSPG("d11", 18) {
+		t.Fatalf("d11 OSxPG boundary mismatch")
+	}
+	if SupportsOSPG("el7", 16) || SupportsOSPG("el7", 19) || !SupportsOSPG("el7", 15) || !SupportsOSPG("el7", 14) {
+		t.Fatalf("el7 OSxPG boundary mismatch")
+	}
+	for _, osCode := range []string{"el9", "el10", "d12", "d13", "u22", "u24", "u26", ""} {
+		if !SupportsOSPG(osCode, 19) || !SupportsOSPG(osCode, 15) {
+			t.Fatalf("expected %q to support PG 15..19", osCode)
+		}
+	}
+	if SupportsOSPG("el9", 0) || SupportsOSPG("el9", -1) {
+		t.Fatalf("expected non-positive PG versions to be unsupported")
+	}
+
+	if got, want := PostgresActiveMajorVersionsForOS("el8"), []int{18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("PostgresActiveMajorVersionsForOS(el8) = %v, want %v", got, want)
+	}
+	if got, want := PostgresActiveMajorVersionsAscForOS("el8"), []int{15, 16, 17, 18}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("PostgresActiveMajorVersionsAscForOS(el8) = %v, want %v", got, want)
+	}
+	if got, want := PostgresActiveMajorVersionsForOS("el9"), []int{19, 18, 17, 16, 15}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("PostgresActiveMajorVersionsForOS(el9) = %v, want %v", got, want)
+	}
+	if got, want := PostgresInstallableVersionStringForOS("el8"), "15,16,17,18"; got != want {
+		t.Fatalf("PostgresInstallableVersionStringForOS(el8) = %q, want %q", got, want)
+	}
+	if got, want := PostgresInstallableVersionStringForOS("el7"), "15"; got != want {
+		t.Fatalf("PostgresInstallableVersionStringForOS(el7) = %q, want %q", got, want)
+	}
+	if IsInstallablePGMajorForOS("el8", 19) || !IsInstallablePGMajorForOS("el8", 18) || IsInstallablePGMajorForOS("el9", 14) {
+		t.Fatalf("IsInstallablePGMajorForOS mismatch")
+	}
+
+	withSimulatedBetaPG(t, 20)
+	if IsInstallablePGMajorForOS("el8", 20) || !IsInstallablePGMajorForOS("el9", 20) {
+		t.Fatalf("beta PG 20 OSxPG check mismatch")
+	}
+	if got, want := PostgresInstallableVersionStringForOS("el8"), "15,16,17,18"; got != want {
+		t.Fatalf("el8 installable versions with beta PG20 = %q, want %q", got, want)
+	}
+	if got, want := PostgresInstallableVersionStringForOS("el9"), "15,16,17,18,19,20"; got != want {
+		t.Fatalf("el9 installable versions with beta PG20 = %q, want %q", got, want)
 	}
 }

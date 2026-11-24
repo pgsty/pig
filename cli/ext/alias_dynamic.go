@@ -71,7 +71,9 @@ func resolveCategoryAliasPackages(alias string, targetPgVer int) ([]string, bool
 	}
 
 	matrixOS, arch, allowMetadataFallback := resolveCategoryAliasMatrixTarget()
-	cacheKey := fmt.Sprintf("%p|%s|%s|%s|%s|%d|%s|%t", Catalog, config.OSType, config.OSCode, matrixOS, arch, spec.targetPG, spec.category, allowMetadataFallback)
+	betaTarget := IsBetaPGMajor(spec.targetPG)
+	legacyTarget := IsLegacyPGMajor(spec.targetPG)
+	cacheKey := fmt.Sprintf("%p|%s|%s|%s|%s|%d|%s|%t|%t|%t", Catalog, config.OSType, config.OSCode, matrixOS, arch, spec.targetPG, spec.category, allowMetadataFallback, betaTarget, legacyTarget)
 	if v, ok := categoryAliasCache.Load(cacheKey); ok {
 		if cached, ok := v.([]string); ok {
 			return cached, true
@@ -90,7 +92,7 @@ func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, 
 			return categoryAliasSpec{}, false
 		}
 		if targetPgVer == 0 {
-			targetPgVer = PostgresLatestMajorVersion()
+			targetPgVer = PostgresDefaultMajorVersion
 		}
 		return categoryAliasSpec{
 			category: category,
@@ -111,7 +113,7 @@ func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, 
 	if err != nil {
 		return categoryAliasSpec{}, false
 	}
-	if !IsInstallablePGMajor(ver) {
+	if !IsKnownPGMajor(ver) {
 		return categoryAliasSpec{}, false
 	}
 
@@ -171,6 +173,7 @@ func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch strin
 	// betaTarget: the requested major is the current beta placeholder and has
 	// no catalog matrix data of its own yet.
 	betaTarget := IsBetaPGMajor(spec.targetPG)
+	legacyTarget := IsLegacyPGMajor(spec.targetPG)
 	// Beta targets have no catalog matrix row of their own yet, so borrow the
 	// latest stable template and keep only PGDG-origin entries. Stable targets,
 	// including pgsql-* aliases with an explicit -v, use their exact PG row.
@@ -187,7 +190,7 @@ func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch strin
 			continue
 		}
 
-		if !isCategoryExtensionVisible(ext, selectPG, matrixOS, matrixArch, allowMetadataFallback, betaTarget) {
+		if !isCategoryExtensionVisible(ext, selectPG, matrixOS, matrixArch, allowMetadataFallback, betaTarget, legacyTarget) {
 			continue
 		}
 
@@ -210,7 +213,7 @@ func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch strin
 	return pkgs
 }
 
-func isCategoryExtensionVisible(ext *Extension, pgVer int, matrixOS, matrixArch string, allowMetadataFallback bool, pgdgOnly bool) bool {
+func isCategoryExtensionVisible(ext *Extension, pgVer int, matrixOS, matrixArch string, allowMetadataFallback bool, pgdgOnly bool, legacyTarget bool) bool {
 	if ext == nil {
 		return false
 	}
@@ -218,34 +221,40 @@ func isCategoryExtensionVisible(ext *Extension, pgVer int, matrixOS, matrixArch 
 	matrix := ext.GetPkgMatrix()
 	if matrix != nil {
 		if entry := matrix.Get(matrixOS, matrixArch, pgVer); entry != nil {
-			if entry.State != PkgAvail || entry.Hide {
-				return false
+			if visible, decided := evalCategoryMatrixEntry(entry, allowMetadataFallback, pgdgOnly); decided {
+				return visible
 			}
-			if pgdgOnly && entry.Org != OrgPGDG {
-				return false
-			}
-			// Unknown/new distro fallback mode should include PGDG-only packages.
-			// For known distros we keep full parity with Pigsty conf.
-			if !allowMetadataFallback {
-				return true
-			}
-			if entry.Org == OrgPGDG {
-				return true
-			}
-			if entry.Org == OrgPigsty {
-				return false
-			}
-			// Unknown matrix org: fallback to repo metadata check below.
 		}
 		if !allowMetadataFallback {
-			return false
+			return legacyTarget && len(matrix.FilterByPG(pgVer)) == 0 && isLegacyCategoryExtensionDeclared(ext, pgVer)
 		}
 	} else if !allowMetadataFallback {
-		return false
+		return legacyTarget && isLegacyCategoryExtensionDeclared(ext, pgVer)
 	}
 
-	// Fallback for future/unsupported OS codes:
-	// use repository and pg-version metadata when matrix row is missing.
+	return isPGDGMetadataFallback(ext, pgVer)
+}
+
+func evalCategoryMatrixEntry(entry *PkgMatrixEntry, allowMetadataFallback, pgdgOnly bool) (bool, bool) {
+	if entry.State != PkgAvail || entry.Hide {
+		return false, true
+	}
+	if pgdgOnly && entry.Org != OrgPGDG {
+		return false, true
+	}
+	// Unknown/new distro fallback mode should include PGDG-only packages.
+	// For known distros we keep full parity with Pigsty conf.
+	if !allowMetadataFallback || entry.Org == OrgPGDG {
+		return true, true
+	}
+	if entry.Org == OrgPigsty {
+		return false, true
+	}
+	// Unknown matrix org: fallback to repo metadata check.
+	return false, false
+}
+
+func isPGDGMetadataFallback(ext *Extension, pgVer int) bool {
 	verStr := strconv.Itoa(pgVer)
 	switch config.OSType {
 	case config.DistroEL:
@@ -255,6 +264,25 @@ func isCategoryExtensionVisible(ext *Extension, pgVer int, matrixOS, matrixArch 
 	default:
 		return false
 	}
+}
+
+func isLegacyCategoryExtensionDeclared(ext *Extension, pgVer int) bool {
+	if ext == nil || slices.Contains(ext.Tags, "fork") {
+		return false
+	}
+	switch config.OSType {
+	case config.DistroEL:
+		if len(ext.RpmPg) == 0 {
+			return false
+		}
+	case config.DistroDEB:
+		if len(ext.DebPg) == 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return ext.AvailableByMetadata(pgVer)
 }
 
 func repoIsPGDG(repo string) bool {

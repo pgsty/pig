@@ -108,7 +108,7 @@ func protectedPackageMajor(pkg, pattern string) (int, bool) {
 }
 
 func removalAliasTarget(alias string, pgVer int) (string, int) {
-	for _, major := range PostgresInstallableMajorVersions {
+	for _, major := range PostgresKnownMajorVersions() {
 		prefix := fmt.Sprintf("pg%d", major)
 		if alias == prefix || strings.HasPrefix(alias, prefix+"-") {
 			return "pgsql" + strings.TrimPrefix(alias, prefix), major

@@ -186,7 +186,8 @@ func TestLoadAliasMapNormalizesLegacyInfraPackageNames(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapIncludesBetaStaticAliases(t *testing.T) {
+func TestLoadAliasMapIncludesPG19LegacyPG14AndBetaStaticAliases(t *testing.T) {
+	withSimulatedBetaPG(t, 20)
 	beta := PostgresBetaMajorVersion
 	tests := []struct {
 		name   string
@@ -199,6 +200,9 @@ func TestLoadAliasMapIncludesBetaStaticAliases(t *testing.T) {
 			osType: config.DistroEL,
 			osCode: "el9",
 			want: map[string]string{
+				"pg19":                          "postgresql19 postgresql19-server postgresql19-libs postgresql19-contrib postgresql19-plperl postgresql19-plpython3 postgresql19-pltcl",
+				"pg14":                          "postgresql14 postgresql14-server postgresql14-libs postgresql14-contrib postgresql14-plperl postgresql14-plpython3 postgresql14-pltcl",
+				"pg14-devel":                    "postgresql14-devel",
 				fmt.Sprintf("pg%d", beta):       fmt.Sprintf("postgresql%d postgresql%d-server postgresql%d-libs postgresql%d-contrib postgresql%d-plperl postgresql%d-plpython3 postgresql%d-pltcl", beta, beta, beta, beta, beta, beta, beta),
 				fmt.Sprintf("pg%d-mini", beta):  fmt.Sprintf("postgresql%d postgresql%d-server postgresql%d-libs postgresql%d-contrib", beta, beta, beta, beta),
 				fmt.Sprintf("pg%d-devel", beta): fmt.Sprintf("postgresql%d-devel", beta),
@@ -211,6 +215,9 @@ func TestLoadAliasMapIncludesBetaStaticAliases(t *testing.T) {
 			osType: config.DistroDEB,
 			osCode: "u24",
 			want: map[string]string{
+				"pg19":                          "postgresql-19 postgresql-client-19 postgresql-plpython3-19 postgresql-plperl-19 postgresql-pltcl-19",
+				"pg14":                          "postgresql-14 postgresql-client-14 postgresql-plpython3-14 postgresql-plperl-14 postgresql-pltcl-14",
+				"pg14-devel":                    "postgresql-server-dev-14",
 				fmt.Sprintf("pg%d", beta):       fmt.Sprintf("postgresql-%d postgresql-client-%d postgresql-plpython3-%d postgresql-plperl-%d postgresql-pltcl-%d", beta, beta, beta, beta, beta),
 				fmt.Sprintf("pg%d-mini", beta):  fmt.Sprintf("postgresql-%d postgresql-client-%d", beta, beta),
 				fmt.Sprintf("pg%d-devel", beta): fmt.Sprintf("postgresql-server-dev-%d", beta),

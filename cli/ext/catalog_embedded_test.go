@@ -107,7 +107,22 @@ func TestEmbeddedCatalogPGAuditPackageResolution(t *testing.T) {
 		for _, arch := range []string{"amd64", "arm64"} {
 			t.Run(osCode+"/"+arch, func(t *testing.T) {
 				t.Cleanup(withCategoryAliasTestEnv(t, config.DistroEL, osCode, arch, ec.Extensions))
-				for _, pgVer := range []int{14, 15} {
+				// Retired PG 14 still supports direct package resolution without legacy names.
+				t.Run("pg14/pgaudit", func(t *testing.T) {
+					for _, res := range []*PackageResolveResult{
+						ResolveExtensionPackages(14, []string{"pgaudit"}, false),
+						ResolveInstallPackages(14, []string{"pgaudit"}, false),
+					} {
+						if len(res.NotFound) != 0 || len(res.NoPackage) != 0 {
+							t.Fatalf("resolution failed: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
+						}
+						if !slices.Equal(res.Packages, []string{"pgaudit_14"}) {
+							t.Fatalf("direct pg14 pgaudit = %v, want [pgaudit_14]", res.Packages)
+						}
+					}
+				})
+
+				for _, pgVer := range PostgresActiveMajorVersionsForOS(osCode) {
 					want := fmt.Sprintf("pgaudit_%d", pgVer)
 					for _, name := range []string{"pgaudit", fmt.Sprintf("pg%d-sec", pgVer), "pgsql-sec"} {
 						t.Run(fmt.Sprintf("pg%d/%s", pgVer, name), func(t *testing.T) {
@@ -142,15 +157,28 @@ func TestEmbeddedCatalogPostGISPackageResolution(t *testing.T) {
 	ec := loadEmbeddedCatalogForTest(t)
 	platforms := []struct {
 		osType, osCode, postgis, standardizer, geocoder string
+		versions                                        []int
 	}{
-		{config.DistroEL, "el8", "postgis37_%d", "address_standardizer_%d", "postgis_tiger_geocoder_%d"},
-		{config.DistroEL, "el9", "postgis37_%d", "address_standardizer_%d", "postgis_tiger_geocoder_%d"},
-		{config.DistroDEB, "u24", "postgresql-%d-postgis-3", "postgresql-%d-address-standardizer", "postgresql-%d-postgis-tiger-geocoder"},
+		{config.DistroEL, "el8", "postgis37_%d", "address_standardizer_%d", "postgis_tiger_geocoder_%d", []int{15, 16, 17, 18}},
+		{config.DistroEL, "el9", "postgis37_%d", "address_standardizer_%d", "postgis_tiger_geocoder_%d", []int{15, 16, 17, 18, 19}},
+		{config.DistroDEB, "u24", "postgresql-%d-postgis-3", "postgresql-%d-address-standardizer", "postgresql-%d-postgis-tiger-geocoder", []int{15, 16, 17, 18, 19}},
 	}
 	for _, platform := range platforms {
 		t.Run(platform.osCode, func(t *testing.T) {
 			t.Cleanup(withCategoryAliasTestEnv(t, platform.osType, platform.osCode, "amd64", ec.Extensions))
-			for _, pgVer := range []int{14, 15, 16, 17, 18} {
+			t.Run("pg14/direct", func(t *testing.T) {
+				names := []string{"postgis", "postgis_topology", "postgis_raster", "postgis_sfcgal", "address_standardizer", "address_standardizer_data_us"}
+				want := []string{fmt.Sprintf(platform.postgis, 14), fmt.Sprintf(platform.standardizer, 14)}
+				for _, res := range []*PackageResolveResult{
+					ResolveExtensionPackages(14, names, false),
+					ResolveInstallPackages(14, names, false),
+				} {
+					if len(res.NotFound) != 0 || len(res.NoPackage) != 0 || !slices.Equal(res.Packages, want) {
+						t.Fatalf("direct pg14 packages = %v (not_found=%v no_package=%v), want %v", res.Packages, res.NotFound, res.NoPackage, want)
+					}
+				}
+			})
+			for _, pgVer := range platform.versions {
 				t.Run(fmt.Sprintf("pg%d", pgVer), func(t *testing.T) {
 					names := []string{"postgis", "postgis_topology", "postgis_raster", "postgis_sfcgal", "address_standardizer", "address_standardizer_data_us"}
 					want := []string{fmt.Sprintf(platform.postgis, pgVer), fmt.Sprintf(platform.standardizer, pgVer)}
@@ -183,7 +211,86 @@ func TestEmbeddedCatalogPostGISPackageResolution(t *testing.T) {
 					}
 				})
 			}
+			if platform.osCode == "el8" {
+				res := ResolveExtensionPackages(19, []string{"pg19-gis"}, false)
+				if !slices.Contains(res.NoPackage, "pg19-gis") {
+					t.Fatalf("expected pg19-gis to have no package on el8, got packages=%v no_package=%v", res.Packages, res.NoPackage)
+				}
+			}
 		})
+	}
+}
+
+func TestEmbeddedCatalogPG19ContribAndActiveAvailabilityWindow(t *testing.T) {
+	ec := loadEmbeddedCatalogForTest(t)
+	origCatalog := Catalog
+	Catalog = ec
+	t.Cleanup(func() { Catalog = origCatalog })
+
+	planAdvice := ec.ExtNameMap["pg_plan_advice"]
+	stashAdvice := ec.ExtNameMap["pg_stash_advice"]
+	if planAdvice == nil || stashAdvice == nil {
+		t.Fatalf("expected pg_plan_advice and pg_stash_advice in embedded catalog, got %v / %v", planAdvice, stashAdvice)
+	}
+	if !planAdvice.Contrib || !planAdvice.HasLib || planAdvice.NeedDDL {
+		t.Fatalf("pg_plan_advice must be a contrib shared-library module with NeedDDL=false, got Contrib=%v HasLib=%v NeedDDL=%v", planAdvice.Contrib, planAdvice.HasLib, planAdvice.NeedDDL)
+	}
+	if !stashAdvice.Contrib || !stashAdvice.NeedDDL {
+		t.Fatalf("pg_stash_advice must be a contrib DDL extension, got Contrib=%v NeedDDL=%v", stashAdvice.Contrib, stashAdvice.NeedDDL)
+	}
+
+	t.Run("el9_contrib", func(t *testing.T) {
+		t.Cleanup(withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", ec.Extensions))
+		res := ResolveExtensionPackages(19, []string{"pg_plan_advice", "pg_stash_advice"}, false)
+		if len(res.NotFound) != 0 || len(res.NoPackage) != 0 || !slices.Equal(res.Packages, []string{"postgresql19-contrib"}) {
+			t.Fatalf("EL9 PG19 contrib resolution = %+v, want [postgresql19-contrib]", res)
+		}
+	})
+
+	t.Run("u24_contrib", func(t *testing.T) {
+		t.Cleanup(withCategoryAliasTestEnv(t, config.DistroDEB, "u24", "amd64", ec.Extensions))
+		res := ResolveExtensionPackages(19, []string{"pg_plan_advice", "pg_stash_advice"}, false)
+		if len(res.NotFound) != 0 || len(res.NoPackage) != 0 || !slices.Equal(res.Packages, []string{"postgresql-19"}) {
+			t.Fatalf("Ubuntu 24 PG19 contrib resolution = %+v, want [postgresql-19]", res)
+		}
+	})
+
+	postgisAvail := buildExtensionAvailData(ec.ExtNameMap["postgis"])
+	for _, entry := range postgisAvail.Matrix {
+		if entry.PG < 15 || entry.PG > 19 {
+			t.Fatalf("availability matrix exposed out-of-window PG %d in %+v", entry.PG, entry)
+		}
+	}
+	if !strings.Contains(postgisAvail.Summary, "/80 avail") {
+		t.Fatalf("expected active 16-target x 5-PG summary (/80 avail), got %q", postgisAvail.Summary)
+	}
+	if !strings.Contains(postgisAvail.Text(), "n/a") {
+		t.Fatalf("expected postgis availability table to show n/a for el8 PG 19 slots")
+	}
+
+	// Verify refreshed embedded matrix carries live PG 19 availability on supported OSes and none on el8.
+	pg19ByOS := make(map[string]int)
+	el8PG19NA := 0
+	for _, item := range ec.Extensions {
+		for _, entry := range item.GetPkgMatrix() {
+			if entry == nil || entry.PG != 19 {
+				continue
+			}
+			if entry.State == PkgAvail {
+				pg19ByOS[entry.OS]++
+			}
+			if entry.OS == "el8" && entry.State == PkgNA {
+				el8PG19NA++
+			}
+		}
+	}
+	if pg19ByOS["el8"] != 0 || el8PG19NA == 0 {
+		t.Fatalf("expected el8 PG19 slots to be N/A only, got avail=%d na=%d", pg19ByOS["el8"], el8PG19NA)
+	}
+	for _, osCode := range []string{"el9", "el10", "d12", "d13", "u22", "u24", "u26"} {
+		if pg19ByOS[osCode] < 500 {
+			t.Fatalf("expected substantial PG 19 matrix availability on %s (>=500 slots), got %d", osCode, pg19ByOS[osCode])
+		}
 	}
 }
 

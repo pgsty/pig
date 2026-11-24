@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"pig/cli/ext"
 	"runtime"
 	"strconv"
 	"strings"
@@ -176,7 +177,7 @@ func CalculateTuneParams(spec TuneSpec, prof tuneProfile, maxConn int,
 		TuneParam{"max_parallel_maintenance_workers", itoa(mpmw), "cpu", 0},
 	)
 
-	if pgVersion >= 18 {
+	if pgVersion == 18 {
 		var iow int
 		if prof.IOWorkerFixed >= 0 {
 			iow = prof.IOWorkerFixed
@@ -286,8 +287,8 @@ func resolvePgVersion(cfg *Config) int {
 	if err == nil && pg != nil {
 		return pg.MajorVersion
 	}
-	logrus.Warnf("cannot detect PG version, assuming 17")
-	return 17
+	logrus.Warnf("cannot detect PG version, assuming %d", ext.PostgresDefaultMajorVersion)
+	return ext.PostgresDefaultMajorVersion
 }
 
 // ============================================================================

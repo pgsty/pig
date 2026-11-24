@@ -61,7 +61,7 @@ func (e *Extension) SummaryURL() string {
 	return fmt.Sprintf("https://pigsty.io/ext/e/%s", e.Name)
 }
 
-// CompactVersion returns the compact version string like 18-14
+// CompactVersion returns the compact version string like 15-19
 func CompactVersion(pgVers []string) string {
 	// Keep only supported PG major versions
 	filteredVers := []int{}
@@ -109,30 +109,48 @@ func filterActivePGVersionStrings(pgVers []string) []string {
 
 // Availability returns the availability hint string according to the extension availability
 func (e *Extension) Availability(distroCode string) string {
-	// TODO: check via distroCode
-
+	if distroCode == "" {
+		distroCode = config.OSCode
+	}
+	var vers []string
 	switch config.OSType {
 	case config.DistroEL:
 		if e.RpmRepo == "" {
-			return "n/a"
+			if !e.Contrib {
+				return "n/a"
+			}
+			vers = e.PgVer
 		} else {
-			return CompactVersion(e.RpmPg)
+			vers = e.RpmPg
 		}
 	case config.DistroDEB:
 		if e.DebRepo == "" {
-			return "n/a"
+			if !e.Contrib {
+				return "n/a"
+			}
+			vers = e.PgVer
 		} else {
-			return CompactVersion(e.DebPg)
+			vers = e.DebPg
 		}
 	case config.DistroMAC:
 		if e.Repo == "" {
 			return "n/a"
-		} else {
-			return CompactVersion(e.PgVer)
 		}
+		vers = e.PgVer
+	default:
+		vers = e.PgVer
 	}
 
-	return CompactVersion(e.PgVer)
+	filtered := make([]string, 0, len(vers))
+	for _, v := range vers {
+		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && SupportsOSPG(distroCode, verInt) {
+			filtered = append(filtered, strconv.Itoa(verInt))
+		}
+	}
+	if compact := CompactVersion(filtered); compact != "" {
+		return compact
+	}
+	return "n/a"
 }
 
 // PackageName returns the package name of the extension according to the OS type
@@ -146,9 +164,15 @@ func (e *Extension) PackageName(pgVer int) string {
 		if e.RpmPkg != "" {
 			return strings.Replace(e.RpmPkg, "$v", verStr, 1)
 		}
+		if e.Contrib {
+			return "postgresql" + verStr + "-contrib"
+		}
 	case config.DistroDEB:
 		if e.DebPkg != "" {
 			return strings.Replace(e.DebPkg, "$v", verStr, 1)
+		}
+		if e.Contrib {
+			return "postgresql-" + verStr
 		}
 	case config.DistroMAC:
 		return ""
@@ -472,6 +496,9 @@ func (e *Extension) Available(pgVer int) bool {
 	// catalogs without a matrix retain the RPM/DEB metadata fallback below.
 	if validOSCodes[config.OSCode] && config.OSType != config.DistroMAC {
 		if matrix := lead.GetPkgMatrix(); matrix != nil {
+			if IsLegacyPGMajor(pgVer) && len(matrix.FilterByPG(pgVer)) == 0 {
+				return e.AvailableByMetadata(pgVer)
+			}
 			return matrix.IsAvailable(config.OSCode, normalizeMatrixArch(config.OSArch), pgVer)
 		}
 	}
@@ -485,6 +512,9 @@ func (e *Extension) Available(pgVer int) bool {
 // build targets. A missing package in the catalog matrix does not rule out a build.
 func (e *Extension) AvailableByMetadata(pgVer int) bool {
 	if e == nil {
+		return false
+	}
+	if config.OSType != config.DistroMAC && !SupportsOSPG(config.OSCode, pgVer) {
 		return false
 	}
 	verStr := strconv.Itoa(pgVer)

@@ -47,8 +47,8 @@ func InstallPackagesWithOptions(pgVer int, names []string, opts PackageOptions) 
 		return fmt.Errorf("no package names provided")
 	}
 	if pgVer == 0 {
-		logrus.Debugf("no PostgreSQL version specified, set target version to the latest major version: %d", ext.PostgresLatestMajorVersion())
-		pgVer = ext.PostgresLatestMajorVersion()
+		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", ext.PostgresDefaultMajorVersion)
+		pgVer = ext.PostgresDefaultMajorVersion
 	}
 
 	if config.OSType == config.DistroMAC {

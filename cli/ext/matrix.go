@@ -24,6 +24,7 @@ const (
 	PkgBreak PkgState = "B" // BREAK - broken
 	PkgThrow PkgState = "T" // THROW - thrown away
 	PkgFork  PkgState = "F" // FORK  - forked
+	PkgNA    PkgState = "N" // N/A   - not applicable
 )
 
 // PkgOrg represents the package origin/organization
@@ -172,6 +173,11 @@ func (m PkgMatrix) FilterByPG(pg int) PkgMatrix {
 	return m.filter(func(e *PkgMatrixEntry) bool { return e.PG == pg })
 }
 
+// FilterActivePG returns entries within the active PostgreSQL major support window.
+func (m PkgMatrix) FilterActivePG() PkgMatrix {
+	return m.filter(func(e *PkgMatrixEntry) bool { return IsActivePGMajor(e.PG) })
+}
+
 // FilterAvailable returns entries with Available state
 func (m PkgMatrix) FilterAvailable() PkgMatrix {
 	return m.filter(func(e *PkgMatrixEntry) bool { return e.State == PkgAvail })
@@ -242,10 +248,14 @@ func (m PkgMatrix) PGList() []int {
 	return result
 }
 
-// LatestVersion returns the highest available version string
+// LatestVersion returns the highest available version string within the active window
 func (m PkgMatrix) LatestVersion() string {
+	candidates := m.FilterActivePG()
+	if len(candidates) == 0 {
+		candidates = m
+	}
 	var latest string
-	for _, e := range m {
+	for _, e := range candidates {
 		if e != nil && e.State == PkgAvail && e.Version != "" {
 			if latest == "" || compareVersions(e.Version, latest) > 0 {
 				latest = e.Version
@@ -333,7 +343,11 @@ func formatCell(entry *PkgMatrixEntry, width int) string {
 
 	text := entry.Version
 	if text == "" {
-		text = "-"
+		if entry.State == PkgNA {
+			text = "n/a"
+		} else {
+			text = "-"
+		}
 	}
 
 	// Truncate if needed
@@ -352,7 +366,7 @@ func formatCell(entry *PkgMatrixEntry, width int) string {
 }
 
 // entryColor returns the ANSI color for a matrix entry
-// Colors: Green=PIGSTY, Blue=PGDG, Yellow=BREAK, Red=THROW, Magenta=FORK, Gray=HIDE
+// Colors: Green=PIGSTY, Blue=PGDG, Yellow=BREAK, Red=THROW, Magenta=FORK, Gray=HIDE/NA
 func entryColor(entry *PkgMatrixEntry) string {
 	if entry == nil {
 		return ""
@@ -367,7 +381,7 @@ func entryColor(entry *PkgMatrixEntry) string {
 		return colorRed
 	case PkgFork:
 		return colorMagenta
-	case PkgHide:
+	case PkgHide, PkgNA:
 		return colorGray
 	default:
 		switch entry.Org {
@@ -422,11 +436,12 @@ func (m PkgMatrix) TabulateAvailability() string {
 		return "No PG versions found"
 	}
 
-	// Collect OS/arch pairs present in the matrix
+	active := m.FilterActivePG()
+	// Collect OS/arch pairs present in the active matrix
 	type osArch struct{ os, arch string }
 	var rows []osArch
 	for _, os := range osDisplayOrder {
-		if len(m.FilterByOS(os)) > 0 {
+		if len(active.FilterByOS(os)) > 0 {
 			rows = append(rows, osArch{os, "amd64"}, osArch{os, "arm64"})
 		}
 	}
@@ -460,12 +475,13 @@ func (m PkgMatrix) TabulateAvailability() string {
 	return sb.String()
 }
 
-// Summary returns availability count (e.g., "84/84 avail")
+// Summary returns availability count across the active PG window (e.g., "80/80 avail")
 func (m PkgMatrix) Summary() string {
-	if len(m) == 0 {
+	active := m.FilterActivePG()
+	if len(active) == 0 {
 		return "No data"
 	}
-	return fmt.Sprintf("%d/%d avail", len(m.FilterAvailable()), len(m))
+	return fmt.Sprintf("%d/%d avail", len(active.FilterAvailable()), len(active))
 }
 
 /********************
