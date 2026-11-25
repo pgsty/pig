@@ -145,7 +145,8 @@ func TestResolveRPMBuildSpecAndPG(t *testing.T) {
 		wantSpec string
 		wantPG   string
 	}{
-		{pkg: "openhalo", wantSpec: "openhalodb", wantPG: ""},
+		{pkg: "openhalo", wantSpec: "openhalodb-19", wantPG: "19"},
+		{pkg: "openhalodb-19", wantSpec: "openhalodb-19", wantPG: "19"},
 		{pkg: "ivorysql", wantSpec: "ivorysql", wantPG: "18"},
 		{pkg: "babelfish-18", wantSpec: "babelfish", wantPG: "18"},
 		{pkg: "pgedge-17", wantSpec: "pgedge", wantPG: "17"},
@@ -180,8 +181,8 @@ func TestResolveDebBuildRecipe(t *testing.T) {
 		pkg        string
 		wantRecipe string
 	}{
-		{pkg: "openhalo", wantRecipe: "openhalodb"},
-		{pkg: "openhalodb", wantRecipe: "openhalodb"},
+		{pkg: "openhalo", wantRecipe: "openhalodb-19"},
+		{pkg: "openhalodb", wantRecipe: "openhalodb-19"},
 		{pkg: "ivorysql", wantRecipe: "ivorysql"},
 		{pkg: "babelfish", wantRecipe: "babelfish"},
 		{pkg: "babelfish-17", wantRecipe: "babelfish"},

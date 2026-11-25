@@ -87,7 +87,7 @@ func TestResolveMakeBuildTargetForKernelPackageAlias(t *testing.T) {
 	}
 
 	got := resolveMakeBuildTarget("openhalo", extension)
-	want := "openhalodb"
+	want := "openhalodb-19"
 	if got != want {
 		t.Fatalf("resolveMakeBuildTarget(openhalo) = %q, want %q", got, want)
 	}

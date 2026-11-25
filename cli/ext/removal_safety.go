@@ -32,7 +32,8 @@ var protectedRemovalRules = []protectedRemovalRule{
 	{"ivorysql-$v", "ivorysql ivorysqldb ivorysql5 ivorysql-5", "ivorysql -v $v"},
 	{"ivorysql-$v-contrib", "ivorysql ivorysqldb", "ivorysql -v $v"},
 	{"babelfish-$v", "babelfish babelfishpg", "babelfish -v $v"},
-	{"openhalodb-$v", "openhalo openhalodb", "openhalo -v $v"},
+	{OpenHaloPackage, "openhalo openhalodb openhalo-19 openhalo19", "openhalo-19"},
+	{"openhalodb-$v", "", ""}, // Other kernel majors stay protected if a cached catalog references them.
 	{"polardb-$v", "polardb polar", "polardb -v $v"},
 	{"agensgraph-$v", "agensgraph agens", "agensgraph -v $v"},
 	{"pgtde-$v", "pgtde", "pgtde (PG 18 only)"},
@@ -73,6 +74,9 @@ func protectedRemovalReason(request packageRequest, pkg, alias string, target in
 		}
 		if request.source == packageExplicitAlias && (major == 0 || major == target) && slices.Contains(strings.Fields(rule.aliases), alias) {
 			return ""
+		}
+		if rule.hint == "" {
+			return fmt.Sprintf("%q resolves to protected package %q", request.input, pkg)
 		}
 		hint := strings.ReplaceAll(rule.hint, "$v", strconv.Itoa(major))
 		return fmt.Sprintf("%q resolves to protected package %q; use the explicit alias %s to remove that package group", request.input, pkg, hint)
@@ -115,6 +119,8 @@ func removalAliasTarget(alias string, pgVer int) (string, int) {
 		}
 	}
 	switch alias {
+	case "openhalo", "openhalodb", "openhalo-19", "openhalo19":
+		return alias, 19
 	case "pgtde", "percona-core", "percona-main", "ivorysql5", "ivorysql-5":
 		return alias, 18 // These existing aliases explicitly pin PG 18.
 	default:

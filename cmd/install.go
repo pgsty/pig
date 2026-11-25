@@ -59,9 +59,9 @@ Examples:
 		if installPlan {
 			var pgVer int
 			if !installNoTranslation {
-				probed, err := installProbeVersion()
+				probed, err := probePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
 				if err != nil {
-					return err
+					return handleExtProbeError(err)
 				}
 				pgVer = probed
 			}
@@ -78,7 +78,7 @@ Examples:
 		}, func() error {
 			var pgVer int
 			if !installNoTranslation {
-				probed, err := installProbeVersion()
+				probed, err := probePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
 				if err != nil {
 					return err
 				}

@@ -101,7 +101,7 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 
 	// Operations
 	info.Operations = &ExtensionOperations{
-		Install: fmt.Sprintf("pig ext add %s", e.Pkg),
+		Install: "pig ext add " + e.commandPackage(),
 		Build:   e.GetBuildCommand(),
 	}
 

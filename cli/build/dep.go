@@ -19,6 +19,10 @@ var debDependencyAvailable = debPackageAvailable
 
 // InstallDeps installs build dependencies for a single package
 func InstallDeps(pkg string, pgVersion string) error {
+	pkg, err := resolveBuildTarget(pkg, pgVersion)
+	if err != nil {
+		return err
+	}
 	logrus.Info(strings.Repeat("=", 58))
 	if pgVersion != "" {
 		logrus.Infof("[DEPENDENCE] %s (PG%s)", pkg, pgVersion)
@@ -42,6 +46,10 @@ func InstallDepsList(packages []string, pgVersionsStr string) error {
 	if len(packages) == 0 {
 		return fmt.Errorf("no packages specified")
 	}
+	targets, err := resolveBuildTargets(packages, pgVersionsStr)
+	if err != nil {
+		return err
+	}
 
 	// Parse and validate PG versions if provided
 	var pgVersions []string
@@ -54,7 +62,7 @@ func InstallDepsList(packages []string, pgVersionsStr string) error {
 	}
 
 	var failed []string
-	for _, pkg := range packages {
+	for _, pkg := range targets {
 		// Check if package is an extension
 		_, err := ResolvePackage(pkg)
 		isExtension := err == nil
@@ -69,14 +77,7 @@ func InstallDepsList(packages []string, pgVersionsStr string) error {
 					// Continue with next version
 				}
 			}
-		} else if isExtension && len(pgVersions) == 0 {
-			// For extensions without specified versions, use auto-detection
-			if err := InstallDeps(pkg, ""); err != nil {
-				logrus.Warnf("Dependency warning for %s: %v", pkg, err)
-				failed = append(failed, pkg)
-			}
 		} else {
-			// For non-extension packages, install once regardless of PG versions
 			if err := InstallDeps(pkg, ""); err != nil {
 				logrus.Warnf("Dependency warning for %s: %v", pkg, err)
 				failed = append(failed, pkg)
@@ -148,6 +149,9 @@ func installRpmDep(pkg string, pgVersion string) error {
 
 func resolveRPMBuildSpecAndPG(pkg string, reqPgVer string) (string, string, bool) {
 	reqPgVer = strings.TrimSpace(reqPgVer)
+	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
+		return target, "19", false
+	}
 
 	if ext, err := ResolvePackage(pkg); err == nil {
 		pkgName := ext.Pkg
@@ -264,6 +268,9 @@ func installDebDep(pkg string, pgVersion string) error {
 }
 
 func resolveDebBuildRecipe(pkg string) string {
+	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
+		return target
+	}
 	if recipe, ok := specialDebBuildRecipeMapping[normalizeBuildName(pkg)]; ok {
 		return recipe
 	}

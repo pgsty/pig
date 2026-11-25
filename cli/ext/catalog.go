@@ -95,7 +95,7 @@ func (ec *ExtensionCatalog) Load(data []byte) error {
 	}
 	extensions := make([]Extension, 0, len(records))
 	for _, record := range records {
-		ext, err := ParseExtension(record)
+		ext, err := parseCatalogExtension(record)
 		if err != nil {
 			logrus.Debugf("failed to parse extension record: %v", err)
 			return fmt.Errorf("failed to parse extension record: %v", err)
@@ -138,6 +138,28 @@ func (ec *ExtensionCatalog) Load(data []byte) error {
 	}
 	ec.ControlLess = ctrlLess
 	return nil
+}
+
+func parseCatalogExtension(record []string) (*Extension, error) {
+	extension, err := ParseExtension(record)
+	if err != nil || extension.Name != "aux_mysql" || extension.Pkg != "openhalo" {
+		return extension, err
+	}
+	if slices.Equal(extension.PgVer, []string{"19"}) {
+		return extension, nil
+	}
+	// Earlier catalogs describe a different kernel, including its binary matrix.
+	// Use the shipped row as a unit so version, package, source and matrix agree.
+	reader := csv.NewReader(bytes.NewReader(embedExtensionData))
+	for {
+		record, err := reader.Read()
+		if err != nil {
+			return nil, fmt.Errorf("read embedded aux_mysql record: %w", err)
+		}
+		if len(record) > 1 && record[1] == "aux_mysql" {
+			return ParseExtension(record)
+		}
+	}
 }
 
 // ExtensionCount returns the catalog entry count, including package-only
@@ -268,8 +290,6 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 			"agens":               "agensgraph-$v",
 			"polardb":             "polardb-$v",
 			"polar":               "polardb-$v",
-			"openhalo":            "openhalodb-$v",
-			"openhalodb":          "openhalodb-$v",
 			"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
 			"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
 			"ivorysql5":           "ivorysql-18",
@@ -351,8 +371,6 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 			"agens":               "agensgraph-$v",
 			"polardb":             "polardb-$v",
 			"polar":               "polardb-$v",
-			"openhalo":            "openhalodb-$v",
-			"openhalodb":          "openhalodb-$v",
 			"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
 			"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
 			"ivorysql-5":          "ivorysql-18",
@@ -404,6 +422,17 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 			}
 		}
 		ec.AliasMap = pkgMap
+	}
+
+	osCode := distroCode
+	switch distroCode {
+	case "el", config.DistroEL, config.DistroDEB:
+		osCode = config.OSCode
+	}
+	if openHaloAvailableOn(osCode) {
+		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
+			ec.AliasMap[alias] = OpenHaloPackage
+		}
 	}
 
 	// Apply OS code-specific alias overrides for node-level package combinations.

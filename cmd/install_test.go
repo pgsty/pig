@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,5 +58,36 @@ func TestInstallPlanUsesConfiguredCatalog(t *testing.T) {
 	})
 	if ext.Catalog.DataPath != path || !strings.Contains(raw, "review-pg18") {
 		t.Fatalf("install ignored configured catalog: path=%q, result=%s", ext.Catalog.DataPath, raw)
+	}
+}
+
+func TestInstallOpenHaloVersionSelection(t *testing.T) {
+	oldPlan, oldRaw, oldVersion, oldPath := installPlan, installNoTranslation, installPgVer, installPgConfig
+	oldOS, oldCode, oldFormat, oldDir, oldCatalog := config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog
+	t.Cleanup(func() {
+		installPlan, installNoTranslation, installPgVer, installPgConfig = oldPlan, oldRaw, oldVersion, oldPath
+		config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog = oldOS, oldCode, oldFormat, oldDir, oldCatalog
+	})
+	config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir = config.DistroEL, "el9", config.OUTPUT_JSON, t.TempDir()
+	installPlan, installPgConfig = true, ""
+	for _, tc := range []struct {
+		name, want string
+		major      int
+		raw, fail  bool
+	}{
+		{"openhalo", "openhalodb-19", 0, false, false},
+		{"aux_mysql", "openhalodb-19", 0, false, false},
+		{"openhalo-19", "requires PostgreSQL 19", 18, false, true},
+		{"openhalodb-14=1.0", "unsupported OpenHalo", 0, false, true},
+		{"openhalodb-18", "openhalodb-18", 18, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installNoTranslation, installPgVer = tc.raw, tc.major
+			var err error
+			raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, []string{tc.name}) })
+			if (err != nil) != tc.fail || !json.Valid([]byte(raw)) || !strings.Contains(raw, tc.want) {
+				t.Fatalf("install --plan %s -v %d: err=%v output=%s", tc.name, tc.major, err, raw)
+			}
+		})
 	}
 }

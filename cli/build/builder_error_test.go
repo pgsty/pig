@@ -328,10 +328,10 @@ func TestBuildSourceForLog(t *testing.T) {
 			name: "prefer Source field when available",
 			ext: &ext.Extension{
 				Name:    "aux_mysql",
-				Version: "1.5",
-				Source:  "openhalodb-1.0.tar.gz",
+				Version: "2.0",
+				Source:  "openhalodb-19.0.0.tar.gz",
 			},
-			want: "openhalodb-1.0.tar.gz",
+			want: "openhalodb-19.0.0.tar.gz",
 		},
 		{
 			name: "keep multiple sources as one raw string",

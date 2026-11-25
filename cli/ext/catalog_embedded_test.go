@@ -1,6 +1,8 @@
 package ext
 
 import (
+	"bytes"
+	"encoding/csv"
 	"fmt"
 	"slices"
 	"strings"
@@ -78,6 +80,60 @@ func TestEmbeddedCatalogRetainsSupportedAvailabilityCoverage(t *testing.T) {
 		if counts[osCode] == 0 {
 			t.Fatalf("expected embedded catalog to retain non-zero available entries for %s, got counts=%v", osCode, counts)
 		}
+	}
+}
+
+func TestEmbeddedOpenHaloCatalog(t *testing.T) {
+	extension := loadEmbeddedCatalogForTest(t).ExtNameMap["aux_mysql"]
+	if extension == nil || extension.Version != "2.0" || !extension.NeedLoad || extension.GetExtraString("lib") != "aux_mysql" {
+		t.Fatalf("expected the preloaded aux_mysql 2.0 extension, got %+v", extension)
+	}
+	for _, majors := range [][]string{extension.PgVer, extension.RpmPg, extension.DebPg} {
+		if !slices.Equal(majors, []string{"19"}) {
+			t.Fatalf("unexpected OpenHalo majors %v", majors)
+		}
+	}
+	if extension.RpmPkg != OpenHaloPackage || extension.DebPkg != OpenHaloPackage || extension.Source != "openhalodb-19.0.0.tar.gz" {
+		t.Fatalf("unexpected OpenHalo packages or source: %q, %q, %q", extension.RpmPkg, extension.DebPkg, extension.Source)
+	}
+	ops := extension.ToInfoData().Operations
+	if ops.Install != "pig ext add openhalo-19" || !strings.Contains(ops.Build, "pig build pkg openhalo-19") || !strings.Contains(extension.FormatInfo(), ops.Install) {
+		t.Fatalf("expected versioned OpenHalo install and build instructions, got %+v", ops)
+	}
+	matrix := extension.GetPkgMatrix()
+	for _, osCode := range []string{"el9", "el10", "d12", "d13", "u22", "u24", "u26"} {
+		for _, arch := range []string{"amd64", "arm64"} {
+			cell := matrix.Get(osCode, arch, 19)
+			if cell == nil || cell.State != PkgAvail || cell.Version != "19.0.0" || !cell.Hide {
+				t.Errorf("%s/%s PG19 OpenHalo kernel availability = %+v", osCode, arch, cell)
+			}
+		}
+	}
+}
+
+func TestCachedOpenHaloCatalogSelectsTheCurrentKernel(t *testing.T) {
+	record := make([]string, 41)
+	record[0], record[1], record[2], record[13] = "9420", "aux_mysql", "openhalo", "t"
+	record[9], record[21], record[27], record[32] = "1.5", "{14}", "openhalodb-$v", "openhalodb-$v"
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	if err := w.WriteAll([][]string{make([]string, 41), record}); err != nil {
+		t.Fatal(err)
+	}
+	var catalog ExtensionCatalog
+	if err := catalog.Load(buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	row := catalog.ExtNameMap["aux_mysql"]
+	if row != catalog.ExtPkgMap["openhalo"] || row.Version != "2.0" || row.RpmPkg != OpenHaloPackage || row.GetPkgMatrix() == nil {
+		t.Fatalf("stale OpenHalo metadata was retained: %+v", row)
+	}
+
+	// A refreshed PG19 catalog can supply a newer extension version.
+	record[9], record[21], record[27], record[32] = "2.1", "{19}", OpenHaloPackage, OpenHaloPackage
+	row, err := parseCatalogExtension(record)
+	if err != nil || row.Version != "2.1" {
+		t.Fatalf("current OpenHalo metadata = %+v, err = %v", row, err)
 	}
 }
 

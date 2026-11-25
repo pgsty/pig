@@ -156,7 +156,7 @@ Description:
   pig ext add postgis -o json --plan         # plan output in JSON format
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := extProbeVersion()
+		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -204,7 +204,7 @@ the plan does not predict all package-manager dependency removals.`,
   pig ext rm orioledb-server -v 17 --plan     # preview explicit OrioleDB kernel removal
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := extProbeVersion()
+		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -247,6 +247,11 @@ Description:
 			return handleAuxResult(result)
 		}
 
+		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extUpdateProbeVersionExec)
+		if err != nil {
+			return handleExtProbeError(err)
+		}
+
 		if extUpdateMirror {
 			result := extUpdateReloadCatalogResultExec(true)
 			if result == nil || !result.Success {
@@ -257,10 +262,6 @@ Description:
 			}
 		}
 
-		pgVer, err := extUpdateProbeVersionExec()
-		if err != nil {
-			return handleExtProbeError(err)
-		}
 		result := extUpdateExec(pgVer, args, extYes)
 		return handleAuxResult(result)
 	},
@@ -288,7 +289,7 @@ var extImportCmd = &cobra.Command{
   pig ext import -d /www/pigsty postgis # import to specific path
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := extProbeVersion()
+		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -427,6 +428,20 @@ func extProbeErrorCode(err error) int {
 		return pe.Code
 	}
 	return output.CodeExtensionInvalidArgs
+}
+
+// Fixed kernel aliases can be used with the implicit PostgreSQL default. An
+// explicit -v or -p must agree with the requested kernel.
+func probePackageVersion(names []string, explicit bool, probe func() (int, error)) (int, error) {
+	major, err := probe()
+	if err != nil {
+		return 0, err
+	}
+	selected := 0
+	if explicit {
+		selected = major
+	}
+	return major, ext.ValidateOpenHaloPackages(names, selected)
 }
 
 // extProbeVersion returns the PostgreSQL version to use

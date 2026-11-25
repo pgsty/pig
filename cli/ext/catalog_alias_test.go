@@ -283,8 +283,10 @@ func TestLoadAliasMapIncludesCanonicalForkAliases(t *testing.T) {
 			osType: config.DistroEL,
 			osCode: "el9",
 			want: map[string]string{
-				"openhalo":    "openhalodb-$v",
-				"openhalodb":  "openhalodb-$v",
+				"openhalo":    "openhalodb-19",
+				"openhalodb":  "openhalodb-19",
+				"openhalo-19": "openhalodb-19",
+				"openhalo19":  "openhalodb-19",
 				"ivorysql":    "ivorysql-$v ivorysql-$v-contrib",
 				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfish":   "babelfish-$v",
@@ -297,8 +299,10 @@ func TestLoadAliasMapIncludesCanonicalForkAliases(t *testing.T) {
 			osType: config.DistroDEB,
 			osCode: "u24",
 			want: map[string]string{
-				"openhalo":    "openhalodb-$v",
-				"openhalodb":  "openhalodb-$v",
+				"openhalo":    "openhalodb-19",
+				"openhalodb":  "openhalodb-19",
+				"openhalo-19": "openhalodb-19",
+				"openhalo19":  "openhalodb-19",
 				"ivorysql":    "ivorysql-$v ivorysql-$v-contrib",
 				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfish":   "babelfish-$v",
@@ -320,6 +324,38 @@ func TestLoadAliasMapIncludesCanonicalForkAliases(t *testing.T) {
 				if got := ec.AliasMap[key]; got != want {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 				}
+			}
+		})
+	}
+}
+
+func TestOpenHaloPackagesResolveOnlyForThePG19Kernel(t *testing.T) {
+	for _, platform := range []struct {
+		osType, osCode string
+		available      bool
+	}{
+		{config.DistroEL, "el9", true}, {config.DistroDEB, "u24", true},
+		{config.DistroEL, "el7", false}, {config.DistroEL, "el8", false}, {config.DistroDEB, "d11", false},
+	} {
+		t.Run(platform.osCode, func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, platform.osType, "", platform.osCode, "amd64", loadEmbeddedCatalogForTest(t)))
+			for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19", "aux_mysql", "OpenHalo-19", "AUX_MYSQL"} {
+				result := ResolveInstallPackages(18, []string{alias}, false)
+				if platform.available {
+					if len(result.Packages) != 1 || result.Packages[0] != "openhalodb-19" {
+						t.Errorf("%s resolved to %v", alias, result.Packages)
+					}
+				} else if len(result.Packages) != 0 {
+					t.Errorf("%s resolved on an unsupported OS: %v", alias, result.Packages)
+				}
+			}
+			for _, name := range []string{"openhalo14", "openhalo-18", "openhalodb-14", "openhalodb-18"} {
+				if got := ResolveInstallPackages(18, []string{name}, false); len(got.Packages) != 0 || len(got.NoPackage) != 1 {
+					t.Errorf("%s should have no package for PG18: %+v", name, got)
+				}
+			}
+			if got := ResolveInstallPackages(19, []string{"aux_mysql"}, false); (len(got.Packages) == 1 && got.Packages[0] == "openhalodb-19") != platform.available {
+				t.Errorf("aux_mysql PG19 availability: %v", got.Packages)
 			}
 		})
 	}
@@ -498,7 +534,7 @@ func TestLoadAliasMapPreservesCompatibilityForkAliases(t *testing.T) {
 			for key, want := range map[string]string{
 				"agens":       "agensgraph-$v",
 				"polar":       "polardb-$v",
-				"openhalo":    "openhalodb-$v",
+				"openhalo":    "openhalodb-19",
 				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfishpg": "babelfish-$v",
 			} {

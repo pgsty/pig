@@ -20,26 +20,31 @@ func BuildExtensions(packages []string, pgVersions string, noDebug bool) error {
 	if len(packages) == 0 {
 		return fmt.Errorf("no packages specified")
 	}
+	targets, err := resolveBuildTargets(packages, pgVersions)
+	if err != nil {
+		return err
+	}
 	var failed []string
-	for _, pkg := range packages {
-		if err := BuildExtension(pkg, pgVersions, noDebug); err != nil {
-			logrus.Errorf("Failed to build %s: %v", pkg, err)
-			failed = append(failed, pkg)
+	for _, target := range targets {
+		if err := BuildExtension(target, pgVersions, noDebug); err != nil {
+			logrus.Errorf("Failed to build %s: %v", target, err)
+			failed = append(failed, target)
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%d of %d package(s) failed: %s", len(failed), len(packages), strings.Join(failed, ", "))
+		return fmt.Errorf("%d of %d package(s) failed: %s", len(failed), len(targets), strings.Join(failed, ", "))
 	}
 	return nil
 }
 
 // BuildExtension is the main entry point for building a single package
 func BuildExtension(pkg string, pgVersions string, noDebug bool) error {
-	extension, err := resolveExtension(pkg)
+	pkg, err := resolveBuildTarget(pkg, pgVersions)
 	if err != nil {
-		return BuildMake(pkg, pgVersions, noDebug)
+		return err
 	}
-	if shouldUseMakeForKernelPackage(pkg, extension) {
+	extension, err := resolveExtension(pkg)
+	if err != nil || shouldUseMakeForKernelPackage(pkg, extension) {
 		return BuildMake(resolveMakeBuildTarget(pkg, extension), pgVersions, noDebug)
 	}
 
@@ -56,6 +61,9 @@ func BuildExtension(pkg string, pgVersions string, noDebug bool) error {
 }
 
 func shouldUseMakeForKernelPackage(pkg string, extension *ext.Extension) bool {
+	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
+		return true
+	}
 	if extension == nil {
 		return false
 	}
@@ -71,6 +79,9 @@ func shouldUseMakeForKernelPackage(pkg string, extension *ext.Extension) bool {
 }
 
 func resolveMakeBuildTarget(pkg string, extension *ext.Extension) string {
+	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
+		return target
+	}
 	if shouldUseMakeForKernelPackage(pkg, extension) {
 		if kernel := strings.TrimSpace(extension.GetExtraString("kernel")); kernel != "" {
 			return kernel
@@ -99,7 +110,10 @@ func splitPGMajorSuffix(pkg string) (string, string, bool) {
 
 // BuildMake builds packages using Makefile
 func BuildMake(pkg string, pgVersions string, noDebug bool) error {
-	target := strings.TrimSpace(pkg)
+	target, err := resolveBuildTarget(strings.TrimSpace(pkg), pgVersions)
+	if err != nil {
+		return err
+	}
 
 	// Print header
 	headerWidth := 58
@@ -134,7 +148,7 @@ func BuildMake(pkg string, pgVersions string, noDebug bool) error {
 		return fmt.Errorf("failed to create log dir: %w", err)
 	}
 
-	logPath := filepath.Join(logDir, pkg+".log")
+	logPath := filepath.Join(logDir, target+".log")
 	logFile, err := os.Create(logPath)
 	if err != nil {
 		return fmt.Errorf("failed to create log file: %w", err)
@@ -144,7 +158,7 @@ func BuildMake(pkg string, pgVersions string, noDebug bool) error {
 	// Write metadata to log
 	startTime := time.Now()
 	metadata := []string{
-		fmt.Sprintf("BUILD: %s", pkg),
+		fmt.Sprintf("BUILD: %s", target),
 		fmt.Sprintf("TIME : %s", startTime.Format("2006-01-02 15:04:05 -07")),
 		fmt.Sprintf("DIR  : %s", makeDir),
 		fmt.Sprintf("CMD  : make %s", target),

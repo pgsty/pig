@@ -97,7 +97,7 @@ func (e *Extension) FormatInfo() string {
 	// Operation section
 	sb.WriteString("│ Operation                                                                                    │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	sb.WriteString(fmt.Sprintf("│ INSTALL      │ %-77s │\n", fmt.Sprintf("pig ext add %s", e.Pkg)))
+	fmt.Fprintf(&sb, "│ INSTALL      │ %-77s │\n", "pig ext add "+e.commandPackage())
 
 	// CONFIG line - check Extra["lib"] first
 	if e.NeedLoad {
@@ -214,17 +214,25 @@ func (e *Extension) GetExtraBool(key string) bool {
 	return false
 }
 
+// Use the canonical kernel alias in install and build examples.
+func (e *Extension) commandPackage() string {
+	if e.Pkg == "openhalo" {
+		return "openhalo-19"
+	}
+	return e.Pkg
+}
+
 // GetBuildCommand returns the BUILD command with appropriate comment
 func (e *Extension) GetBuildCommand() string {
 	hasRpm := e.GetExtraBool("rpm")
 	hasDeb := e.GetExtraBool("deb")
 
 	if hasRpm && hasDeb {
-		return fmt.Sprintf("pig build pkg %s;  # build rpm / deb", e.Pkg)
+		return fmt.Sprintf("pig build pkg %s;  # build rpm / deb", e.commandPackage())
 	} else if hasRpm {
-		return fmt.Sprintf("pig build pkg %s;  # build rpm", e.Pkg)
+		return fmt.Sprintf("pig build pkg %s;  # build rpm", e.commandPackage())
 	} else if hasDeb {
-		return fmt.Sprintf("pig build pkg %s;  # build deb", e.Pkg)
+		return fmt.Sprintf("pig build pkg %s;  # build deb", e.commandPackage())
 	}
 	return "# no building spec available"
 }

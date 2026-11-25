@@ -25,7 +25,7 @@ func TestGetSourceFilesSpecialSourceMapping(t *testing.T) {
 		{
 			name:     "openhalo kernel alias",
 			pkg:      "openhalo",
-			expected: []string{"openhalodb-1.0.tar.gz"},
+			expected: []string{"openhalodb-19.0.0.tar.gz"},
 		},
 		{
 			name:     "polardb kernel",

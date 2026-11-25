@@ -214,7 +214,7 @@ func TestRemovalSafetyEmbeddedForkExtensions(t *testing.T) {
 			{"lolor", "pgedge-15", "pgedge", 15},
 			{"ivorysql_ora", "ivorysql-18", "ivorysql", 18},
 			{"babelfishpg_tsql", "babelfish-17", "babelfish", 17},
-			{"aux_mysql", "openhalodb-14", "openhalo", 14},
+			{"aux_mysql", "openhalodb-19", "openhalo", 19},
 			{"orioledb", "orioledb-16", "orioledb-server", 16},
 			{"pg_tde", "pgtde-18", "pgtde", 18},
 		} {
@@ -236,7 +236,7 @@ func TestRemovalSafetyExplicitAliases(t *testing.T) {
 			{"pg18 pg18-server pg18-core pg18-mini pg18-full pg18-main pg19-server", 14},
 			{"pgsql-server pgsql-client pg18-client postgresql pgedge ivorysql ivorysqldb orioledb-server", 18},
 			{"babelfish babelfishpg", 17},
-			{"openhalo openhalodb", 14},
+			{"openhalo openhalodb openhalo-19 openhalo19", 18},
 			{"agensgraph agens", 18},
 			{"polardb polar", 15},
 			{"pgtde percona-core percona-main cloudberry greenplum", 17},
@@ -303,6 +303,9 @@ func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 		}
 		t.Run("confirmation_is_not_authorization", func(t *testing.T) {
 			removalSafetyBlocked(t, 18, []string{"pg_trgm"}, false, "pg_trgm")
+		})
+		t.Run("openhalo_alias_with_bundled_extension", func(t *testing.T) {
+			removalSafetyBlocked(t, 19, []string{"openhalo-19", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
 		})
 		t.Run("alias_does_not_authorize_other_major", func(t *testing.T) {
 			removalSafetyBlocked(t, 17, []string{"pg18-server", "plpgsql"}, true, "plpgsql", Catalog.ExtNameMap["plpgsql"].PackageName(17), "pg17-server")

@@ -6,8 +6,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"pig/cli/ext"
 	"pig/internal/config"
 	"pig/internal/utils"
+	"slices"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -46,7 +48,6 @@ var cloudberryPXFSourceBundle = []string{
 
 var SpecialSourceMapping = map[string][]string{
 	"scws":              {"scws-1.2.3.tar.bz2"},
-	"openhalodb":        {"openhalodb-1.0.tar.gz"},
 	"cloudberry":        cloudberrySourceBundle,
 	"cloudberry-backup": {"apache-cloudberry-backup-2.1.0-incubating-src.tar.gz"},
 	"cloudberry-pxf":    cloudberryPXFSourceBundle,
@@ -115,6 +116,9 @@ func orioledbSources(pgPatchSource string) []string {
 
 // DownloadSource downloads source tarball for a single package
 func DownloadSource(pkg string, force bool, mirror bool) error {
+	if _, err := ext.OpenHaloTarget(pkg); err != nil {
+		return err
+	}
 	logrus.Info(strings.Repeat("=", 58))
 	logrus.Infof("[GET SOURCE] %s", pkg)
 	logrus.Info(strings.Repeat("=", 58))
@@ -155,9 +159,22 @@ func DownloadSources(packages []string, force bool, mirror bool) error {
 		return fmt.Errorf("no packages specified")
 	}
 
-	var failed []string
-
+	var names []string
 	for _, pkg := range packages {
+		target, err := ext.OpenHaloTarget(pkg)
+		if err != nil {
+			return err
+		}
+		if target != "" {
+			if slices.Contains(names, target) {
+				continue
+			}
+			pkg = target
+		}
+		names = append(names, pkg)
+	}
+	var failed []string
+	for _, pkg := range names {
 		if err := DownloadSource(pkg, force, mirror); err != nil {
 			logrus.Errorf("Failed to download %s: %v", pkg, err)
 			failed = append(failed, pkg)
@@ -166,13 +183,16 @@ func DownloadSources(packages []string, force bool, mirror bool) error {
 	}
 
 	if len(failed) > 0 {
-		return fmt.Errorf("%d of %d package(s) failed to download: %s", len(failed), len(packages), strings.Join(failed, ", "))
+		return fmt.Errorf("%d of %d package(s) failed to download: %s", len(failed), len(names), strings.Join(failed, ", "))
 	}
 	return nil
 }
 
 // Get source files for a package
 func getSourceFiles(pkg string) []string {
+	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
+		return []string{"openhalodb-19.0.0.tar.gz"}
+	}
 	// 1. Prefer authoritative special bundles, even for extension packages, so
 	// stale catalog Source entries can be overridden with the exact build set.
 	if ext, err := ResolvePackage(pkg); err == nil {

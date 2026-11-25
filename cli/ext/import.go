@@ -21,6 +21,10 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 		return output.Fail(output.CodeExtensionInvalidArgs, "no extension names provided")
 	}
 
+	if err := ValidateOpenHaloPackages(names, 0); err != nil {
+		return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+	}
+
 	if pgVer == 0 {
 		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", PostgresDefaultMajorVersion)
 		pgVer = PostgresDefaultMajorVersion
@@ -74,6 +78,10 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	var pkgNames []string
 	var failed []string
 	for _, name := range names {
+		if target, _ := OpenHaloTarget(name); target != "" {
+			pkgNames = append(pkgNames, target)
+			continue
+		}
 		ext, ok := Catalog.ExtNameMap[name]
 		if !ok {
 			ext, ok = Catalog.ExtPkgMap[name]

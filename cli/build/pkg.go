@@ -17,6 +17,10 @@ var cloudberryBuildComponents = []string{"cloudberry", "cloudberry-backup", "clo
 
 // BuildPackage runs complete build pipeline for a single package
 func BuildPackage(pkg string, pgVersions string, noDebug bool, mirror bool) error {
+	pkg, err := resolveBuildTarget(pkg, pgVersions)
+	if err != nil {
+		return err
+	}
 	if normalizeBuildName(pkg) == "cloudberry" {
 		return BuildCloudberryPackage(pgVersions, noDebug, mirror)
 	}
@@ -154,16 +158,20 @@ func BuildPackages(packages []string, pgVersions string, noDebug bool, mirror bo
 	if len(packages) == 0 {
 		return fmt.Errorf("no packages specified")
 	}
+	targets, err := resolveBuildTargets(packages, pgVersions)
+	if err != nil {
+		return err
+	}
 
 	success := 0
-	total := len(packages)
+	total := len(targets)
 	var failed []string
 
 	// Process each package completely before moving to next
-	for _, pkg := range packages {
-		if err := BuildPackage(pkg, pgVersions, noDebug, mirror); err != nil {
-			failed = append(failed, pkg)
-			logrus.Errorf("Failed to build %s: %v", pkg, err)
+	for _, target := range targets {
+		if err := BuildPackage(target, pgVersions, noDebug, mirror); err != nil {
+			failed = append(failed, target)
+			logrus.Errorf("Failed to build %s: %v", target, err)
 			continue
 		}
 		success++

@@ -116,12 +116,26 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 	}
 	seenPackages := make(map[string]struct{})
 
-	if opts.EnableTranslation && Catalog != nil {
-		Catalog.LoadAliasMap(config.OSType)
+	if opts.EnableTranslation {
+		for _, raw := range names {
+			if err := validateOpenHaloPackage(raw, 0); err != nil {
+				res.NoPackage = append(res.NoPackage, raw)
+				res.unresolved = append(res.unresolved, raw)
+			}
+		}
+		if len(res.NoPackage) > 0 {
+			return res
+		}
+		if Catalog != nil {
+			Catalog.LoadAliasMap(config.OSType)
+		}
 	}
 
 	for _, raw := range names {
 		name, version := splitNameVersion(raw, opts.ParseVersion)
+		if target, _ := OpenHaloTarget(name); opts.EnableTranslation && target != "" {
+			name = strings.ToLower(strings.TrimSpace(name))
+		}
 		pkgPattern, owner, ext, source, reason := resolvePackagePattern(pgVer, raw, name, opts)
 		request := packageRequest{input: raw, source: source}
 		if source == packageExplicitAlias || source == packageCategoryAlias {
@@ -181,6 +195,10 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 
 func resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {
 	if opts.EnableTranslation && Catalog != nil {
+		if baseName == "aux_mysql" {
+			return OpenHaloPackage, baseName, Catalog.ExtNameMap[baseName], packageExtension, ""
+		}
+
 		if ext, ok := Catalog.ExtNameMap[baseName]; ok {
 			pkgName := ext.PackageName(pgVer)
 			if pkgName == "" {
