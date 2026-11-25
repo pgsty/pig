@@ -160,7 +160,9 @@ func TestEmbeddedELCatalogModuleHotfixPolicy(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "pgdg-common", "pgdg18", "pgdg19", "pgdg20-beta"} {
+	// nginx, percona, mysql and redis ship packages that AppStream also offers as
+	// module streams, so they opt in like Pigsty's repo_upstream defaults do.
+	for _, name := range []string{"pigsty-local", "pigsty-infra", "pigsty-pgsql", "pgdg-common", "pgdg18", "pgdg19", "pgdg20-beta", "nginx", "percona", "mysql", "redis"} {
 		repository := m.Map[name]
 		if repository == nil {
 			t.Fatalf("hotfix repository %s not loaded", name)
