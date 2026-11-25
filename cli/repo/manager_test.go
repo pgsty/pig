@@ -179,6 +179,35 @@ func TestEmbeddedELCatalogModuleHotfixPolicy(t *testing.T) {
 	}
 }
 
+// The embedded EL options follow Pigsty's production repo_upstream defaults.
+func TestEmbeddedELCatalogFollowsPigstyRepoOptions(t *testing.T) {
+	withELConfig(t, 9, "9", "9.6")
+	m := newELManager("9")
+	if err := m.LoadData(nil); err != nil {
+		t.Fatalf("LoadData returned error: %v", err)
+	}
+
+	appstream := m.Map["appstream"]
+	if appstream == nil {
+		t.Fatal("appstream repository not loaded")
+	}
+	// AppStream must not shadow the PGDG server and libpq packages.
+	if !strings.Contains(appstream.Content(), "\nexcludepkgs=postgresql* libpq*\n") {
+		t.Fatalf("appstream content missing PostgreSQL exclusion:\n%s", appstream.Content())
+	}
+
+	docker := m.Map["docker-ce"]
+	if docker == nil {
+		t.Fatal("docker-ce repository not loaded")
+	}
+	if got, ok := docker.Meta["priority"]; ok {
+		t.Fatalf("docker-ce priority = %q, want unset", got)
+	}
+	if got := docker.Meta["skip_if_unavailable"]; got != "1" {
+		t.Fatalf("docker-ce skip_if_unavailable = %q, want 1", got)
+	}
+}
+
 func TestEmbeddedEL8CatalogOmitsPGDG19(t *testing.T) {
 	withELConfig(t, 8, "8", "8.10")
 	m := newELManager("8")
