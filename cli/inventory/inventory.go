@@ -187,23 +187,34 @@ func loadStaticInventory(path string, invalidCode int) (*inventory.Document, *ou
 }
 
 func readStaticInventorySource(path string, invalidCode int) (string, []byte, *output.Result) {
+	return readStaticInventoryFile(path, false, invalidCode, output.CodeInventoryReadFailed)
+}
+
+func readStaticInventoryFile(path string, rejectSymlink bool, invalidCode, readCode int) (string, []byte, *output.Result) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return path, nil, output.Fail(output.CodeInventoryNotFound, "inventory path is not configured")
 	}
-	info, err := os.Stat(path)
+	statFn := os.Stat
+	if rejectSymlink {
+		statFn = os.Lstat
+	}
+	info, err := statFn(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return path, nil, output.Fail(output.CodeInventoryNotFound, fmt.Sprintf("inventory not found: %s", path))
 	}
 	if err != nil {
-		return path, nil, output.Fail(output.CodeInventoryReadFailed, fmt.Sprintf("failed to inspect inventory: %v", err))
+		return path, nil, output.Fail(readCode, fmt.Sprintf("failed to inspect inventory: %v", err))
+	}
+	if rejectSymlink && info.Mode()&os.ModeSymlink != 0 {
+		return path, nil, output.Fail(invalidCode, "refusing to edit an inventory symlink")
 	}
 	if failure := staticInventorySourceFailure(info, invalidCode); failure != nil {
 		return path, nil, failure
 	}
 	source, err := os.ReadFile(path)
 	if err != nil {
-		return path, nil, output.Fail(output.CodeInventoryReadFailed, fmt.Sprintf("failed to read inventory: %v", err))
+		return path, nil, output.Fail(readCode, fmt.Sprintf("failed to read inventory: %v", err))
 	}
 	return path, source, nil
 }

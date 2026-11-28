@@ -1,4 +1,4 @@
-package sty
+package grafana
 
 import (
 	"bytes"

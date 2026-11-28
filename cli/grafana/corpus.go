@@ -1,12 +1,8 @@
-package sty
+package grafana
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"pig/internal/config"
@@ -26,8 +22,10 @@ const (
 	defaultGrafanaNamespace  = "default"
 )
 
-var grafanaUIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
-var grafanaNamespacePattern = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
+var (
+	grafanaUIDPattern       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	grafanaNamespacePattern = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
+)
 
 type grafanaAction uint8
 
@@ -76,7 +74,7 @@ func resolveGrafanaScope(options GrafanaOptions, action grafanaAction) (*grafana
 	if strings.TrimSpace(options.Home) != "" {
 		home, err := absoluteGrafanaPath(options.Home)
 		if err != nil {
-			return nil, fmt.Errorf("resolve Pigsty home: %w", err)
+			return nil, grafanaConfigErr(fmt.Errorf("resolve Pigsty home: %w", err))
 		}
 		homeRoot = filepath.Join(home, "files", "grafana")
 	}
@@ -86,13 +84,13 @@ func resolveGrafanaScope(options GrafanaOptions, action grafanaAction) (*grafana
 	root := ""
 	if selectedText == "" {
 		if homeRoot == "" {
-			return nil, errors.New("grafana path is required because Pigsty home could not be resolved")
+			return nil, grafanaInvalidArgsErr(errors.New("grafana path is required because Pigsty home could not be resolved"))
 		}
 		selected, root = homeRoot, homeRoot
 	} else {
 		absolute, err := absoluteGrafanaPath(selectedText)
 		if err != nil {
-			return nil, fmt.Errorf("resolve Grafana path: %w", err)
+			return nil, grafanaConfigErr(fmt.Errorf("resolve Grafana path: %w", err))
 		}
 		selected = absolute
 		if homeRoot != "" && pathWithin(homeRoot, selected) {
@@ -101,7 +99,7 @@ func resolveGrafanaScope(options GrafanaOptions, action grafanaAction) (*grafana
 			root = nearestGrafanaRoot(selected)
 		}
 		if root == "" {
-			return nil, errors.New("explicit path must be a grafana root or a direct folder/dashboard below one")
+			return nil, grafanaInvalidArgsErr(errors.New("explicit path must be a grafana root or a direct folder/dashboard below one"))
 		}
 	}
 
@@ -118,7 +116,7 @@ func resolveGrafanaScope(options GrafanaOptions, action grafanaAction) (*grafana
 func classifyGrafanaScope(root, selected string) (*grafanaScope, error) {
 	relative, err := filepath.Rel(root, selected)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
-		return nil, errors.New("grafana path escapes its root")
+		return nil, grafanaInvalidArgsErr(errors.New("grafana path escapes its root"))
 	}
 	scope := &grafanaScope{Root: root, Path: selected}
 	parts := splitGrafanaRelative(relative)
@@ -141,7 +139,7 @@ func classifyGrafanaScope(root, selected string) (*grafanaScope, error) {
 		}
 	case 2:
 		if !strings.EqualFold(filepath.Ext(parts[1]), ".json") {
-			return nil, errors.New("only JSON dashboards may appear below a Grafana folder")
+			return nil, grafanaInvalidArgsErr(errors.New("only JSON dashboards may appear below a Grafana folder"))
 		}
 		scope.Kind = grafanaScopeFile
 		scope.FolderUID = parts[0]
@@ -153,7 +151,7 @@ func classifyGrafanaScope(root, selected string) (*grafanaScope, error) {
 			return nil, err
 		}
 	default:
-		return nil, errors.New("grafana paths may contain only one folder layer")
+		return nil, grafanaInvalidArgsErr(errors.New("grafana paths may contain only one folder layer"))
 	}
 
 	return scope, nil
@@ -165,11 +163,11 @@ func resolveGrafanaDumpScope(options GrafanaOptions) (*grafanaScope, error) {
 		return resolveGrafanaScope(options, grafanaActionDump)
 	}
 	if strings.TrimSpace(options.Path) != "" {
-		return nil, errors.New("--dir and PATH are mutually exclusive")
+		return nil, grafanaInvalidArgsErr(errors.New("--dir and PATH are mutually exclusive"))
 	}
 	root, err := absoluteGrafanaPath(directory)
 	if err != nil {
-		return nil, fmt.Errorf("resolve Grafana dump directory: %w", err)
+		return nil, grafanaConfigErr(fmt.Errorf("resolve Grafana dump directory: %w", err))
 	}
 	scope := &grafanaScope{Root: root, Path: root, Kind: grafanaScopeRoot}
 	if err := inspectGrafanaScopePath(scope, grafanaActionDump); err != nil {
@@ -217,14 +215,14 @@ func splitGrafanaRelative(relative string) []string {
 
 func validateGrafanaUID(kind, uid string) error {
 	if !grafanaUIDPattern.MatchString(uid) {
-		return fmt.Errorf("unsafe %s UID %q", kind, uid)
+		return grafanaInvalidArgsErr(fmt.Errorf("unsafe %s UID %q", kind, uid))
 	}
 	return nil
 }
 
 func inspectGrafanaScopePath(scope *grafanaScope, action grafanaAction) error {
 	if scope == nil {
-		return errors.New("grafana scope is nil")
+		return grafanaInvalidArgsErr(errors.New("grafana scope is nil"))
 	}
 	if err := rejectGrafanaSymlink(scope.Root); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -235,21 +233,21 @@ func inspectGrafanaScopePath(scope *grafanaScope, action grafanaAction) error {
 	info, err := os.Lstat(scope.Path)
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("grafana scope must not be a symlink: %s", scope.Path)
+			return grafanaInvalidArgsErr(fmt.Errorf("grafana scope must not be a symlink: %s", scope.Path))
 		}
 		if scope.Kind == grafanaScopeFile && !info.Mode().IsRegular() {
-			return fmt.Errorf("grafana dashboard must be a regular file: %s", scope.Path)
+			return grafanaInvalidArgsErr(fmt.Errorf("grafana dashboard must be a regular file: %s", scope.Path))
 		}
 		if scope.Kind != grafanaScopeFile && !info.IsDir() {
-			return fmt.Errorf("grafana scope must be a directory: %s", scope.Path)
+			return grafanaInvalidArgsErr(fmt.Errorf("grafana scope must be a directory: %s", scope.Path))
 		}
 		return nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect Grafana scope: %w", err)
+		return grafanaConfigErr(fmt.Errorf("inspect Grafana scope: %w", err))
 	}
 	if action != grafanaActionDump {
-		return fmt.Errorf("grafana scope does not exist: %s", scope.Path)
+		return grafanaMissingErr(fmt.Errorf("grafana scope does not exist: %s", scope.Path))
 	}
 	parent := filepath.Dir(scope.Path)
 	if scope.Kind == grafanaScopeRoot {
@@ -257,18 +255,18 @@ func inspectGrafanaScopePath(scope *grafanaScope, action grafanaAction) error {
 	}
 	parentInfo, parentErr := os.Stat(parent)
 	if parentErr != nil || !parentInfo.IsDir() {
-		return fmt.Errorf("grafana scope parent is unavailable: %s", parent)
+		return grafanaMissingErr(fmt.Errorf("grafana scope parent is unavailable: %s", parent))
 	}
 	return nil
 }
 
 func rejectGrafanaSymlinkPath(root, selected string) error {
 	if !pathWithin(root, selected) {
-		return errors.New("grafana path escapes its root")
+		return grafanaInvalidArgsErr(errors.New("grafana path escapes its root"))
 	}
 	if err := utils.RejectSymlinkComponents(root, selected); err != nil {
 		if strings.Contains(err.Error(), "symlink") {
-			return fmt.Errorf("grafana paths must not contain symlinks: %w", err)
+			return grafanaInvalidArgsErr(fmt.Errorf("grafana paths must not contain symlinks: %w", err))
 		}
 		return err
 	}
@@ -281,14 +279,14 @@ func rejectGrafanaSymlink(path string) error {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("grafana paths must not contain symlinks: %s", path)
+		return grafanaInvalidArgsErr(fmt.Errorf("grafana paths must not contain symlinks: %s", path))
 	}
 	return nil
 }
 
 func loadGrafanaScopeAssets(scope *grafanaScope) error {
 	if scope == nil {
-		return errors.New("grafana scope is nil")
+		return grafanaInvalidArgsErr(errors.New("grafana scope is nil"))
 	}
 	assets, folders, err := readGrafanaScopeAssets(scope)
 	if err != nil {
@@ -326,7 +324,7 @@ func readGrafanaScopeAssets(scope *grafanaScope) ([]grafanaAsset, []string, erro
 	case grafanaScopeRoot:
 		return readGrafanaRoot(scope.Root)
 	default:
-		return nil, nil, errors.New("unsupported Grafana scope")
+		return nil, nil, grafanaInvalidArgsErr(errors.New("unsupported Grafana scope"))
 	}
 }
 
@@ -345,7 +343,7 @@ func readGrafanaRoot(root string) ([]grafanaAsset, []string, error) {
 		}
 		path := filepath.Join(root, name)
 		if entry.Type()&os.ModeSymlink != 0 {
-			return nil, nil, fmt.Errorf("grafana corpus must not contain symlinks: %s", path)
+			return nil, nil, grafanaInvalidArgsErr(fmt.Errorf("grafana corpus must not contain symlinks: %s", path))
 		}
 		if entry.IsDir() {
 			if err := validateGrafanaUID("folder", name); err != nil {
@@ -372,7 +370,7 @@ func rejectDuplicateGrafanaAssets(assets []grafanaAsset) error {
 	seen := make(map[string]string, len(assets))
 	for _, asset := range assets {
 		if previous, exists := seen[asset.UID]; exists {
-			return fmt.Errorf("dashboard UID %s is duplicated in %s and %s", asset.UID, previous, asset.Path)
+			return grafanaConfigErr(fmt.Errorf("dashboard UID %s is duplicated in %s and %s", asset.UID, previous, asset.Path))
 		}
 		seen[asset.UID] = asset.Path
 	}
@@ -393,10 +391,10 @@ func readGrafanaDirectory(directory, folderUID string) ([]grafanaAsset, error) {
 		}
 		path := filepath.Join(directory, name)
 		if entry.Type()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("grafana corpus must not contain symlinks: %s", path)
+			return nil, grafanaInvalidArgsErr(fmt.Errorf("grafana corpus must not contain symlinks: %s", path))
 		}
 		if entry.IsDir() {
-			return nil, fmt.Errorf("grafana corpus may contain only one folder layer: %s", path)
+			return nil, grafanaInvalidArgsErr(fmt.Errorf("grafana corpus may contain only one folder layer: %s", path))
 		}
 		if !strings.EqualFold(filepath.Ext(name), ".json") {
 			continue
@@ -416,10 +414,10 @@ func readGrafanaAsset(path, folderUID string) (grafanaAsset, error) {
 		return grafanaAsset{}, fmt.Errorf("inspect dashboard %s: %w", path, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return grafanaAsset{}, fmt.Errorf("dashboard must be a regular non-symlink file: %s", path)
+		return grafanaAsset{}, grafanaInvalidArgsErr(fmt.Errorf("dashboard must be a regular non-symlink file: %s", path))
 	}
 	if info.Size() > maxGrafanaDashboardBytes {
-		return grafanaAsset{}, fmt.Errorf("dashboard exceeds %d bytes: %s", maxGrafanaDashboardBytes, path)
+		return grafanaAsset{}, grafanaConfigErr(fmt.Errorf("dashboard exceeds %d bytes: %s", maxGrafanaDashboardBytes, path))
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -427,7 +425,7 @@ func readGrafanaAsset(path, folderUID string) (grafanaAsset, error) {
 	}
 	dashboard, err := decodeGrafanaDashboard(raw)
 	if err != nil {
-		return grafanaAsset{}, fmt.Errorf("parse dashboard %s: %w", path, err)
+		return grafanaAsset{}, grafanaConfigErr(fmt.Errorf("parse dashboard %s: %w", path, err))
 	}
 	format, uid, namespace, err := grafanaDashboardIdentity(dashboard)
 	if err != nil {
@@ -438,7 +436,7 @@ func readGrafanaAsset(path, folderUID string) (grafanaAsset, error) {
 	}
 	filenameUID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if filenameUID != uid {
-		return grafanaAsset{}, fmt.Errorf("dashboard filename UID %q does not match JSON UID %q: %s", filenameUID, uid, path)
+		return grafanaAsset{}, grafanaConfigErr(fmt.Errorf("dashboard filename UID %q does not match JSON UID %q: %s", filenameUID, uid, path))
 	}
 	return grafanaAsset{
 		Path: path, UID: uid, FolderUID: folderUID, Namespace: namespace,
@@ -455,11 +453,11 @@ func grafanaDashboardIdentity(dashboard map[string]interface{}) (grafanaDashboar
 		return grafanaDashboardLegacy, uid, "", nil
 	}
 	if apiVersion != grafanaDashboardV2API || kind != "Dashboard" {
-		return 0, "", "", fmt.Errorf("unsupported Grafana dashboard resource %q kind %q", apiVersion, kind)
+		return 0, "", "", grafanaInvalidArgsErr(fmt.Errorf("unsupported Grafana dashboard resource %q kind %q", apiVersion, kind))
 	}
 	metadata, ok := dashboard["metadata"].(map[string]interface{})
 	if !ok {
-		return 0, "", "", errors.New("grafana dashboard resource metadata must be an object")
+		return 0, "", "", grafanaInvalidArgsErr(errors.New("grafana dashboard resource metadata must be an object"))
 	}
 	uid, _ := metadata["name"].(string)
 	namespace, _ := metadata["namespace"].(string)
@@ -467,192 +465,12 @@ func grafanaDashboardIdentity(dashboard map[string]interface{}) (grafanaDashboar
 		namespace = defaultGrafanaNamespace
 	}
 	if !grafanaNamespacePattern.MatchString(namespace) {
-		return 0, "", "", fmt.Errorf("unsafe Grafana namespace %q", namespace)
+		return 0, "", "", grafanaInvalidArgsErr(fmt.Errorf("unsafe Grafana namespace %q", namespace))
 	}
 	if _, ok := dashboard["spec"].(map[string]interface{}); !ok {
-		return 0, "", "", errors.New("grafana dashboard resource spec must be an object")
+		return 0, "", "", grafanaInvalidArgsErr(errors.New("grafana dashboard resource spec must be an object"))
 	}
 	return grafanaDashboardV2, uid, namespace, nil
-}
-
-func decodeGrafanaDashboard(raw []byte) (map[string]interface{}, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	value := make(map[string]interface{})
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	var extra interface{}
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return nil, errors.New("dashboard contains multiple JSON values")
-		}
-		return nil, err
-	}
-	return value, nil
-}
-
-func cloneGrafanaDashboard(value map[string]interface{}) (map[string]interface{}, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	return decodeGrafanaDashboard(raw)
-}
-
-func dashboardForGrafanaInit(value map[string]interface{}) map[string]interface{} {
-	clone := maps.Clone(value)
-	clone["id"] = nil
-	return clone
-}
-
-func dashboardResourceForGrafanaInit(value map[string]interface{}, namespace, name, folderUID string) (map[string]interface{}, error) {
-	clone, err := cloneGrafanaDashboard(value)
-	if err != nil {
-		return nil, err
-	}
-	spec, ok := clone["spec"].(map[string]interface{})
-	if !ok {
-		return nil, errors.New("grafana dashboard resource spec must be an object")
-	}
-	annotations := make(map[string]interface{})
-	if metadata, ok := clone["metadata"].(map[string]interface{}); ok {
-		if source, ok := metadata["annotations"].(map[string]interface{}); ok {
-			if message, exists := source["grafana.app/message"]; exists {
-				annotations["grafana.app/message"] = message
-			}
-		}
-	}
-	if folderUID != "" {
-		annotations["grafana.app/folder"] = folderUID
-	}
-	return map[string]interface{}{
-		"apiVersion": grafanaDashboardV2API,
-		"kind":       "Dashboard",
-		"metadata": map[string]interface{}{
-			"name": name, "namespace": namespace, "annotations": annotations,
-		},
-		"spec": spec,
-	}, nil
-}
-
-func dashboardForGrafanaDump(value map[string]interface{}) (map[string]interface{}, error) {
-	clone, err := cloneGrafanaDashboard(value)
-	if err != nil {
-		return nil, err
-	}
-	clone["id"] = nil
-	clone["version"] = json.Number("1")
-	clone["author"] = grafanaDashboardAuthor
-	clone["license"] = grafanaDashboardLicense
-	if templating, ok := clone["templating"].(map[string]interface{}); ok {
-		if list, ok := templating["list"].([]interface{}); ok {
-			for _, item := range list {
-				if variable, ok := item.(map[string]interface{}); ok {
-					variable["current"] = map[string]interface{}{}
-				}
-			}
-		}
-	}
-	return clone, nil
-}
-
-func marshalGrafanaDashboard(value map[string]interface{}) ([]byte, error) {
-	var buffer bytes.Buffer
-	if err := writeCompactGrafanaJSON(&buffer, value, 0); err != nil {
-		return nil, err
-	}
-	buffer.WriteByte('\n')
-	return buffer.Bytes(), nil
-}
-
-func writeCompactGrafanaJSON(buffer *bytes.Buffer, value interface{}, depth int) error {
-	inline, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if compactGrafanaJSONCanInline(value, inline, depth) {
-		buffer.Write(inline)
-		return nil
-	}
-	switch typed := value.(type) {
-	case map[string]interface{}:
-		keys := make([]string, 0, len(typed))
-		for key := range typed {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		buffer.WriteString("{\n")
-		for index, key := range keys {
-			writeGrafanaJSONIndent(buffer, depth+1)
-			encodedKey, _ := json.Marshal(key)
-			buffer.Write(encodedKey)
-			buffer.WriteByte(':')
-			if err := writeCompactGrafanaJSON(buffer, typed[key], depth+1); err != nil {
-				return err
-			}
-			if index+1 < len(keys) {
-				buffer.WriteByte(',')
-			}
-			buffer.WriteByte('\n')
-		}
-		writeGrafanaJSONIndent(buffer, depth)
-		buffer.WriteByte('}')
-	case []interface{}:
-		buffer.WriteString("[\n")
-		for index, item := range typed {
-			writeGrafanaJSONIndent(buffer, depth+1)
-			if err := writeCompactGrafanaJSON(buffer, item, depth+1); err != nil {
-				return err
-			}
-			if index+1 < len(typed) {
-				buffer.WriteByte(',')
-			}
-			buffer.WriteByte('\n')
-		}
-		writeGrafanaJSONIndent(buffer, depth)
-		buffer.WriteByte(']')
-	default:
-		buffer.Write(inline)
-	}
-	return nil
-}
-
-func compactGrafanaJSONCanInline(value interface{}, inline []byte, depth int) bool {
-	switch value.(type) {
-	case map[string]interface{}, []interface{}:
-		return len(inline)+depth*2 <= maxGrafanaInlineLength && grafanaJSONDepth(value) <= maxGrafanaInlineDepth
-	default:
-		return true
-	}
-}
-
-func grafanaJSONDepth(value interface{}) int {
-	maximum := 0
-	switch typed := value.(type) {
-	case map[string]interface{}:
-		for _, child := range typed {
-			if depth := grafanaJSONDepth(child); depth > maximum {
-				maximum = depth
-			}
-		}
-		return maximum + 1
-	case []interface{}:
-		for _, child := range typed {
-			if depth := grafanaJSONDepth(child); depth > maximum {
-				maximum = depth
-			}
-		}
-		return maximum + 1
-	default:
-		return 0
-	}
-}
-
-func writeGrafanaJSONIndent(buffer *bytes.Buffer, depth int) {
-	for index := 0; index < depth; index++ {
-		buffer.WriteString("  ")
-	}
 }
 
 func writeAtomicGrafanaFile(filename string, raw []byte) error {

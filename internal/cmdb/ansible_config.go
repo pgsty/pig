@@ -34,7 +34,7 @@ type ansibleConfigPatch struct {
 }
 
 func ansibleConfigFailure(path string) error {
-	return failure("CMDB_ANSIBLE_CONFIG_INVALID", "edit "+path+" manually so [defaults] contains exactly one literal inventory = <path> directive")
+	return failure(CodeAnsibleConfigInvalid, "edit "+path+" manually so [defaults] contains exactly one literal inventory = <path> directive")
 }
 
 func readAnsibleConfig(name string) (*ansibleConfigDocument, error) {
@@ -115,50 +115,50 @@ func fileOwner(info os.FileInfo) (uint32, uint32, bool) {
 // It fails closed if the file changed between planning and commit.
 func commitAnsibleConfigPatch(patch *ansibleConfigPatch) error {
 	if patch == nil || patch.document == nil {
-		return failure("CMDB_SWITCH_INVALID", "ansible.cfg patch is incomplete")
+		return failure(CodeSwitchInvalid, "ansible.cfg patch is incomplete")
 	}
 	document := patch.document
 	path := document.path
 	parent := filepath.Dir(path)
 	if document.ownerUID != uint32(os.Geteuid()) || document.ownerGID != uint32(os.Getegid()) || !utils.PathIsSymlinkFree(parent) {
-		return failure("CMDB_SWITCH_PERMISSION", "ansible.cfg is not owner-controlled")
+		return failure(CodeSwitchPermission, "ansible.cfg is not owner-controlled")
 	}
 	temporary, err := os.CreateTemp(parent, ".pig-ansible-cfg-*")
 	if err != nil {
-		return failure("CMDB_SWITCH_FAILED", "ansible.cfg staging failed")
+		return failure(CodeSwitchFailed, "ansible.cfg staging failed")
 	}
 	temporaryName := temporary.Name()
 	defer func() { _ = os.Remove(temporaryName) }()
 	if err := temporary.Chmod(document.mode); err != nil {
 		_ = temporary.Close()
-		return failure("CMDB_SWITCH_PERMISSION", "ansible.cfg mode cannot be preserved")
+		return failure(CodeSwitchPermission, "ansible.cfg mode cannot be preserved")
 	}
 	if _, err := temporary.Write(patch.candidate); err != nil {
 		_ = temporary.Close()
-		return failure("CMDB_SWITCH_FAILED", "ansible.cfg staging write failed")
+		return failure(CodeSwitchFailed, "ansible.cfg staging write failed")
 	}
 	if err := temporary.Sync(); err != nil {
 		_ = temporary.Close()
-		return failure("CMDB_SWITCH_FAILED", "ansible.cfg staging fsync failed")
+		return failure(CodeSwitchFailed, "ansible.cfg staging fsync failed")
 	}
 	if err := temporary.Close(); err != nil {
-		return failure("CMDB_SWITCH_FAILED", "ansible.cfg staging close failed")
+		return failure(CodeSwitchFailed, "ansible.cfg staging close failed")
 	}
 	current, err := readAnsibleConfig(path)
 	if err != nil || !bytes.Equal(current.body, document.body) || current.mode != document.mode ||
 		current.ownerUID != document.ownerUID || current.ownerGID != document.ownerGID {
-		return failure("CMDB_SOURCE_CHANGED", "ansible.cfg changed after planning")
+		return failure(CodeSourceChanged, "ansible.cfg changed after planning")
 	}
 	if err := os.Rename(temporaryName, path); err != nil {
-		return failure("CMDB_SWITCH_FAILED", "ansible.cfg atomic replacement failed")
+		return failure(CodeSwitchFailed, "ansible.cfg atomic replacement failed")
 	}
 	if err := utils.SyncDirectory(parent); err != nil {
-		return failure("CMDB_SWITCH_PARTIAL", "ansible.cfg was replaced but parent fsync failed")
+		return failure(CodeSwitchPartial, "ansible.cfg was replaced but parent fsync failed")
 	}
 	committed, err := readAnsibleConfig(path)
 	if err != nil || !bytes.Equal(committed.body, patch.candidate) || committed.mode != document.mode ||
 		committed.ownerUID != document.ownerUID || committed.ownerGID != document.ownerGID {
-		return failure("CMDB_SWITCH_PARTIAL", "ansible.cfg replacement could not be verified")
+		return failure(CodeSwitchPartial, "ansible.cfg replacement could not be verified")
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"pig/cli/ext"
+	grafanacli "pig/cli/grafana"
 	stycli "pig/cli/sty"
 	"pig/internal/config"
 	"pig/internal/output"
@@ -413,12 +414,12 @@ var pigstyGrafanaStyleCmd = &cobra.Command{
 	},
 }
 
-func styGrafanaOptions(args []string) stycli.GrafanaOptions {
+func styGrafanaOptions(args []string) grafanacli.GrafanaOptions {
 	path := ""
 	if len(args) > 0 {
 		path = args[0]
 	}
-	return stycli.GrafanaOptions{
+	return grafanacli.GrafanaOptions{
 		Home: config.PigstyHome, Inventory: config.PigstyConfig, Path: path, DumpDir: pigstyGrafanaDumpDir,
 		Endpoint: pigstyGrafanaEndpoint, Username: pigstyGrafanaUsername,
 		Password: pigstyGrafanaPassword, PasswordFile: pigstyGrafanaPasswordFile, All: pigstyGrafanaAll,
@@ -426,7 +427,7 @@ func styGrafanaOptions(args []string) stycli.GrafanaOptions {
 	}
 }
 
-func styGrafanaCommandOptions(cmd *cobra.Command, args []string) stycli.GrafanaOptions {
+func styGrafanaCommandOptions(cmd *cobra.Command, args []string) grafanacli.GrafanaOptions {
 	options := styGrafanaOptions(args)
 	if cmd != nil {
 		options.Context = cmd.Context()
@@ -434,7 +435,7 @@ func styGrafanaCommandOptions(cmd *cobra.Command, args []string) stycli.GrafanaO
 	return options
 }
 
-func runPigstyGrafanaClean(options stycli.GrafanaOptions) error {
+func runPigstyGrafanaClean(options grafanacli.GrafanaOptions) error {
 	result := pigstyGrafanaCleanExec(options)
 	if result == nil || result.Code != output.CodeStyGrafanaConfirmationRequired || config.IsStructuredOutput() {
 		return handleAuxResult(result)
@@ -451,7 +452,7 @@ func runPigstyGrafanaClean(options stycli.GrafanaOptions) error {
 	if err := highRiskTextConfirm(warning, action); err != nil {
 		return err
 	}
-	if data, ok := result.Data.(*stycli.GrafanaActionData); ok {
+	if data, ok := result.Data.(*grafanacli.GrafanaActionData); ok {
 		options.PlanDigest = data.PlanDigest
 	}
 	options.Yes = true
@@ -568,15 +569,15 @@ var pigstyGetcmd = &cobra.Command{
 var (
 	pigstyGetExec          = stycli.Download
 	pigstyListExec         = stycli.ListVersionsWithOptions
-	pigstyGrafanaInfoExec  = stycli.GrafanaInfo
-	pigstyGrafanaListExec  = stycli.GrafanaList
-	pigstyGrafanaBootExec  = stycli.GrafanaBoot
-	pigstyGrafanaLoadExec  = stycli.GrafanaLoad
-	pigstyGrafanaInitExec  = stycli.GrafanaInit
-	pigstyGrafanaDumpExec  = stycli.GrafanaDump
-	pigstyGrafanaCleanExec = stycli.GrafanaClean
-	pigstyGrafanaLangExec  = stycli.GrafanaLang
-	pigstyGrafanaStyleExec = stycli.GrafanaStyle
+	pigstyGrafanaInfoExec  = grafanacli.GrafanaInfo
+	pigstyGrafanaListExec  = grafanacli.GrafanaList
+	pigstyGrafanaBootExec  = grafanacli.GrafanaBoot
+	pigstyGrafanaLoadExec  = grafanacli.GrafanaLoad
+	pigstyGrafanaInitExec  = grafanacli.GrafanaInit
+	pigstyGrafanaDumpExec  = grafanacli.GrafanaDump
+	pigstyGrafanaCleanExec = grafanacli.GrafanaClean
+	pigstyGrafanaLangExec  = grafanacli.GrafanaLang
+	pigstyGrafanaStyleExec = grafanacli.GrafanaStyle
 	pigstyDeployExec       = stycli.Deploy
 )
 

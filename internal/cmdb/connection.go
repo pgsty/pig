@@ -59,12 +59,12 @@ type Store struct {
 // connected target identity for confirmation pinning.
 func Open(ctx context.Context, resolved ResolvedConnection, options OpenOptions) (*Store, error) {
 	if resolved.value == "" {
-		return nil, failure("CMDB_CONNECTION_INVALID", "connection source is unresolved")
+		return nil, failure(CodeConnectionInvalid, "connection source is unresolved")
 	}
 	timeouts := normalizeTimeouts(options.Timeouts)
 	config, err := pgx.ParseConfig(resolved.value)
 	if err != nil {
-		return nil, failure("CMDB_CONNECTION_INVALID", "connection configuration is invalid")
+		return nil, failure(CodeConnectionInvalid, "connection configuration is invalid")
 	}
 	config.ConnectTimeout = timeouts.Connect
 	if config.RuntimeParams == nil {
@@ -79,7 +79,7 @@ func Open(ctx context.Context, resolved ResolvedConnection, options OpenOptions)
 	defer cancel()
 	connection, err := pgx.ConnectConfig(connectCtx, config)
 	if err != nil {
-		return nil, failure("CMDB_CONNECTION_FAILED", "database connection failed")
+		return nil, failure(CodeConnectionFailed, "database connection failed")
 	}
 	fingerprint, err := targetFingerprint(connectCtx, connection)
 	if err != nil {
@@ -107,7 +107,7 @@ SELECT current_database(), d.oid, COALESCE(inet_server_addr()::text, 'local'),
 		&database, &databaseOID, &address, &port, &version, &postmasterBoot,
 	)
 	if err != nil {
-		return "", failure("CMDB_CONNECTION_FAILED", "database identity could not be verified")
+		return "", failure(CodeConnectionFailed, "database identity could not be verified")
 	}
 	material := fmt.Sprintf("%s\x00%d\x00%s\x00%d\x00%d\x00%d",
 		database, databaseOID, address, port, version, postmasterBoot.UnixNano())

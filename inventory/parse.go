@@ -4,30 +4,26 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go.yaml.in/yaml/v4"
 	"io"
 	"math"
 	"math/big"
 	"os"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"go.yaml.in/yaml/v4"
 )
 
 const maxDocumentDepth = 128
 
-type byteSpan struct {
-	start int
-	end   int
-}
-
-func (s byteSpan) valid(limit int) bool {
-	return s.start >= 0 && s.end >= s.start && s.end <= limit
-}
+var (
+	// ErrNotRegularFile indicates an inventory path is not a regular static file.
+	ErrNotRegularFile = errors.New("inventory source must be one static YAML file")
+	// ErrExecutableSource indicates an inventory path has executable permission bits set.
+	ErrExecutableSource = errors.New("executable dynamic inventory sources are unsupported")
+)
 
 type nodeRef struct {
 	path      Path
@@ -87,10 +83,10 @@ func Load(path string) (*Document, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("inventory source must be one static YAML file")
+		return nil, ErrNotRegularFile
 	}
 	if info.Mode().Perm()&0111 != 0 {
-		return nil, fmt.Errorf("executable dynamic inventory sources are unsupported")
+		return nil, ErrExecutableSource
 	}
 	source, err := os.ReadFile(path)
 	if err != nil {
@@ -127,203 +123,6 @@ func decodeOneYAMLDocument(source []byte) (*yaml.Node, error) {
 		return nil, err
 	}
 	return document.Content[0], nil
-}
-
-func buildLineStarts(source []byte) []int {
-	starts := []int{0}
-	for i, b := range source {
-		if b == '\n' {
-			starts = append(starts, i+1)
-		}
-	}
-	return starts
-}
-
-func detectNewline(source []byte) string {
-	if bytes.Contains(source, []byte("\r\n")) {
-		return "\r\n"
-	}
-	return "\n"
-}
-
-// offsetAt computes byte offsets from the parser's one-based rune column.
-func (d *Document) offsetAt(line, column int) (int, bool) {
-	if d == nil || line < 1 || line > len(d.lineStarts) || column < 1 {
-		return 0, false
-	}
-	start := d.lineStarts[line-1]
-	end := len(d.source)
-	if line < len(d.lineStarts) {
-		end = d.lineStarts[line] - 1
-		if end > start && d.source[end-1] == '\r' {
-			end--
-		}
-	}
-	offset := start
-	for col := 1; col < column; col++ {
-		if offset >= end {
-			return 0, false
-		}
-		_, size := utf8.DecodeRune(d.source[offset:end])
-		if size <= 0 {
-			return 0, false
-		}
-		offset += size
-	}
-	return offset, true
-}
-
-func (d *Document) positionAt(offset int) Position {
-	if offset < 0 {
-		offset = 0
-	}
-	if offset > len(d.source) {
-		offset = len(d.source)
-	}
-	lineIndex := sort.Search(len(d.lineStarts), func(i int) bool { return d.lineStarts[i] > offset }) - 1
-	if lineIndex < 0 {
-		lineIndex = 0
-	}
-	lineStart := d.lineStarts[lineIndex]
-	column := utf8.RuneCount(d.source[lineStart:offset]) + 1
-	return Position{Line: lineIndex + 1, Column: column, Offset: offset}
-}
-
-func (d *Document) sourceRange(span byteSpan) SourceRange {
-	return SourceRange{Start: d.positionAt(span.start), End: d.positionAt(span.end)}
-}
-
-// indexComments locates every YAML comment span in d.source without a second
-// YAML lexer. Quoted scalars and block-scalar body lines are excluded using the
-// parsed yaml.Node AST; everywhere else, YAML 1.2 grammar dictates that '#'
-// starts a comment if and only if it is at line start or preceded by space/tab.
-func (d *Document) indexComments() error {
-	var excluded []byteSpan
-	d.collectNonCommentSpans(d.root, &excluded)
-	sort.Slice(excluded, func(i, j int) bool {
-		if excluded[i].start != excluded[j].start {
-			return excluded[i].start < excluded[j].start
-		}
-		return excluded[i].end < excluded[j].end
-	})
-
-	exIdx := 0
-	for lineIdx := 0; lineIdx < len(d.lineStarts); lineIdx++ {
-		lineStart := d.lineStarts[lineIdx]
-		lineEnd := d.lineEnd(lineStart, false)
-		if lineEnd > lineStart && d.source[lineEnd-1] == '\r' {
-			lineEnd--
-		}
-		for i := lineStart; i < lineEnd; i++ {
-			for exIdx < len(excluded) && excluded[exIdx].end <= i {
-				exIdx++
-			}
-			if exIdx < len(excluded) && i >= excluded[exIdx].start && i < excluded[exIdx].end {
-				i = excluded[exIdx].end - 1
-				continue
-			}
-			if d.source[i] == '#' && (i == lineStart || d.source[i-1] == ' ' || d.source[i-1] == '\t') {
-				d.comments = append(d.comments, byteSpan{start: i, end: lineEnd})
-				break
-			}
-		}
-	}
-	return d.normalizeCommentSpans()
-}
-
-func (d *Document) collectNonCommentSpans(node *yaml.Node, out *[]byteSpan) {
-	if node == nil {
-		return
-	}
-	if node.Kind == yaml.ScalarNode {
-		switch {
-		case node.Style&yaml.SingleQuotedStyle != 0:
-			if start, ok := d.styledScalarStart(node, '\''); ok {
-				if end := d.scanScalarEnd(start, d.scalarFlow[node]); end > start {
-					*out = append(*out, byteSpan{start: start, end: end})
-				}
-			}
-		case node.Style&yaml.DoubleQuotedStyle != 0:
-			if start, ok := d.styledScalarStart(node, '"'); ok {
-				if end := d.scanScalarEnd(start, d.scalarFlow[node]); end > start {
-					*out = append(*out, byteSpan{start: start, end: end})
-				}
-			}
-		case node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
-			if start, ok := d.styledScalarStart(node, '|', '>'); ok {
-				end := d.blockScalarEnd(node, start)
-				// Preserve comments on the block scalar header line (e.g. `key: |- # comment`),
-				// while excluding all indented body lines from comment scanning.
-				if bodyStart := d.lineEnd(start, true); bodyStart < end {
-					*out = append(*out, byteSpan{start: bodyStart, end: end})
-				}
-			}
-		}
-	}
-	for _, child := range node.Content {
-		d.collectNonCommentSpans(child, out)
-	}
-}
-
-func (d *Document) styledScalarStart(node *yaml.Node, indicators ...byte) (int, bool) {
-	start, ok := d.offsetAt(node.Line, node.Column)
-	if !ok || start >= len(d.source) {
-		return 0, false
-	}
-	matches := func(b byte) bool {
-		for _, want := range indicators {
-			if b == want {
-				return true
-			}
-		}
-		return false
-	}
-	if matches(d.source[start]) {
-		return start, true
-	}
-	// If yaml.Node positioned on a preceding anchor/tag property, advance past
-	// property tokens and whitespace until reaching the scalar indicator.
-	i := start
-	for i < len(d.source) {
-		b := d.source[i]
-		if matches(b) {
-			return i, true
-		}
-		if b == '&' || b == '!' {
-			for i < len(d.source) && d.source[i] != ' ' && d.source[i] != '\t' && d.source[i] != '\r' && d.source[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
-			i++
-			continue
-		}
-		break
-	}
-	return 0, false
-}
-
-func (d *Document) normalizeCommentSpans() error {
-	sort.Slice(d.comments, func(i, j int) bool { return d.comments[i].start < d.comments[j].start })
-	unique := d.comments[:0]
-	for _, comment := range d.comments {
-		if !comment.valid(len(d.source)) || comment.start >= comment.end || d.source[comment.start] != '#' {
-			return errors.New("invalid comment source span")
-		}
-		if len(unique) > 0 {
-			previous := unique[len(unique)-1]
-			if comment.start < previous.end {
-				if comment == previous {
-					continue
-				}
-				return errors.New("overlapping comment source spans")
-			}
-		}
-		unique = append(unique, comment)
-	}
-	d.comments = unique
-	return nil
 }
 
 func (d *Document) indexScalarContexts(node *yaml.Node, flow bool) {
@@ -500,251 +299,6 @@ func clonePath(path Path) Path {
 
 func appendPath(path Path, segment Segment) Path {
 	return append(clonePath(path), segment)
-}
-
-func (d *Document) nodeSpan(node *yaml.Node) byteSpan {
-	if node == nil {
-		return byteSpan{}
-	}
-	if node.Kind == yaml.AliasNode && node.Alias != nil {
-		start, _ := d.offsetAt(node.Line, node.Column)
-		return byteSpan{start: start, end: d.scanPlainEnd(start, d.scalarFlow[node])}
-	}
-	if node.Kind == yaml.ScalarNode {
-		return d.scalarSpan(node)
-	}
-	start, ok := d.offsetAt(node.Line, node.Column)
-	if !ok {
-		start = len(d.source)
-	}
-	if node.Style&yaml.FlowStyle != 0 {
-		if end, ok := d.matchFlowEnd(start); ok {
-			return byteSpan{start: start, end: end}
-		}
-	}
-	end := start
-	for _, child := range node.Content {
-		span := d.nodeSpan(child)
-		if span.end > end {
-			end = span.end
-		}
-	}
-	return byteSpan{start: start, end: end}
-}
-
-func (d *Document) scalarSpan(node *yaml.Node) byteSpan {
-	start, ok := d.offsetAt(node.Line, node.Column)
-	if !ok {
-		return byteSpan{}
-	}
-	if node.Value == "" && node.Style == 0 && (node.Tag == "!!null" || node.Tag == "") {
-		return byteSpan{start: start, end: start}
-	}
-	if node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
-		return byteSpan{start: start, end: d.blockScalarEnd(node, start)}
-	}
-	return byteSpan{start: start, end: d.scanScalarEnd(start, d.scalarFlow[node])}
-}
-
-func (d *Document) scanScalarEnd(start int, flow bool) int {
-	if start >= len(d.source) {
-		return start
-	}
-	quote := d.source[start]
-	if quote != '\'' && quote != '"' {
-		return d.scanPlainEnd(start, flow)
-	}
-	escaped := false
-	for i := start + 1; i < len(d.source); i++ {
-		if quote == '"' && (escaped || d.source[i] == '\\') {
-			escaped = !escaped
-			continue
-		}
-		if d.source[i] == quote {
-			if quote == '\'' && i+1 < len(d.source) && d.source[i+1] == quote {
-				i++
-				continue
-			}
-			return i + 1
-		}
-	}
-	return d.scanPlainEnd(start, flow)
-}
-
-func (d *Document) scanPlainEnd(start int, flow bool) int {
-	end := start
-	for end < len(d.source) {
-		b := d.source[end]
-		if b == '\n' || b == '\r' || (flow && (b == ',' || b == ']' || b == '}')) {
-			break
-		}
-		if b == '#' && (end == start || d.source[end-1] == ' ' || d.source[end-1] == '\t') {
-			break
-		}
-		if b == ':' && end+1 < len(d.source) && isYAMLSeparator(d.source[end+1]) {
-			break
-		}
-		end++
-	}
-	for end > start && (d.source[end-1] == ' ' || d.source[end-1] == '\t') {
-		end--
-	}
-	return end
-}
-
-func (d *Document) validateScalarSpan(node *yaml.Node, span byteSpan) error {
-	if node == nil || node.Kind != yaml.ScalarNode || node.Anchor != "" || node.Style&yaml.TaggedStyle != 0 {
-		return nil
-	}
-	if !span.valid(len(d.source)) {
-		return errors.New("scalar source span is invalid")
-	}
-	raw := d.source[span.start:span.end]
-	if node.Value == "" && len(raw) == 0 {
-		return nil
-	}
-	if node.Style == 0 {
-		if bytes.ContainsAny(raw, "\r\n") || string(raw) != node.Value {
-			return errors.New("plain scalar source span does not match its semantic value")
-		}
-		return nil
-	}
-	if node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
-		var decoded string
-		if err := yaml.Unmarshal(raw, &decoded); err != nil || decoded != node.Value {
-			return errors.New("styled scalar source span does not match its semantic value")
-		}
-	}
-	return nil
-}
-
-func isYAMLSeparator(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == ',' || b == ']' || b == '}' || b == '{' || b == '['
-}
-
-func parseBlockScalarHeaderIndent(header []byte) int {
-	for i := 1; i < len(header); i++ {
-		b := header[i]
-		if b == '+' || b == '-' {
-			continue
-		}
-		if b >= '1' && b <= '9' {
-			return int(b - '0')
-		}
-		break
-	}
-	return 0
-}
-
-func (d *Document) blockScalarEnd(node *yaml.Node, start int) int {
-	headerLine := node.Line
-	headerStart := d.lineStarts[max(headerLine-1, 0)]
-	headerEnd := d.lineEnd(headerStart, false)
-	keyIndent := 0
-	for headerStart+keyIndent < headerEnd && d.source[headerStart+keyIndent] == ' ' {
-		keyIndent++
-	}
-	minIndent := -1
-	if explicitIndent := parseBlockScalarHeaderIndent(d.source[start:headerEnd]); explicitIndent > 0 {
-		minIndent = keyIndent + explicitIndent
-	}
-	last := d.lineEnd(start, true)
-	for line := headerLine + 1; line <= len(d.lineStarts); line++ {
-		lineStart := d.lineStarts[line-1]
-		lineEnd := d.lineEnd(lineStart, false)
-		trimmed := bytes.TrimSpace(d.source[lineStart:lineEnd])
-		if len(trimmed) == 0 {
-			last = d.lineEnd(lineStart, true)
-			continue
-		}
-		indent := 0
-		for lineStart+indent < lineEnd && d.source[lineStart+indent] == ' ' {
-			indent++
-		}
-		if minIndent < 0 {
-			if indent <= keyIndent {
-				break
-			}
-			minIndent = indent
-		} else if indent < minIndent {
-			break
-		}
-		last = d.lineEnd(lineStart, true)
-	}
-	return last
-}
-
-func (d *Document) lineEnd(start int, includeNewline bool) int {
-	if start < 0 {
-		start = 0
-	}
-	if start > len(d.source) {
-		return len(d.source)
-	}
-	if idx := bytes.IndexByte(d.source[start:], '\n'); idx >= 0 {
-		end := start + idx
-		if includeNewline {
-			end++
-		}
-		return end
-	}
-	return len(d.source)
-}
-
-func (d *Document) matchFlowEnd(start int) (int, bool) {
-	if start < 0 || start >= len(d.source) || (d.source[start] != '{' && d.source[start] != '[') {
-		return 0, false
-	}
-	open := d.source[start]
-	close := byte('}')
-	if open == '[' {
-		close = ']'
-	}
-	depth := 0
-	var quote byte
-	escaped := false
-	for i := start; i < len(d.source); i++ {
-		b := d.source[i]
-		if quote != 0 {
-			consumeFlowQuotedByte(d.source, &i, &quote, &escaped)
-			continue
-		}
-		if b == '\'' || b == '"' {
-			quote = b
-			continue
-		}
-		if b == open {
-			depth++
-			continue
-		}
-		if b == close {
-			depth--
-			if depth == 0 {
-				return i + 1, true
-			}
-		}
-	}
-	return 0, false
-}
-
-func consumeFlowQuotedByte(source []byte, index *int, quote *byte, escaped *bool) {
-	b := source[*index]
-	if *quote == '"' && *escaped {
-		*escaped = false
-		return
-	}
-	if *quote == '"' && b == '\\' {
-		*escaped = true
-		return
-	}
-	if b != *quote {
-		return
-	}
-	if *quote == '\'' && *index+1 < len(source) && source[*index+1] == '\'' {
-		*index++
-		return
-	}
-	*quote = 0
 }
 
 func (d *Document) semanticScalar(node *yaml.Node, span byteSpan) Scalar {
@@ -945,25 +499,6 @@ func scalarStyle(node *yaml.Node) string {
 	default:
 		return "plain"
 	}
-}
-
-func (d *Document) flowEntrySpan(mapping *yaml.Node, entry int) byteSpan {
-	count := len(mapping.Content) / 2
-	keyNode := mapping.Content[entry*2]
-	valueNode := mapping.Content[entry*2+1]
-	keyStart := d.scalarSpan(keyNode).start
-	valueEnd := d.nodeSpan(valueNode).end
-	if entry+1 < count {
-		nextStart := d.scalarSpan(mapping.Content[(entry+1)*2]).start
-		return byteSpan{start: keyStart, end: nextStart}
-	}
-	if entry > 0 {
-		prevEnd := d.nodeSpan(mapping.Content[(entry-1)*2+1]).end
-		if comma := bytes.IndexByte(d.source[prevEnd:keyStart], ','); comma >= 0 {
-			return byteSpan{start: prevEnd + comma, end: valueEnd}
-		}
-	}
-	return byteSpan{start: keyStart, end: valueEnd}
 }
 
 func (d *Document) buildInventory() *Inventory {
