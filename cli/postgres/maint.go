@@ -57,7 +57,7 @@ func RunPsqlMaintenance(cfg *Config, dbname, sql string) error {
 		return err
 	}
 	cmdArgs = append(cmdArgs, "-d", dbname, "-c", sql)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -189,10 +189,10 @@ func validateMaintOptions(dbname, schema, table string) error {
 	if err := ValidateMaintenanceDatabase(dbname); err != nil {
 		return err
 	}
-	if !ValidateIdentifier(schema) {
+	if !utils.ValidateIdentifier(schema) {
 		return fmt.Errorf("invalid schema name: %s", schema)
 	}
-	if !ValidateIdentifier(table) {
+	if !utils.ValidateIdentifier(table) {
 		return fmt.Errorf("invalid table name: %s", table)
 	}
 	return nil
@@ -437,6 +437,6 @@ func Repack(cfg *Config, dbname string, opts *RepackOptions) error {
 		}
 	}
 
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }

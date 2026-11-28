@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"strings"
-
 	"pig/cli/patroni"
 	"pig/internal/config"
 	"pig/internal/output"
@@ -172,7 +170,7 @@ var patroniSetCmd = &cobra.Command{
   pig pt set ttl=60 synchronous_mode=on --yes
   pig pt set shared_buffers=4GB --plan`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		redactedArgs := redactSetArgs(args)
+		redactedArgs := patroni.RedactSetArgs(args)
 		pairs, err := patroni.ParseSetPairs(args)
 		if err != nil {
 			return structuredParamError(
@@ -216,43 +214,12 @@ var patroniSetCmd = &cobra.Command{
 					return err
 				}
 				if !structured {
-					printPatroniSetHints(pgPairs)
+					patroni.PrintSetHints(pgPairs)
 				}
 				return nil
 			},
 		))
 	},
-}
-
-func redactSetArgs(args []string) []string {
-	redacted := make([]string, len(args))
-	for i, arg := range args {
-		if equals := strings.IndexByte(arg, '='); equals >= 0 {
-			key := strings.TrimSpace(arg[:equals])
-			if key != "" {
-				redacted[i] = key + "=<redacted>"
-				continue
-			}
-		}
-		redacted[i] = "<redacted>"
-	}
-	return redacted
-}
-
-func printPatroniSetHints(pgPairs []string) {
-	if len(pgPairs) == 0 {
-		return
-	}
-	analysis := patroni.AnalyzePGConfigPairs(pgPairs)
-	if analysis.RequiresRestart {
-		utils.PrintWarn("If changed, these PostgreSQL parameters require a restart: %s", strings.Join(analysis.RestartParams, ", "))
-		utils.PrintInfo("If the change was applied, verify with:")
-		utils.PrintHint([]string{"pig", "pt", "list"})
-		utils.PrintInfo("If members report pending restart, run: pig pt restart CLUSTER --pending")
-		return
-	}
-	utils.PrintInfo("If the change was applied, verify with:")
-	utils.PrintHint([]string{"pig", "pt", "list"})
 }
 
 var patroniLogCmd = &cobra.Command{

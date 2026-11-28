@@ -316,6 +316,29 @@ func BuildCloneCommand(opts *CloneOptions) string {
 	return utils.ShellQuoteArgs(args)
 }
 
+// BuildCloneConfirmationCommand builds the replayable confirmation or plan
+// command shown when structured `pig pg clone` requires --yes.
+func BuildCloneConfirmationCommand(opts *CloneOptions, includeYes bool, includePlan bool) string {
+	if opts == nil {
+		args := []string{"pig", "pg", "clone"}
+		if includeYes {
+			args = append(args, "--yes")
+		}
+		if includePlan {
+			args = append(args, "--plan")
+		}
+		return strings.Join(args, " ")
+	}
+	n := *opts
+	n.Yes = false
+	n.Plan = includePlan
+	command := BuildCloneCommand(&n)
+	if includeYes {
+		command += " --yes"
+	}
+	return command
+}
+
 func BuildDatabaseCloneSQL(opts *CloneOptions) string {
 	if opts == nil {
 		return ""

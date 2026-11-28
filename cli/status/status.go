@@ -3,8 +3,11 @@ package status
 import (
 	"fmt"
 	"pig/cli/ext"
+	"pig/cli/get"
+	"pig/cli/license"
 	"pig/internal/config"
 	"pig/internal/output"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 )
@@ -123,4 +126,78 @@ func GetVersionResult() *output.Result {
 	}
 
 	return output.OK(fmt.Sprintf("pig version %s", config.PigVersion), data)
+}
+
+// PrintVersion prints the human-readable pig version banner.
+func PrintVersion() {
+	fmt.Printf("pig version %s %s/%s\n", config.PigVersion, config.GOOS, config.GOARCH)
+	fmt.Printf("build: %s %s %s\n", config.Branch, config.Revision, config.BuildDate)
+}
+
+// PrintStatus renders the human-readable environment status summary.
+func PrintStatus(logLevel, logPath string) {
+	logPathStr := "stderr"
+	if logPath != "" {
+		logPathStr = logPath
+	}
+	const padding = 50
+	fmt.Println(padHeader("Configuration", padding))
+	padKV("Pig Version", config.PigVersion)
+	padKV("Pig Config", config.ConfigFile)
+	padKV("Log Level", logLevel)
+	padKV("Log Path", logPathStr)
+
+	fmt.Println("\n" + padHeader("OS Environment", padding))
+	padKV("OS Distro Code", config.OSCode)
+	padKV("OS OSArch", config.OSArch)
+	padKV("OS Package Type", config.OSType)
+	padKV("OS Vendor ID", config.OSVendor)
+	padKV("OS Version", config.OSVersion)
+	padKV("OS Version Full", config.OSVersionFull)
+	padKV("OS Version Code", config.OSVersionCode)
+
+	fmt.Println("\n" + padHeader("PG Environment", padding))
+	ext.PostgresInstallSummary()
+
+	fmt.Println("\n" + padHeader("Pigsty Environment", padding))
+	if config.PigstyConfig != "" {
+		padKV("Inventory Path", config.PigstyConfig)
+	} else {
+		padKV("Inventory Path", "Not Found")
+	}
+	if config.PigstyHome != "" {
+		padKV("Pigsty Home", config.PigstyHome)
+	} else {
+		padKV("Pigsty Home", "Not Found")
+	}
+	if license.Manager.Active != nil && license.Manager.Active.Claims != nil {
+		fmt.Printf("Active License:\n")
+		license.Manager.DescribeDefault()
+	}
+
+	fmt.Println("\n" + padHeader("Network Conditions", padding))
+	get.Details = true
+	get.NetworkCondition()
+}
+
+func padKV(key string, value string) {
+	fmt.Printf("%-16s : %s\n", key, value)
+}
+
+func padHeader(str string, length int) string {
+	var buf strings.Builder
+	buf.WriteByte('#')
+	buf.WriteByte(' ')
+	buf.WriteByte('[')
+	buf.WriteString(str)
+	buf.WriteByte(']')
+	if buf.Len() >= length {
+		return buf.String()
+	}
+	pad := length - buf.Len() - 1
+	buf.WriteByte(' ')
+	for i := 0; i < pad; i++ {
+		buf.WriteByte('=')
+	}
+	return buf.String()
 }

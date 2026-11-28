@@ -1,6 +1,7 @@
 package patroni
 
 import (
+	"pig/internal/utils"
 	"sort"
 	"strings"
 )
@@ -119,4 +120,39 @@ func IsPGRestartParam(name string) bool {
 func normalizePGConfigName(pair string) string {
 	name, _, _ := strings.Cut(pair, "=")
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// RedactSetArgs masks values in `pig pt set` key=value arguments so secrets do
+// not leak into structured error details or action logs.
+func RedactSetArgs(args []string) []string {
+	redacted := make([]string, len(args))
+	for i, arg := range args {
+		if equals := strings.IndexByte(arg, '='); equals >= 0 {
+			key := strings.TrimSpace(arg[:equals])
+			if key != "" {
+				redacted[i] = key + "=<redacted>"
+				continue
+			}
+		}
+		redacted[i] = "<redacted>"
+	}
+	return redacted
+}
+
+// PrintSetHints prints post-set verification and restart hints for PostgreSQL
+// configuration parameters updated via `pig pt set`.
+func PrintSetHints(pgPairs []string) {
+	if len(pgPairs) == 0 {
+		return
+	}
+	analysis := AnalyzePGConfigPairs(pgPairs)
+	if analysis.RequiresRestart {
+		utils.PrintWarn("If changed, these PostgreSQL parameters require a restart: %s", strings.Join(analysis.RestartParams, ", "))
+		utils.PrintInfo("If the change was applied, verify with:")
+		utils.PrintHint([]string{"pig", "pt", "list"})
+		utils.PrintInfo("If members report pending restart, run: pig pt restart CLUSTER --pending")
+		return
+	}
+	utils.PrintInfo("If the change was applied, verify with:")
+	utils.PrintHint([]string{"pig", "pt", "list"})
 }

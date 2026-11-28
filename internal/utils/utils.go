@@ -240,31 +240,6 @@ func Mkdir(path string) error {
 	return SudoCommand([]string{"mkdir", "-p", path})
 }
 
-// PadKV pads a key-value pair with spaces to the right
-func PadKV(key string, value string) {
-	fmt.Printf("%-16s : %s\n", key, value)
-}
-
-// PadHeader formats a section header padded with '=' to the given length
-func PadHeader(str string, length int) string {
-	var buf strings.Builder
-	buf.WriteByte('#')
-	buf.WriteByte(' ')
-	buf.WriteByte('[')
-	buf.WriteString(str)
-	buf.WriteByte(']')
-	if buf.Len() >= length {
-		return buf.String()
-	}
-	// pad with '='
-	pad := length - buf.Len() - 1
-	buf.WriteByte(' ')
-	for i := 0; i < pad; i++ {
-		buf.WriteByte('=')
-	}
-	return buf.String()
-}
-
 func DownloadFile(srcURL, dstPath string) error {
 	mode, err := existingFileMode(dstPath, 0644)
 	if err != nil {

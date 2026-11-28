@@ -214,7 +214,7 @@ func logListAsDBSU(logDir, dbsu string) error {
 		`for path in "$1"/*; do test -f "$path" && test ! -L "$path" && printf '%s\n' "${path##*/}"; done; true`,
 		"sh", logDir,
 	}
-	PrintHint(args)
+	utils.PrintHint(args)
 	return utils.DBSUCommand(dbsu, args)
 }
 
@@ -243,7 +243,7 @@ func LogTail(logDir, file string, lines int, dbsuOverride ...string) error {
 	}
 
 	cmdArgs := []string{"tail", "-n", strconv.Itoa(lines), "-f", logFile}
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return runPostgresLogCommand(dbsu, cmdArgs, true)
 }
 
@@ -272,7 +272,7 @@ func LogCat(logDir, file string, lines int, dbsuOverride ...string) error {
 	}
 
 	cmdArgs := []string{"tail", "-n", strconv.Itoa(lines), logFile}
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return runPostgresLogCommand(dbsu, cmdArgs, false)
 }
 
@@ -480,7 +480,7 @@ func LogLess(logDir, file string, dbsuOverride ...string) error {
 	}
 
 	cmdArgs := []string{"less", "+G", logFile}
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return runPostgresLogCommand(dbsu, cmdArgs, true)
 }
 
@@ -513,7 +513,7 @@ func LogGrep(logDir, pattern, file string, ignoreCase bool, context int, dbsuOve
 		cmdArgs = append(cmdArgs, "-C", strconv.Itoa(context))
 	}
 	cmdArgs = append(cmdArgs, pattern, logFile)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	err := runPostgresLogCommand(dbsu, cmdArgs, false)
 	if isGrepNoMatch(err) {
 		return &utils.ExitCodeError{Code: 1, Err: err, Silent: true}

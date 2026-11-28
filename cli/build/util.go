@@ -76,3 +76,30 @@ func truncateLine(line string, maxLen int) string {
 	}
 	return line[:maxLen-3] + "..."
 }
+
+// BuildRepoModules resolves the repository module list for `pig build repo`,
+// appending the beta repository module when requested without duplicating it.
+func BuildRepoModules(args []string, includeBeta bool) []string {
+	if !includeBeta {
+		return args
+	}
+	modules := append([]string(nil), args...)
+	if len(modules) == 0 {
+		modules = []string{"all"}
+	}
+	if !moduleArgsContain(modules, "beta") {
+		modules = append(modules, "beta")
+	}
+	return modules
+}
+
+func moduleArgsContain(args []string, target string) bool {
+	for _, arg := range args {
+		for _, part := range strings.Split(arg, ",") {
+			if strings.TrimSpace(part) == target {
+				return true
+			}
+		}
+	}
+	return false
+}

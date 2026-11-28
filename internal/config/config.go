@@ -231,10 +231,10 @@ func InitConfigWithOptions(inventory, pigstyHome string, options InitOptions) er
 		return err
 	}
 
-	// load specified config file if provided
+	// load specified config file if provided (merged without replacing ConfigFile)
 	cfgPath := viper.GetString("config")
 	if cfgPath != "" {
-		if err := InitConfigFile(cfgPath); err != nil {
+		if err := loadExtraConfigFile(cfgPath); err != nil {
 			return err
 		}
 	}
@@ -407,44 +407,49 @@ func resolveInventoryCandidate(value, base string) string {
 	return filepath.Clean(value)
 }
 
-// InitConfigFile will init the config file with provided path
-func InitConfigFile(cfgPath string) error {
-	viper.SetConfigType("yml")
-	viper.SetDefault("license", "")
-	viper.SetDefault("region", "default")
-	viper.SetDefault("home", filepath.Join(HomeDir, "pigsty"))
+// GetLicense returns the configured license token from ~/.pig/config.yml or env.
+func GetLicense() string {
+	return viper.GetString("license")
+}
 
-	var cfgSource string
-	if cfgPath != "" {
-		cfgSource = "CLI"
-		logrus.Debugf("config file %s is given through CLI", cfgPath)
-	} else {
-		cfgPath = os.Getenv("PIGSTY_CONFIG")
-		if cfgPath != "" {
-			logrus.Debugf("config file %s is given through ENV", cfgPath)
-			cfgSource = "ENV"
+// SaveLicense persists the license token to the active pig config file with mode 0600.
+func SaveLicense(lic string) error {
+	viper.Set("license", lic)
+	if err := viper.WriteConfig(); err != nil {
+		return err
+	}
+	if path := viper.ConfigFileUsed(); path != "" {
+		if err := os.Chmod(path, 0600); err != nil {
+			return fmt.Errorf("failed to protect config file: %w", err)
 		}
 	}
-	if cfgPath != "" && filepath.Ext(cfgPath) != ".yml" {
-		return fmt.Errorf("given config file %q does not have .yml extension", cfgPath)
-	}
+	return nil
+}
+
+// loadExtraConfigFile merges an explicit supplementary .yml config file into
+// viper without hijacking viper's active write target (~/.pig/config.yml).
+func loadExtraConfigFile(cfgPath string) error {
 	if cfgPath == "" {
 		return nil
 	}
-
-	PigstyConfig = cfgPath
-	viper.SetConfigFile(cfgPath)
-	viper.SetEnvPrefix("PIGSTY")
-	viper.AutomaticEnv()
-	if err := viper.ReadInConfig(); err != nil {
+	if filepath.Ext(cfgPath) != ".yml" {
+		return fmt.Errorf("given config file %q does not have .yml extension", cfgPath)
+	}
+	logrus.Debugf("config file %s is given through CLI", cfgPath)
+	extra := viper.New()
+	extra.SetConfigType("yml")
+	extra.SetConfigFile(cfgPath)
+	if err := extra.ReadInConfig(); err != nil {
 		var configFileNotFoundError viper.ConfigFileNotFoundError
 		if errors.As(err, &configFileNotFoundError) || errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("config file from %s not found: %s", cfgSource, cfgPath)
+			return fmt.Errorf("config file from CLI not found: %s", cfgPath)
 		}
-		return fmt.Errorf("failed to read config file from %s (%s): %w", cfgSource, cfgPath, err)
-	} else {
-		logrus.Debugf("config loaded from %s: %s", cfgSource, cfgPath)
+		return fmt.Errorf("failed to read config file from CLI (%s): %w", cfgPath, err)
 	}
+	if err := viper.MergeConfigMap(extra.AllSettings()); err != nil {
+		return fmt.Errorf("failed to merge config file from CLI (%s): %w", cfgPath, err)
+	}
+	logrus.Debugf("config loaded from CLI: %s", cfgPath)
 	return nil
 }
 

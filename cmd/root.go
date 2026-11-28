@@ -16,7 +16,6 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 // log level parameters
@@ -73,8 +72,7 @@ func initAllForCommand(cmd *cobra.Command) error {
 	if err := config.InitConfigWithOptions(inventory, pigstyHome, commandInitOptions(cmd)); err != nil {
 		return err
 	}
-	license.HomeDir = config.HomeDir
-	if configuredLicense := viper.GetString("license"); configuredLicense != "" {
+	if configuredLicense := config.GetLicense(); configuredLicense != "" {
 		license.InitLicense(configuredLicense)
 	}
 	return nil

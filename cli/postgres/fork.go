@@ -652,6 +652,100 @@ func BuildCommand(opts *Options) string {
 	return strings.Join(args, " ")
 }
 
+// BuildForkConfirmationCommand builds the replayable confirmation or plan
+// command shown when structured `pig pg fork init` requires --yes.
+func BuildForkConfirmationCommand(opts *Options, includeYes bool, includePlan bool) string {
+	if opts == nil {
+		args := []string{"pig", "pg", "fork", "init"}
+		if includeYes {
+			args = append(args, "--yes")
+		}
+		if includePlan {
+			args = append(args, "--plan")
+		}
+		return strings.Join(args, " ")
+	}
+	n := *opts
+	n.Yes = false
+	n.Plan = includePlan
+	command := BuildCommand(&n)
+	if includeYes {
+		command += " --yes"
+	}
+	return command
+}
+
+// ListForks scans managed forks under /pg and refreshes their runtime state.
+func ListForks(dbsu string) ([]ForkInfo, error) {
+	forks, err := ScanForksAs(dbsu, "/pg")
+	if err != nil {
+		return nil, &ForkError{Code: output.CodeForkPrecheckFailed, Err: err}
+	}
+	RefreshForkRuntimeStates(forks, dbsu)
+	return forks, nil
+}
+
+// BuildForkTargetCommand renders the replayable CLI command for fork target
+// lifecycle actions (start, stop, rm).
+func BuildForkTargetCommand(verb string, opts ForkTargetOptions) string {
+	args := []string{"pig", "pg", "fork", verb}
+	if opts.DestData != "" {
+		args = append(args, "--dst-data", opts.DestData)
+	} else {
+		args = append(args, opts.Name)
+	}
+	switch verb {
+	case "start":
+		if opts.DestPort != 0 {
+			args = append(args, "--dst-port", fmt.Sprintf("%d", opts.DestPort))
+		}
+	case "stop":
+		appendForkTargetStopFlags(&args, opts)
+	case "rm":
+		if opts.StopBefore {
+			args = append(args, "--stop")
+		}
+		if opts.Force {
+			args = append(args, "-f")
+		}
+		appendForkTargetStopFlags(&args, opts)
+	}
+	return utils.ShellQuoteArgs(args)
+}
+
+func appendForkTargetStopFlags(args *[]string, opts ForkTargetOptions) {
+	if opts.StopMode != "" {
+		*args = append(*args, "-m", opts.StopMode)
+	}
+	if opts.Timeout != 0 {
+		*args = append(*args, "-t", fmt.Sprintf("%d", opts.Timeout))
+	}
+}
+
+// BuildForkTargetPlan constructs the structured preview plan for fork start,
+// stop, and rm actions.
+func BuildForkTargetPlan(verb string, opts ForkTargetOptions, description string) *output.Plan {
+	command := BuildForkTargetCommand(verb, opts)
+	target := opts.Name
+	if opts.DestData != "" {
+		target = opts.DestData
+	}
+	impact := verb
+	if verb == "rm" {
+		impact = "remove"
+	}
+	return &output.Plan{
+		Command: command,
+		Actions: []output.Action{
+			{Step: 1, Description: fmt.Sprintf("Run %s", command)},
+		},
+		Affects: []output.Resource{
+			{Type: "fork", Name: target, Impact: impact},
+		},
+		Expected: description,
+	}
+}
+
 func BuildForkInfo(opts *Options, state *State) ForkInfo {
 	inst := opts.Instance
 	info := ForkInfo{

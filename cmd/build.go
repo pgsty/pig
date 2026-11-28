@@ -8,7 +8,6 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"runtime"
-	"strings"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -84,7 +83,7 @@ var buildRepoCmd = &cobra.Command{
 	Aliases:     []string{"r"},
 	Args:        cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		result := repo.ConfigureRepos(buildRepoModules(args, buildRepoBeta), repo.AddOptions{
+		result := repo.ConfigureRepos(build.BuildRepoModules(args, buildRepoBeta), repo.AddOptions{
 			Region: "",
 			Remove: true,
 			Update: true,
@@ -113,31 +112,6 @@ var buildToolCmd = &cobra.Command{
 	},
 }
 
-func buildRepoModules(args []string, includeBeta bool) []string {
-	if !includeBeta {
-		return args
-	}
-	modules := append([]string(nil), args...)
-	if len(modules) == 0 {
-		modules = []string{"all"}
-	}
-	if !moduleArgsContain(modules, "beta") {
-		modules = append(modules, "beta")
-	}
-	return modules
-}
-
-func moduleArgsContain(args []string, target string) bool {
-	for _, arg := range args {
-		for _, part := range strings.Split(arg, ",") {
-			if strings.TrimSpace(part) == target {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // buildProxyCmd represents the `build proxy` command
 var buildProxyCmd = &cobra.Command{
 	Use:         "proxy [id@remote] [local]",
@@ -159,7 +133,7 @@ var buildProxyCmd = &cobra.Command{
 				if len(args) == 2 {
 					remote, local = args[0], args[1]
 				} else {
-					remote, local = args[0], "127.0.0.1:12345"
+					remote, local = args[0], build.DefaultProxyListen
 				}
 			}
 			return build.SetupProxy(remote, local)

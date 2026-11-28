@@ -4,13 +4,10 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
-	"fmt"
 	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/utils"
-	"strconv"
 
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -156,7 +153,7 @@ Description:
   pig ext add postgis -o json --plan         # plan output in JSON format
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
+		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -204,7 +201,7 @@ the plan does not predict all package-manager dependency removals.`,
   pig ext rm orioledb-server -v 17 --plan     # preview explicit OrioleDB kernel removal
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
+		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -247,7 +244,7 @@ Description:
 			return handleAuxResult(result)
 		}
 
-		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extUpdateProbeVersionExec)
+		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extUpdateProbeVersionExec)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -289,7 +286,7 @@ var extImportCmd = &cobra.Command{
   pig ext import -d /www/pigsty postgis # import to specific path
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := probePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
+		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -351,114 +348,12 @@ var extAvailCmd = &cobra.Command{
 	},
 }
 
-type extProbeError struct {
-	Code int
-	Err  error
-}
-
-type pgMajorProbeOptions struct {
-	Version        int
-	PGConfig       string
-	DefaultVersion int
-
-	BothSetError  func() error
-	PGConfigError func(err error) error
-}
-
-func probePostgresMajorVersion(opts pgMajorProbeOptions) (int, error) {
-	if opts.Version != 0 && opts.PGConfig != "" {
-		if opts.BothSetError != nil {
-			return 0, opts.BothSetError()
-		}
-		return 0, fmt.Errorf("both pg version and pg_config path are specified, please specify only one")
-	}
-
-	if err := ext.DetectPostgres(); err != nil {
-		logrus.Debugf("failed to detect PostgreSQL: %v", err)
-	}
-
-	if opts.Version != 0 {
-		if _, err := ext.GetPostgres(strconv.Itoa(opts.Version)); err != nil {
-			logrus.Debugf("PostgreSQL installation %d not found: %v , but it's ok", opts.Version, err)
-		}
-		return opts.Version, nil
-	}
-
-	if opts.PGConfig != "" {
-		if _, err := ext.GetPostgres(opts.PGConfig); err != nil {
-			if opts.PGConfigError != nil {
-				return 0, opts.PGConfigError(err)
-			}
-			return 0, err
-		}
-		return ext.Postgres.MajorVersion, nil
-	}
-
-	if ext.Active != nil {
-		logrus.Debugf("fallback to active PostgreSQL: %d", ext.Active.MajorVersion)
-		ext.Postgres = ext.Active
-		return ext.Active.MajorVersion, nil
-	}
-
-	if opts.DefaultVersion != 0 {
-		logrus.Debugf("no active PostgreSQL found, fall back to the default Major %d", opts.DefaultVersion)
-		return opts.DefaultVersion, nil
-	}
-
-	logrus.Debugf("no active PostgreSQL found, but it's ok")
-	return 0, nil
-}
-
-func (e *extProbeError) Error() string {
-	if e.Err != nil {
-		return e.Err.Error()
-	}
-	return "failed to probe PostgreSQL"
-}
-
-func (e *extProbeError) Unwrap() error {
-	return e.Err
-}
-
-func (e *extProbeError) StatusCode() int {
-	if e == nil {
-		return 0
-	}
-	return e.Code
-}
-
-// Fixed kernel aliases can be used with the implicit PostgreSQL default. An
-// explicit -v or -p must agree with the requested kernel.
-func probePackageVersion(names []string, explicit bool, probe func() (int, error)) (int, error) {
-	major, err := probe()
-	if err != nil {
-		return 0, err
-	}
-	selected := 0
-	if explicit {
-		selected = major
-	}
-	return major, ext.ValidateOpenHaloPackages(names, selected)
-}
-
-// extProbeVersion returns the PostgreSQL version to use
+// extProbeVersion returns the PostgreSQL version to use.
 func extProbeVersion() (int, error) {
-	return probePostgresMajorVersion(pgMajorProbeOptions{
-		Version:        extPgVer,
-		PGConfig:       extPgConfig,
-		DefaultVersion: 0,
-		BothSetError: func() error {
-			return &extProbeError{
-				Code: output.CodeExtensionInvalidArgs,
-				Err:  fmt.Errorf("both pg version and pg_config path are specified, please specify only one"),
-			}
-		},
-		PGConfigError: func(err error) error {
-			return &extProbeError{
-				Code: output.CodeExtensionPgConfigError,
-				Err:  fmt.Errorf("failed to get PostgreSQL by pg_config path %s: %v", extPgConfig, err),
-			}
-		},
+	return ext.ProbePostgresMajorVersion(ext.MajorProbeOptions{
+		Version:     extPgVer,
+		PGConfig:    extPgConfig,
+		CodedErrors: true,
 	})
 }
 

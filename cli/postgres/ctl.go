@@ -72,7 +72,7 @@ func InitDB(cfg *Config, opts *InitOptions) error {
 		// Safe to remove: not running, user confirmed with --force
 		logrus.Warnf("removing existing data directory: %s", dataDir)
 		rmArgs := []string{"rm", "-rf", dataDir}
-		PrintHint(rmArgs)
+		utils.PrintHint(rmArgs)
 		if err := utils.DBSUCommand(dbsu, rmArgs); err != nil {
 			return fmt.Errorf("failed to remove existing data directory: %w", err)
 		}
@@ -100,14 +100,14 @@ func InitDB(cfg *Config, opts *InitOptions) error {
 	if !exists {
 		logrus.Infof("creating directory: %s", dataDir)
 		mkdirArgs := []string{"mkdir", "-p", dataDir}
-		PrintHint(mkdirArgs)
+		utils.PrintHint(mkdirArgs)
 		if err := utils.DBSUCommand(dbsu, mkdirArgs); err != nil {
 			return fmt.Errorf("failed to create directory: %w", err)
 		}
 	}
 
 	logrus.Infof("initializing PostgreSQL %d: %s", pg.MajorVersion, dataDir)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -306,7 +306,7 @@ func Start(cfg *Config, opts *StartOptions) error {
 
 	cmdArgs := buildStartArgs(pg.PgCtl(), dataDir, timeout, opts)
 	logrus.Infof("starting PostgreSQL %d: %s", pg.MajorVersion, dataDir)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -374,7 +374,7 @@ func Stop(cfg *Config, opts *StopOptions) error {
 
 	logrus.Infof("stopping PostgreSQL %d (%s): %s", pg.MajorVersion, mode, dataDir)
 	warnPatroniLifecycleRisk("stop", dataDir)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -449,7 +449,7 @@ func Restart(cfg *Config, opts *RestartOptions) error {
 
 	logrus.Infof("restarting PostgreSQL %d (%s): %s", pg.MajorVersion, mode, dataDir)
 	warnPatroniLifecycleRisk("restart", dataDir)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -468,7 +468,7 @@ func Reload(cfg *Config) error {
 	cmdArgs := []string{pg.PgCtl(), "reload", "-D", dataDir}
 
 	logrus.Infof("reloading PostgreSQL %d: %s", pg.MajorVersion, dataDir)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -492,7 +492,7 @@ func Status(cfg *Config) error {
 		fmt.Printf("  %sPostgreSQL not found: %v%s\n", utils.ColorYellow, err, utils.ColorReset)
 	} else {
 		cmdArgs := []string{pg.PgCtl(), "status", "-D", dataDir}
-		PrintHint(cmdArgs)
+		utils.PrintHint(cmdArgs)
 		RunCommandQuiet(dbsu, cmdArgs)
 	}
 
@@ -506,7 +506,7 @@ func Status(cfg *Config) error {
 
 	// 3. PostgreSQL processes (ps)
 	fmt.Printf("\n%s[PostgreSQL Processes]%s\n", utils.ColorBold, utils.ColorReset)
-	PrintHint([]string{"ps", "-u", dbsu, "-o", "pid,ppid,start,command"})
+	utils.PrintHint([]string{"ps", "-u", dbsu, "-o", "pid,ppid,start,command"})
 	showPostgresProcesses(dbsu)
 
 	// 4. Related services (systemctl)
@@ -561,7 +561,7 @@ func printCompactStatusData(cfg *Config, dataDir string, statusData *PgStatusRes
 	role := detectRoleString(cfg)
 	fmt.Println(renderPgStatusCompactHeader(true))
 	if pg, err := GetPgInstall(cfg); err == nil && pg != nil {
-		PrintHint([]string{pg.PgControldata(), "-D", dataDir})
+		utils.PrintHint([]string{pg.PgControldata(), "-D", dataDir})
 	} else if err != nil {
 		logrus.Debugf("cannot resolve pg_controldata command: %v", err)
 	}
@@ -719,6 +719,6 @@ func Promote(cfg *Config, opts *PromoteOptions) error {
 
 	logrus.Infof("promoting PostgreSQL %d: %s", pg.MajorVersion, dataDir)
 	warnPatroniLifecycleRisk("promote", dataDir)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }

@@ -771,8 +771,8 @@ func runClone(cmd *cobra.Command, opts *postgres.CloneOptions) error {
 				"clone",
 				"pg:local-instance",
 				"high",
-				buildCloneConfirmationCommand(opts, true, false),
-				buildCloneConfirmationCommand(opts, false, true),
+				postgres.BuildCloneConfirmationCommand(opts, true, false),
+				postgres.BuildCloneConfirmationCommand(opts, false, true),
 			)
 		}
 		return handleAuxResult(postgres.ExecuteCloneResult(opts))
@@ -782,27 +782,6 @@ func runClone(cmd *cobra.Command, opts *postgres.CloneOptions) error {
 		return runtimeCommandError(cmd, wrapCodedError(err, "database clone failed", output.CodeForkPrecheckFailed))
 	}
 	return nil
-}
-
-func buildCloneConfirmationCommand(opts *postgres.CloneOptions, includeYes bool, includePlan bool) string {
-	if opts == nil {
-		args := []string{"pig", "pg", "clone"}
-		if includeYes {
-			args = append(args, "--yes")
-		}
-		if includePlan {
-			args = append(args, "--plan")
-		}
-		return strings.Join(args, " ")
-	}
-	n := *opts
-	n.Yes = false
-	n.Plan = includePlan
-	command := postgres.BuildCloneCommand(&n)
-	if includeYes {
-		command += " --yes"
-	}
-	return command
 }
 
 // pgInitTargetInitialized reports whether pg init's target data directory is
@@ -1244,12 +1223,10 @@ func forkTargetArgs(opts *forkCLIOptions) cobra.PositionalArgs {
 }
 
 func runForkList(cmd *cobra.Command) error {
-	forks, err := postgres.ScanForksAs(pgConfig.DbSU, "/pg")
+	forks, err := postgres.ListForks(pgConfig.DbSU)
 	if err != nil {
-		forkErr := &postgres.ForkError{Code: output.CodeForkPrecheckFailed, Err: err}
-		return handleCodedCommandError(cmd, forkErr, output.CodeForkPrecheckFailed, "fork failed")
+		return handleCodedCommandError(cmd, err, output.CodeForkPrecheckFailed, "fork failed")
 	}
-	postgres.RefreshForkRuntimeStates(forks, pgConfig.DbSU)
 	if config.IsStructuredOutput() {
 		return handleAuxResult(output.OK("fork list", forks))
 	}
@@ -1278,8 +1255,8 @@ func runFork(cmd *cobra.Command, opts *postgres.Options) error {
 				"fork init",
 				"pg:local-instance",
 				"critical",
-				buildForkConfirmationCommand(opts, true, false),
-				buildForkConfirmationCommand(opts, false, true),
+				postgres.BuildForkConfirmationCommand(opts, true, false),
+				postgres.BuildForkConfirmationCommand(opts, false, true),
 			)
 		}
 		return handleAuxResult(postgres.ExecuteResult(opts))
@@ -1289,27 +1266,6 @@ func runFork(cmd *cobra.Command, opts *postgres.Options) error {
 		return runtimeCommandError(cmd, wrapCodedError(err, "fork failed", output.CodeForkPrecheckFailed))
 	}
 	return nil
-}
-
-func buildForkConfirmationCommand(opts *postgres.Options, includeYes bool, includePlan bool) string {
-	if opts == nil {
-		args := []string{"pig", "pg", "fork", "init"}
-		if includeYes {
-			args = append(args, "--yes")
-		}
-		if includePlan {
-			args = append(args, "--plan")
-		}
-		return strings.Join(args, " ")
-	}
-	n := *opts
-	n.Yes = false
-	n.Plan = includePlan
-	command := postgres.BuildCommand(&n)
-	if includeYes {
-		command += " --yes"
-	}
-	return command
 }
 
 func runForkAction(cmd *cobra.Command, message string, action func() (postgres.ResultData, error)) error {
@@ -1328,7 +1284,7 @@ func requireForkRemoveStructuredConfirmation(cli *forkCLIOptions, name string) e
 	if !config.IsStructuredOutput() || cli == nil || cli.yes || cli.force {
 		return nil
 	}
-	executeCmd := buildForkTargetPlanCommand("rm", cli, name)
+	executeCmd := postgres.BuildForkTargetCommand("rm", buildForkTargetOptions(cli, name))
 	if executeCmd == "" {
 		executeCmd = "pig pg fork rm"
 	}
@@ -1345,61 +1301,7 @@ func requireForkRemoveStructuredConfirmation(cli *forkCLIOptions, name string) e
 }
 
 func runForkTargetPlan(verb string, cli *forkCLIOptions, name string, description string) error {
-	command := buildForkTargetPlanCommand(verb, cli, name)
-	target := name
-	if cli.destData != "" {
-		target = cli.destData
-	}
-	impact := verb
-	if verb == "rm" {
-		impact = "remove"
-	}
-	plan := &output.Plan{
-		Command: command,
-		Actions: []output.Action{
-			{Step: 1, Description: fmt.Sprintf("Run %s", command)},
-		},
-		Affects: []output.Resource{
-			{Type: "fork", Name: target, Impact: impact},
-		},
-		Expected: description,
-	}
-	return handlePlanOutput(plan)
-}
-
-func buildForkTargetPlanCommand(verb string, cli *forkCLIOptions, name string) string {
-	args := []string{"pig", "pg", "fork", verb}
-	if cli.destData != "" {
-		args = append(args, "--dst-data", cli.destData)
-	} else {
-		args = append(args, name)
-	}
-	switch verb {
-	case "start":
-		if cli.destPort != 0 {
-			args = append(args, "--dst-port", fmt.Sprintf("%d", cli.destPort))
-		}
-	case "stop":
-		appendForkStopFlags(&args, cli)
-	case "rm":
-		if cli.stopBefore {
-			args = append(args, "--stop")
-		}
-		if cli.force {
-			args = append(args, "-f")
-		}
-		appendForkStopFlags(&args, cli)
-	}
-	return utils.ShellQuoteArgs(args)
-}
-
-func appendForkStopFlags(args *[]string, cli *forkCLIOptions) {
-	if cli.stopMode != "" {
-		*args = append(*args, "-m", cli.stopMode)
-	}
-	if cli.timeout != 0 {
-		*args = append(*args, "-t", fmt.Sprintf("%d", cli.timeout))
-	}
+	return handlePlanOutput(postgres.BuildForkTargetPlan(verb, buildForkTargetOptions(cli, name), description))
 }
 
 // ============================================================================
@@ -1814,7 +1716,7 @@ For direct pg_ctl operations, use the parent commands instead.`,
 
 func newPostgresServiceCommand(action string, aliases []string, example string) *cobra.Command {
 	return newServiceActionCommand(output.MODULE_PG, "pig postgres service", "postgres systemd service", action, aliases, example, func(action string) error {
-		return postgres.RunSystemctl(action, postgres.DefaultSystemdService)
+		return utils.RunSystemctl(action, postgres.DefaultSystemdService)
 	})
 }
 

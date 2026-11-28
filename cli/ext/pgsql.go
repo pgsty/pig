@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"pig/internal/config"
+	"pig/internal/output"
 	"pig/internal/pgver"
 	"strconv"
 	"strings"
@@ -401,4 +402,102 @@ func latestInstall(installs map[int]*PostgresInstall) *PostgresInstall {
 		return latestActive
 	}
 	return latest
+}
+
+// ProbeError represents a structured PostgreSQL version/pg_config probe error.
+type ProbeError struct {
+	Code int
+	Err  error
+}
+
+func (e *ProbeError) Error() string {
+	if e != nil && e.Err != nil {
+		return e.Err.Error()
+	}
+	return "failed to probe PostgreSQL"
+}
+
+func (e *ProbeError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func (e *ProbeError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
+}
+
+// MajorProbeOptions configures PostgreSQL major version probing.
+type MajorProbeOptions struct {
+	Version        int
+	PGConfig       string
+	DefaultVersion int
+	CodedErrors    bool
+}
+
+// ProbePostgresMajorVersion resolves the target PostgreSQL major version from
+// explicit flags, active installation, or an optional default major version.
+func ProbePostgresMajorVersion(opts MajorProbeOptions) (int, error) {
+	if opts.Version != 0 && opts.PGConfig != "" {
+		err := fmt.Errorf("both pg version and pg_config path are specified, please specify only one")
+		if opts.CodedErrors {
+			return 0, &ProbeError{Code: output.CodeExtensionInvalidArgs, Err: err}
+		}
+		return 0, err
+	}
+
+	if err := DetectPostgres(); err != nil {
+		logrus.Debugf("failed to detect PostgreSQL: %v", err)
+	}
+
+	if opts.Version != 0 {
+		if _, err := GetPostgres(strconv.Itoa(opts.Version)); err != nil {
+			logrus.Debugf("PostgreSQL installation %d not found: %v , but it's ok", opts.Version, err)
+		}
+		return opts.Version, nil
+	}
+
+	if opts.PGConfig != "" {
+		if _, err := GetPostgres(opts.PGConfig); err != nil {
+			wrapped := fmt.Errorf("failed to get PostgreSQL by pg_config path %s: %w", opts.PGConfig, err)
+			if opts.CodedErrors {
+				return 0, &ProbeError{Code: output.CodeExtensionPgConfigError, Err: wrapped}
+			}
+			return 0, wrapped
+		}
+		return Postgres.MajorVersion, nil
+	}
+
+	if Active != nil {
+		logrus.Debugf("fallback to active PostgreSQL: %d", Active.MajorVersion)
+		Postgres = Active
+		return Active.MajorVersion, nil
+	}
+
+	if opts.DefaultVersion != 0 {
+		logrus.Debugf("no active PostgreSQL found, fall back to the default Major %d", opts.DefaultVersion)
+		return opts.DefaultVersion, nil
+	}
+
+	logrus.Debugf("no active PostgreSQL found, but it's ok")
+	return 0, nil
+}
+
+// ProbePackageVersion probes the target PostgreSQL major version and validates
+// fixed-kernel package constraints (such as OpenHalo) when an explicit version
+// or pg_config path was requested.
+func ProbePackageVersion(names []string, explicit bool, probe func() (int, error)) (int, error) {
+	major, err := probe()
+	if err != nil {
+		return 0, err
+	}
+	selected := 0
+	if explicit {
+		selected = major
+	}
+	return major, ValidateOpenHaloPackages(names, selected)
 }
