@@ -61,7 +61,7 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 		return result
 	}
 
-	Catalog.LoadAliasMap(config.OSType)
+	aliases := newPackageAliases(Catalog)
 	if err := validateTool(); err != nil {
 		result := output.Fail(output.CodeExtensionImportFailed, err.Error())
 		result.Data = &ImportResultData{
@@ -82,15 +82,15 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 			pkgNames = append(pkgNames, target)
 			continue
 		}
-		ext, ok := Catalog.ExtNameMap[name]
+		ext, ok := aliases.catalog.ExtNameMap[name]
 		if !ok {
-			ext, ok = Catalog.ExtPkgMap[name]
+			ext, ok = aliases.catalog.ExtPkgMap[name]
 		}
 
 		if !ok {
-			// try to find in AliasMap (if it is not a postgres extension)
-			if pgPkg, matched, noPackage := resolveAliasPattern(pgVer, name); matched {
-				if noPackage {
+			// Try static and category aliases after the catalog names.
+			if pgPkg, source := aliases.lookup(pgVer, name); source != packageRaw {
+				if pgPkg == "" {
 					failed = append(failed, name)
 					continue
 				}

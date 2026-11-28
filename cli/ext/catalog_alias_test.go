@@ -27,12 +27,11 @@ func withAliasMapTestEnv(t *testing.T, osType, osCode, osArch string) func() {
 	}
 }
 
-func TestLoadAliasMapRequestedAliasesEL9(t *testing.T) {
+func TestPlatformAliasesRequestedAliasesEL9(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroEL, "el9", "amd64")
 	defer cleanup()
 
-	ec := &ExtensionCatalog{}
-	ec.LoadAliasMap(config.OSType)
+	aliases := platformAliases(config.OSType)
 
 	expect := map[string]string{
 		"docker":         "docker-ce docker-compose-plugin",
@@ -51,14 +50,14 @@ func TestLoadAliasMapRequestedAliasesEL9(t *testing.T) {
 	}
 
 	for key, want := range expect {
-		if got := ec.AliasMap[key]; got != want {
+		if got := aliases[key]; got != want {
 			t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 		}
 	}
-	if ec.AliasMap["ansible"] == ec.AliasMap["node-bootstrap"] {
-		t.Fatalf("ansible should be a lean combo and must differ from node-bootstrap, got %q", ec.AliasMap["ansible"])
+	if aliases["ansible"] == aliases["node-bootstrap"] {
+		t.Fatalf("ansible should be a lean combo and must differ from node-bootstrap, got %q", aliases["ansible"])
 	}
-	if _, ok := ec.AliasMap["kafka"]; ok {
+	if _, ok := aliases["kafka"]; ok {
 		t.Fatal("legacy kafka alias should not shadow the raw kafka package")
 	}
 }
@@ -97,12 +96,11 @@ func TestELAliasesDoNotInstallYum(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, config.DistroEL, osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 			for _, alias := range []string{"node", "node-bootstrap"} {
-				packages := " " + ec.AliasMap[alias] + " "
+				packages := " " + aliases[alias] + " "
 				if strings.Contains(packages, " yum ") {
-					t.Fatalf("%s %s alias still installs yum: %q", osCode, alias, ec.AliasMap[alias])
+					t.Fatalf("%s %s alias still installs yum: %q", osCode, alias, aliases[alias])
 				}
 			}
 		})
@@ -113,18 +111,17 @@ func TestEL7NodeAliasKeepsYum(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroEL, "el7", "amd64")
 	defer cleanup()
 
-	ec := &ExtensionCatalog{}
-	ec.LoadAliasMap(config.OSType)
-	packages := " " + ec.AliasMap["node"] + " "
+	aliases := platformAliases(config.OSType)
+	packages := " " + aliases["node"] + " "
 	if !strings.Contains(packages, " yum ") {
-		t.Fatalf("el7 node alias does not install yum: %q", ec.AliasMap["node"])
+		t.Fatalf("el7 node alias does not install yum: %q", aliases["node"])
 	}
 	if strings.Contains(packages, " dnf ") {
-		t.Fatalf("el7 node alias unexpectedly installs dnf: %q", ec.AliasMap["node"])
+		t.Fatalf("el7 node alias unexpectedly installs dnf: %q", aliases["node"])
 	}
 }
 
-func TestLoadAliasMapNormalizesLegacyInfraPackageNames(t *testing.T) {
+func TestPlatformAliasesNormalizesLegacyInfraPackageNames(t *testing.T) {
 	legacy := map[string]string{
 		"blackbox_exporter":   "blackbox-exporter",
 		"kafka_exporter":      "kafka-exporter",
@@ -155,23 +152,22 @@ func TestLoadAliasMapNormalizesLegacyInfraPackageNames(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 			legacyPackages := make(map[string]bool, len(legacy)+1)
 			for oldName, canonical := range legacy {
 				legacyPackages[oldName] = true
-				if got := ec.AliasMap[oldName]; got != canonical {
+				if got := aliases[oldName]; got != canonical {
 					t.Fatalf("legacy alias %s = %q, want %q", oldName, got, canonical)
 				}
-				if got, ok := ec.AliasMap[canonical]; ok {
+				if got, ok := aliases[canonical]; ok {
 					t.Fatalf("canonical package %s should not have an identity alias, got %q", canonical, got)
 				}
 			}
-			if got := ec.AliasMap[tt.ivoryOld]; got != tt.ivoryWant {
+			if got := aliases[tt.ivoryOld]; got != tt.ivoryWant {
 				t.Fatalf("legacy alias %s = %q, want %q", tt.ivoryOld, got, tt.ivoryWant)
 			}
 			legacyPackages[tt.ivoryOld] = true
-			for alias, value := range ec.AliasMap {
+			for alias, value := range aliases {
 				for _, pkg := range strings.Fields(strings.ReplaceAll(value, ",", " ")) {
 					if legacyPackages[pkg] {
 						t.Fatalf("alias %s still references legacy package name %s", alias, pkg)
@@ -179,7 +175,7 @@ func TestLoadAliasMapNormalizesLegacyInfraPackageNames(t *testing.T) {
 				}
 			}
 			for _, canonical := range []string{"ivorysql-18", "ivorysql-18-contrib"} {
-				if got, ok := ec.AliasMap[canonical]; ok {
+				if got, ok := aliases[canonical]; ok {
 					t.Fatalf("canonical package %s should not have an identity alias, got %q", canonical, got)
 				}
 			}
@@ -187,7 +183,7 @@ func TestLoadAliasMapNormalizesLegacyInfraPackageNames(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapIncludesPG19LegacyPG14AndBetaStaticAliases(t *testing.T) {
+func TestPlatformAliasesIncludesPG19LegacyPG14AndBetaStaticAliases(t *testing.T) {
 	withSimulatedBetaPG(t, 20)
 	beta := pgver.BetaMajor
 	tests := []struct {
@@ -233,11 +229,10 @@ func TestLoadAliasMapIncludesPG19LegacyPG14AndBetaStaticAliases(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 
 			for key, want := range tt.want {
-				if got := ec.AliasMap[key]; got != want {
+				if got := aliases[key]; got != want {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 				}
 			}
@@ -245,7 +240,7 @@ func TestLoadAliasMapIncludesPG19LegacyPG14AndBetaStaticAliases(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapIncludesPolarDBCanonicalAlias(t *testing.T) {
+func TestPlatformAliasesIncludesPolarDBCanonicalAlias(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -260,11 +255,10 @@ func TestLoadAliasMapIncludesPolarDBCanonicalAlias(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 
 			for _, key := range []string{"polardb", "polar"} {
-				if got := ec.AliasMap[key]; got != "polardb-$v" {
+				if got := aliases[key]; got != "polardb-$v" {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, "polardb-$v", got)
 				}
 			}
@@ -272,7 +266,7 @@ func TestLoadAliasMapIncludesPolarDBCanonicalAlias(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapIncludesCanonicalForkAliases(t *testing.T) {
+func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -318,11 +312,10 @@ func TestLoadAliasMapIncludesCanonicalForkAliases(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 
 			for key, want := range tt.want {
-				if got := ec.AliasMap[key]; got != want {
+				if got := aliases[key]; got != want {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 				}
 			}
@@ -362,7 +355,7 @@ func TestOpenHaloPackagesResolveOnlyForThePG19Kernel(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapKeepsOnlyNonIdentityUtilityAliases(t *testing.T) {
+func TestPlatformAliasesKeepsOnlyNonIdentityUtilityAliases(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -388,14 +381,13 @@ func TestLoadAliasMapKeepsOnlyNonIdentityUtilityAliases(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
-			if got := ec.AliasMap["pg_hardstorage"]; got != "pg-hardstorage" {
+			aliases := platformAliases(config.OSType)
+			if got := aliases["pg_hardstorage"]; got != "pg-hardstorage" {
 				t.Fatalf("pg_hardstorage compatibility alias = %q, want pg-hardstorage", got)
 			}
 
 			for _, key := range tt.omit {
-				if got, ok := ec.AliasMap[key]; ok {
+				if got, ok := aliases[key]; ok {
 					t.Fatalf("unexpected alias for unavailable package %s: %q", key, got)
 				}
 			}
@@ -403,7 +395,7 @@ func TestLoadAliasMapKeepsOnlyNonIdentityUtilityAliases(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapOmitsIdentityAliases(t *testing.T) {
+func TestPlatformAliasesOmitsIdentityAliases(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -418,9 +410,8 @@ func TestLoadAliasMapOmitsIdentityAliases(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
-			for alias, packages := range ec.AliasMap {
+			aliases := platformAliases(config.OSType)
+			for alias, packages := range aliases {
 				if alias == strings.TrimSpace(packages) {
 					t.Fatalf("identity alias %s -> %s should be omitted", alias, packages)
 				}
@@ -429,7 +420,7 @@ func TestLoadAliasMapOmitsIdentityAliases(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapIncludesConfgenMiscAliases(t *testing.T) {
+func TestPlatformAliasesIncludesConfgenMiscAliases(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -468,10 +459,9 @@ func TestLoadAliasMapIncludesConfgenMiscAliases(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 			for key, want := range tt.want {
-				if got := ec.AliasMap[key]; got != want {
+				if got := aliases[key]; got != want {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 				}
 			}
@@ -479,18 +469,17 @@ func TestLoadAliasMapIncludesConfgenMiscAliases(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapPreservesGreenplumAlias(t *testing.T) {
+func TestPlatformAliasesPreservesGreenplumAlias(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroEL, "el9", "amd64")
 	defer cleanup()
 
-	ec := &ExtensionCatalog{}
-	ec.LoadAliasMap(config.OSType)
-	if got := ec.AliasMap["greenplum"]; got != "open-source-greenplum-db-7" {
+	aliases := platformAliases(config.OSType)
+	if got := aliases["greenplum"]; got != "open-source-greenplum-db-7" {
 		t.Fatalf("greenplum compatibility alias = %q, want open-source-greenplum-db-7", got)
 	}
 }
 
-func TestLoadAliasMapIncludesPgTDEAlias(t *testing.T) {
+func TestPlatformAliasesIncludesPgTDEAlias(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -506,16 +495,15 @@ func TestLoadAliasMapIncludesPgTDEAlias(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
-			if got := ec.AliasMap["pgtde"]; got != tt.want {
+			aliases := platformAliases(config.OSType)
+			if got := aliases["pgtde"]; got != tt.want {
 				t.Fatalf("pgtde alias = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestLoadAliasMapPreservesCompatibilityForkAliases(t *testing.T) {
+func TestPlatformAliasesPreservesCompatibilityForkAliases(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -530,8 +518,7 @@ func TestLoadAliasMapPreservesCompatibilityForkAliases(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, "amd64")
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 			for key, want := range map[string]string{
 				"agens":       "agensgraph-$v",
 				"polar":       "polardb-$v",
@@ -539,7 +526,7 @@ func TestLoadAliasMapPreservesCompatibilityForkAliases(t *testing.T) {
 				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfishpg": "babelfish-$v",
 			} {
-				if got := ec.AliasMap[key]; got != want {
+				if got := aliases[key]; got != want {
 					t.Fatalf("compatibility alias %s = %q, want %q", key, got, want)
 				}
 			}
@@ -547,12 +534,11 @@ func TestLoadAliasMapPreservesCompatibilityForkAliases(t *testing.T) {
 	}
 }
 
-func TestLoadAliasMapRequestedAliasesU22(t *testing.T) {
+func TestPlatformAliasesRequestedAliasesU22(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroDEB, "u22", "amd64")
 	defer cleanup()
 
-	ec := &ExtensionCatalog{}
-	ec.LoadAliasMap(config.OSType)
+	aliases := platformAliases(config.OSType)
 
 	expect := map[string]string{
 		"docker":         "docker-ce docker-compose-plugin",
@@ -570,24 +556,23 @@ func TestLoadAliasMapRequestedAliasesU22(t *testing.T) {
 	}
 
 	for key, want := range expect {
-		if got := ec.AliasMap[key]; got != want {
+		if got := aliases[key]; got != want {
 			t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 		}
 	}
-	if ec.AliasMap["ansible"] == ec.AliasMap["node-bootstrap"] {
-		t.Fatalf("ansible should be a lean combo and must differ from node-bootstrap, got %q", ec.AliasMap["ansible"])
+	if aliases["ansible"] == aliases["node-bootstrap"] {
+		t.Fatalf("ansible should be a lean combo and must differ from node-bootstrap, got %q", aliases["ansible"])
 	}
-	if _, ok := ec.AliasMap["kafka"]; ok {
+	if _, ok := aliases["kafka"]; ok {
 		t.Fatal("legacy kafka alias should not shadow the raw kafka package")
 	}
 }
 
-func TestLoadAliasMapRequestedAliasesU26(t *testing.T) {
+func TestPlatformAliasesRequestedAliasesU26(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroDEB, "u26", "amd64")
 	defer cleanup()
 
-	ec := &ExtensionCatalog{}
-	ec.LoadAliasMap(config.OSType)
+	aliases := platformAliases(config.OSType)
 
 	expect := map[string]string{
 		"docker":         "docker-ce docker-compose-plugin",
@@ -605,19 +590,19 @@ func TestLoadAliasMapRequestedAliasesU26(t *testing.T) {
 	}
 
 	for key, want := range expect {
-		if got := ec.AliasMap[key]; got != want {
+		if got := aliases[key]; got != want {
 			t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
 		}
 	}
-	if ec.AliasMap["ansible"] == ec.AliasMap["node-bootstrap"] {
-		t.Fatalf("ansible should be a lean combo and must differ from node-bootstrap, got %q", ec.AliasMap["ansible"])
+	if aliases["ansible"] == aliases["node-bootstrap"] {
+		t.Fatalf("ansible should be a lean combo and must differ from node-bootstrap, got %q", aliases["ansible"])
 	}
-	if _, ok := ec.AliasMap["kafka"]; ok {
+	if _, ok := aliases["kafka"]; ok {
 		t.Fatal("legacy kafka alias should not shadow the raw kafka package")
 	}
 }
 
-func TestLoadAliasMapOSOverrides(t *testing.T) {
+func TestPlatformAliasesOSOverrides(t *testing.T) {
 	tests := []struct {
 		name   string
 		osType string
@@ -705,27 +690,25 @@ func TestLoadAliasMapOSOverrides(t *testing.T) {
 			cleanup := withAliasMapTestEnv(t, tt.osType, tt.osCode, tt.osArch)
 			defer cleanup()
 
-			ec := &ExtensionCatalog{}
-			ec.LoadAliasMap(config.OSType)
+			aliases := platformAliases(config.OSType)
 
-			if got := ec.AliasMap[tt.key]; got != tt.want {
+			if got := aliases[tt.key]; got != tt.want {
 				t.Fatalf("unexpected alias for %s: want %q, got %q", tt.key, tt.want, got)
 			}
 		})
 	}
 }
 
-func TestLoadAliasMapEl9Arm64UsesNoarchPatroniAliases(t *testing.T) {
+func TestPlatformAliasesEl9Arm64UsesNoarchPatroniAliases(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroEL, "el9", "arm64")
 	defer cleanup()
 
-	ec := &ExtensionCatalog{}
-	ec.LoadAliasMap(config.OSType)
+	aliases := platformAliases(config.OSType)
 
-	if got := ec.AliasMap["patroni"]; got != "patroni.noarch patroni-etcd.noarch" {
+	if got := aliases["patroni"]; got != "patroni.noarch patroni-etcd.noarch" {
 		t.Fatalf("unexpected patroni alias for el9 arm64: %q", got)
 	}
-	if got := ec.AliasMap["pgsql-common"]; got != "patroni.noarch patroni-etcd.noarch pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager" {
+	if got := aliases["pgsql-common"]; got != "patroni.noarch patroni-etcd.noarch pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager" {
 		t.Fatalf("unexpected pgsql-common alias for el9 arm64: %q", got)
 	}
 }

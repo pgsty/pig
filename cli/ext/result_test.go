@@ -57,7 +57,6 @@ func makeTestCatalog(exts ...*Extension) *ExtensionCatalog {
 		Extensions: exts,
 		ExtNameMap: make(map[string]*Extension, len(exts)),
 		ExtPkgMap:  make(map[string]*Extension, len(exts)),
-		AliasMap:   make(map[string]string),
 	}
 	for _, e := range exts {
 		if e.Name != "" {
@@ -558,7 +557,6 @@ func TestRmAndUpgradeExtensionsWithCatalogAndAliases(t *testing.T) {
 
 	t.Run("rm pg17 alias resolves complete package set", func(t *testing.T) {
 		cat := makeTestCatalog()
-		cat.AliasMap["pg17"] = "postgresql-17"
 		withExtResultEnv(t, cat, nil, config.DistroDEB, "d12", "amd64", "12")
 		installFakePackageManager(t, "apt-get")
 		res := RmExtensions(17, []string{"pg17"}, true)
@@ -582,7 +580,6 @@ func TestRmAndUpgradeExtensionsWithCatalogAndAliases(t *testing.T) {
 
 	t.Run("upgrade alias lookup preserves AutoConfirm=false", func(t *testing.T) {
 		cat := makeTestCatalog()
-		cat.AliasMap["pg-core"] = "postgresql-17"
 		withExtResultEnv(t, cat, nil, config.DistroEL, "el8", "amd64", "8")
 		installFakePackageManager(t, "dnf")
 		res := UpgradeExtensions(17, []string{"pg-core"}, false)

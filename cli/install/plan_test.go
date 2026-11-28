@@ -38,7 +38,6 @@ func newInstallPlanCatalog(e *ext.Extension) *ext.ExtensionCatalog {
 			e.Pkg: e,
 		},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 }
 

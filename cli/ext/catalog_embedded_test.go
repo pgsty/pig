@@ -376,10 +376,8 @@ func TestEmbeddedCatalogReferentialIntegrity(t *testing.T) {
 }
 
 func TestInfraAliasIncludesKESAndOpenBao(t *testing.T) {
-	ec := loadEmbeddedCatalogForTest(t)
 	for _, distro := range []string{config.DistroEL, config.DistroDEB} {
-		ec.LoadAliasMap(distro)
-		infra := strings.Fields(ec.AliasMap["infra"])
+		infra := strings.Fields(platformAliases(distro)["infra"])
 		for _, want := range []string{"kes", "openbao"} {
 			if !slices.Contains(infra, want) {
 				t.Errorf("infra alias on %s = %v, missing %q", distro, infra, want)

@@ -61,7 +61,6 @@ func newTestCatalog(ext *Extension) *ExtensionCatalog {
 			ext.Pkg: ext,
 		},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 }
 
@@ -71,7 +70,6 @@ func newEmptyTestCatalog() *ExtensionCatalog {
 		ExtNameMap: map[string]*Extension{},
 		ExtPkgMap:  map[string]*Extension{},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 }
 
@@ -326,7 +324,6 @@ func TestResolveExtensionPackagesKeepsFirstOwnerOnDuplicatePackage(t *testing.T)
 		ExtNameMap: map[string]*Extension{},
 		ExtPkgMap:  map[string]*Extension{},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 	cleanup := withResolveTestEnv(t, config.DistroEL, "9", catalog)
 	defer cleanup()

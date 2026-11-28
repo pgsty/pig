@@ -48,8 +48,6 @@ func removalSafetyPlatforms(t *testing.T, test func(*testing.T)) {
 	} {
 		t.Run(platform.distro, func(t *testing.T) {
 			t.Cleanup(withResolveAliasTestEnv(t, platform.distro, platform.version, platform.code, "amd64", loadEmbeddedCatalogForTest(t)))
-			clearCategoryAliasCache()
-			t.Cleanup(clearCategoryAliasCache)
 			test(t)
 		})
 	}

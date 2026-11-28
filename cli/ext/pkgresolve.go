@@ -101,6 +101,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 	}
 	seenPackages := make(map[string]struct{})
 
+	var aliases packageAliases
 	if opts.EnableTranslation {
 		for _, raw := range names {
 			if err := validateOpenHaloPackage(raw, 0); err != nil {
@@ -112,7 +113,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 			return res
 		}
 		if Catalog != nil {
-			Catalog.LoadAliasMap(config.OSType)
+			aliases = newPackageAliases(Catalog)
 		}
 	}
 
@@ -121,7 +122,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 		if target, _ := OpenHaloTarget(name); opts.EnableTranslation && target != "" {
 			name = strings.ToLower(strings.TrimSpace(name))
 		}
-		pkgPattern, owner, ext, source, reason := resolvePackagePattern(pgVer, raw, name, opts)
+		pkgPattern, owner, ext, source, reason := aliases.resolvePackagePattern(pgVer, raw, name, opts)
 		request := packageRequest{input: raw, source: source}
 		if source == packageExplicitAlias || source == packageCategoryAlias {
 			request.alias = name
@@ -178,13 +179,13 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 	return raw, ""
 }
 
-func resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {
-	if opts.EnableTranslation && Catalog != nil {
+func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {
+	if a.catalog != nil {
 		if baseName == "aux_mysql" {
-			return OpenHaloPackage, baseName, Catalog.ExtNameMap[baseName], packageExtension, ""
+			return OpenHaloPackage, baseName, a.catalog.ExtNameMap[baseName], packageExtension, ""
 		}
 
-		if ext, ok := Catalog.ExtNameMap[baseName]; ok {
+		if ext, ok := a.catalog.ExtNameMap[baseName]; ok {
 			pkgName := ext.PackageName(pgVer)
 			if pkgName == "" {
 				return "", "", ext, packageExtension, "no_package"
@@ -193,17 +194,13 @@ func resolvePackagePattern(pgVer int, rawName, baseName string, opts packageReso
 		}
 		// Explicit aliases may define package groups that intentionally override
 		// the catalog's normalized package alias (for example, IvorySQL + contrib).
-		if pgPkg, matched, noPackage := resolveAliasPattern(pgVer, baseName); matched {
-			source = packageCategoryAlias
-			if _, ok := Catalog.AliasMap[baseName]; ok {
-				source = packageExplicitAlias
-			}
-			if noPackage {
+		if pgPkg, source := a.lookup(pgVer, baseName); source != packageRaw {
+			if pgPkg == "" {
 				return "", "", nil, source, "no_package"
 			}
 			return pgPkg, rawName, nil, source, ""
 		}
-		if ext, ok := Catalog.ExtPkgMap[baseName]; ok {
+		if ext, ok := a.catalog.ExtPkgMap[baseName]; ok {
 			pkgName := ext.PackageName(pgVer)
 			if pkgName == "" {
 				return "", "", ext, packageExtensionAlias, "no_package"

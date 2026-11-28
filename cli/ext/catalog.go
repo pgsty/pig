@@ -31,7 +31,6 @@ type ExtensionCatalog struct {
 	Dependency  map[string][]string
 	ControlLess map[string]bool
 	DataPath    string
-	AliasMap    map[string]string
 }
 
 // ReloadCatalog reloads the extension catalog from the default data path
@@ -319,18 +318,19 @@ func buildDistroAliasMap(distroAliases, pkgMapTmpl map[string]string) map[string
 	return pkgMap
 }
 
-// LoadAliasMap loads the alias map for the given distribution code
-func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
+// platformAliases builds the static package names for one resolver.
+func platformAliases(distroCode string) map[string]string {
+	var aliases map[string]string
 	if distroCode == "" {
 		distroCode = config.OSType
 	}
 	switch distroCode {
 	case "el", "rpm", "el7", "el8", "el9", "el10":
-		ec.AliasMap = buildDistroAliasMap(elAliasMap, elPgAliasTemplates)
+		aliases = buildDistroAliasMap(elAliasMap, elPgAliasTemplates)
 	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
-		ec.AliasMap = buildDistroAliasMap(debAliasMap, debPgAliasTemplates)
+		aliases = buildDistroAliasMap(debAliasMap, debPgAliasTemplates)
 	default:
-		ec.AliasMap = map[string]string{}
+		aliases = map[string]string{}
 	}
 
 	osCode := distroCode
@@ -340,7 +340,7 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 	}
 	if openHaloAvailableOn(osCode) {
 		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
-			ec.AliasMap[alias] = OpenHaloPackage
+			aliases[alias] = OpenHaloPackage
 		}
 	}
 
@@ -348,7 +348,7 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 	if overrides, ok := OSAliasOverride[config.OSCode]; ok {
 		logrus.Debugf("applying OS alias overrides for %s", config.OSCode)
 		for k, v := range overrides {
-			ec.AliasMap[k] = v
+			aliases[k] = v
 		}
 	}
 
@@ -357,9 +357,10 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 	if overrides, ok := ArchAliasOverride[archCode]; ok {
 		logrus.Debugf("applying alias overrides for %s", archCode)
 		for k, v := range overrides {
-			ec.AliasMap[k] = v
+			aliases[k] = v
 		}
 	}
+	return aliases
 }
 
 var elAliasMap = map[string]string{

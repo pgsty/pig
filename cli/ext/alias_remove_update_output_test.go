@@ -55,7 +55,6 @@ func setupAliasPackageOpEnv(t *testing.T) func() {
 		ExtNameMap: map[string]*Extension{},
 		ExtPkgMap:  map[string]*Extension{},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 
 	installFakePackageManager(t, "dnf")

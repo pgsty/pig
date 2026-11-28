@@ -1,68 +1,53 @@
 package ext
 
 import (
-	"fmt"
-	"pig/internal/config"
-	"pig/internal/pgver"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
+
+	"pig/internal/config"
+	"pig/internal/pgver"
 )
 
-var categoryAliasCache sync.Map // key -> []string
+// packageAliases keeps platform-defined aliases and expansions from the
+// selected catalog local to a single resolution or import.
+type packageAliases struct {
+	catalog    *ExtensionCatalog
+	static     map[string]string
+	categories map[categoryAliasSpec]string
+}
+
+func newPackageAliases(catalog *ExtensionCatalog) packageAliases {
+	return packageAliases{
+		catalog:    catalog,
+		static:     platformAliases(config.OSType),
+		categories: make(map[categoryAliasSpec]string),
+	}
+}
 
 type categoryAliasSpec struct {
 	category string
 	targetPG int
 }
 
-// resolveAliasPattern resolves both static aliases and dynamic category aliases.
-// Returns:
-// - pattern: space-separated package pattern list
-// - matched: true if alias is recognized (static or dynamic category)
-// - noPackage: true if alias is recognized but resolved package list is empty
-func resolveAliasPattern(pgVer int, alias string) (pattern string, matched bool, noPackage bool) {
-	if Catalog == nil {
-		return "", false, false
+// lookup returns the provenance as well as the package pattern because only
+// registered static aliases can authorize removal of a protected bundle.
+func (a *packageAliases) lookup(pgVer int, alias string) (string, packageSource) {
+	if pattern, ok := a.static[alias]; ok {
+		return strings.TrimSpace(pattern), packageExplicitAlias
 	}
-
-	if pgPkg, ok := Catalog.AliasMap[alias]; ok {
-		if strings.TrimSpace(pgPkg) == "" {
-			return "", true, true
-		}
-		return pgPkg, true, false
+	spec, ok := parseCategoryAlias(alias, pgVer)
+	if !ok {
+		return "", packageRaw
 	}
-
-	pkgs, catMatched := resolveCategoryAliasPackages(alias, pgVer)
-	if !catMatched {
-		return "", false, false
+	if pattern, ok := a.categories[spec]; ok {
+		return pattern, packageCategoryAlias
 	}
-	if len(pkgs) == 0 {
-		return "", true, true
-	}
-	return strings.Join(pkgs, " "), true, false
-}
-
-func resolveCategoryAliasPackages(alias string, targetPgVer int) ([]string, bool) {
-	spec, ok := parseCategoryAlias(alias, targetPgVer)
-	if !ok || Catalog == nil {
-		return nil, false
-	}
-
-	matrixOS, arch, allowMetadataFallback := resolveCategoryAliasMatrixTarget()
-	betaTarget := pgver.IsBeta(spec.targetPG)
-	legacyTarget := pgver.IsLegacy(spec.targetPG)
-	cacheKey := fmt.Sprintf("%p|%s|%s|%s|%s|%d|%s|%t|%t|%t", Catalog, config.OSType, config.OSCode, matrixOS, arch, spec.targetPG, spec.category, allowMetadataFallback, betaTarget, legacyTarget)
-	if v, ok := categoryAliasCache.Load(cacheKey); ok {
-		if cached, ok := v.([]string); ok {
-			return cached, true
-		}
-	}
-
-	pkgList := buildCategoryPackageList(spec, matrixOS, arch, allowMetadataFallback)
-	categoryAliasCache.Store(cacheKey, pkgList)
-	return pkgList, true
+	matrixOS, arch, fallback := resolveCategoryAliasMatrixTarget()
+	pkgs := a.catalog.buildCategoryPackageList(spec, matrixOS, arch, fallback)
+	pattern := strings.Join(pkgs, " ")
+	a.categories[spec] = pattern
+	return pattern, packageCategoryAlias
 }
 
 func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, ok bool) {
@@ -138,11 +123,7 @@ func normalizeMatrixArch(arch string) string {
 	return "amd64"
 }
 
-func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch string, allowMetadataFallback bool) []string {
-	if Catalog == nil {
-		return nil
-	}
-
+func (ec *ExtensionCatalog) buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch string, allowMetadataFallback bool) []string {
 	pkgs := make([]string, 0, 16)
 	seen := make(map[string]struct{})
 
@@ -158,7 +139,7 @@ func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch strin
 		selectPG = pgver.LatestMajor()
 	}
 
-	for _, ext := range Catalog.Extensions {
+	for _, ext := range ec.Extensions {
 		if ext == nil || !ext.Lead || ext.Contrib {
 			continue
 		}

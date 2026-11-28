@@ -66,7 +66,6 @@ func setupTestCatalog() func() {
 		ExtNameMap: make(map[string]*Extension),
 		ExtPkgMap:  make(map[string]*Extension),
 		Dependency: make(map[string][]string),
-		AliasMap:   make(map[string]string),
 	}
 
 	for i, ext := range Catalog.Extensions {
@@ -162,7 +161,6 @@ func TestBuildAddPlan_VersionPinAndYesFlag(t *testing.T) {
 		ExtNameMap: map[string]*Extension{"test_ext": ext},
 		ExtPkgMap:  map[string]*Extension{"test_ext": ext},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 
 	plan := BuildAddPlan(17, []string{"test_ext=1.2.3"}, PackagePlanOptions{Yes: true})
@@ -790,7 +788,6 @@ func setupPlanParityCatalog() func() {
 			noPkg.Pkg: noPkg,
 		},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 
 	return func() {

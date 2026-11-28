@@ -18,14 +18,11 @@ func withCategoryAliasTestEnv(t *testing.T, osType, osCode, osArch string, exts 
 	oldOSCode := config.OSCode
 	oldOSArch := config.OSArch
 
-	clearCategoryAliasCache()
-
 	catalog := &ExtensionCatalog{
 		Extensions: exts,
 		ExtNameMap: map[string]*Extension{},
 		ExtPkgMap:  map[string]*Extension{},
 		Dependency: map[string][]string{},
-		AliasMap:   map[string]string{},
 	}
 	for _, ext := range exts {
 		catalog.ExtNameMap[ext.Name] = ext
@@ -40,19 +37,12 @@ func withCategoryAliasTestEnv(t *testing.T, osType, osCode, osArch string, exts 
 	config.OSArch = osArch
 
 	return func() {
-		clearCategoryAliasCache()
+
 		Catalog = oldCatalog
 		config.OSType = oldOSType
 		config.OSCode = oldOSCode
 		config.OSArch = oldOSArch
 	}
-}
-
-func clearCategoryAliasCache() {
-	categoryAliasCache.Range(func(key, value interface{}) bool {
-		categoryAliasCache.Delete(key)
-		return true
-	})
 }
 
 func newTestCategoryExt(id int, name, pkg, category string, matrix []string) *Extension {
@@ -200,9 +190,9 @@ func TestResolvePG19CategoryAliasUsesNativeMatrixAndDefault18(t *testing.T) {
 		cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{extOnly18, extBoth})
 		defer cleanup()
 
-		defPkgs, ok := resolveCategoryAliasPackages("pgsql-time", 0)
-		if !ok || !reflect.DeepEqual(defPkgs, []string{"timescaledb-tsl_18", "pg_cron_18"}) {
-			t.Fatalf("default pgsql-time = %v (ok=%v), want PG18 packages", defPkgs, ok)
+		defPkgs := ResolveExtensionPackages(0, []string{"pgsql-time"}, false).Packages
+		if !reflect.DeepEqual(defPkgs, []string{"timescaledb-tsl_18", "pg_cron_18"}) {
+			t.Fatalf("default pgsql-time = %v, want PG18 packages", defPkgs)
 		}
 
 		pg19Res := ResolveExtensionPackages(19, []string{"pg19-time"}, false)
@@ -272,7 +262,7 @@ func TestResolvePgsqlCategoryAliasUsesTargetVersion(t *testing.T) {
 		{name: "pgsql default target", pgVer: 0, alias: "pgsql-time", want: []string{"pg_cron_18", "pg_topn_18"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clearCategoryAliasCache()
+
 			res := ResolveExtensionPackages(tc.pgVer, []string{tc.alias}, false)
 			if len(res.NotFound) > 0 || len(res.NoPackage) > 0 {
 				t.Fatalf("unexpected resolution errors: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
@@ -410,5 +400,33 @@ func TestResolveCategoryAliasNoPackage(t *testing.T) {
 	}
 	if !reflect.DeepEqual(res.NoPackage, []string{"pg18-etl"}) {
 		t.Fatalf("expected no_package=[pg18-etl], got %v", res.NoPackage)
+	}
+}
+
+func TestCategoryResolutionObservesReloadedCatalog(t *testing.T) {
+	e := newTestCategoryExt(1, "fixture", "fixture", "TIME", []string{"el9i:18:A:f:1:G:1.0"})
+	e.RpmPkg, e.RpmRepo, e.RpmPg = "fixture_$v", "PGDG", []string{"18"}
+	t.Cleanup(withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{e}))
+	if got := ResolveExtensionPackages(18, []string{"pg18-time"}, false); !slices.Equal(got.Packages, []string{"fixture_18"}) {
+		t.Fatalf("before reload: %+v", got)
+	}
+	if err := Catalog.Load([]byte("header\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveExtensionPackages(18, []string{"pg18-time"}, false); len(got.Packages) != 0 || !slices.Equal(got.NoPackage, []string{"pg18-time"}) {
+		t.Fatalf("after reload: %+v", got)
+	}
+}
+
+func TestConcurrentPackageAliasResolution(t *testing.T) {
+	t.Cleanup(withResolveAliasTestEnv(t, config.DistroEL, "9", "el9", "amd64", newEmptyTestCatalog()))
+	for _, name := range []string{"agens", "agensgraph"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := ResolveInstallPackages(17, []string{name}, false)
+			if !slices.Equal(got.Packages, []string{"agensgraph-17"}) {
+				t.Errorf("%s resolved to %v", name, got.Packages)
+			}
+		})
 	}
 }

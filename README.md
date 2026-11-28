@@ -226,10 +226,8 @@ pig ext link 17               # create /usr/pgsql -> /usr/pgsql-17 or /usr/lib/p
 
 **Using Alias**
 
-`pig install` and `pig ext add` support alias translation; `pig ext install` remains a compatibility alias. Alias resolution has two parts:
-
-1. Static aliases from [`cli/ext/catalog.go`](https://github.com/pgsty/pig/blob/main/cli/ext/catalog.go) (`LoadAliasMap`, with OS/arch overrides).
-2. Dynamic category aliases from [`cli/ext/alias_dynamic.go`](https://github.com/pgsty/pig/blob/main/cli/ext/alias_dynamic.go).
+`pig install` and `pig ext add` translate aliases. Static package groups follow the host OS and architecture.
+Category groups select packages from the current catalog for the requested PostgreSQL major. [Package aliases](https://pig.pgsty.com/ext/#package-aliases)
 
 Common PostgreSQL kernel aliases:
 
