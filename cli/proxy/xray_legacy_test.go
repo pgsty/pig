@@ -1,4 +1,4 @@
-package build
+package proxy
 
 import (
 	"bytes"

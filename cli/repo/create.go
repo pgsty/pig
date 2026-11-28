@@ -235,17 +235,9 @@ func CreateReposWithResult(repos []string) *output.Result {
 		repos = []string{defaultCreateRepoDir()}
 	}
 
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  config.OSCode,
-		Arch:  config.OSArch,
-		Type:  config.OSType,
-		Major: config.OSMajor,
-	}
-
 	// Prepare data structure
 	data := &RepoCreateData{
-		OSEnv:        osEnv,
+		OSEnv:        currentOSEnv(),
 		RepoDirs:     repos,
 		CreatedRepos: []*CreatedRepoItem{},
 		FailedRepos:  []*FailedRepoItem{},

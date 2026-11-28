@@ -27,27 +27,6 @@ type Repository struct {
 	explicitAPTTrust map[string]bool
 }
 
-// SupportAmd64 checks if the repository supports amd64 architecture
-func (r *Repository) SupportAmd64() bool {
-	return slices.Contains(r.Arch, "x86_64")
-}
-
-// SupportArm64 checks if the repository supports arm64 architecture
-func (r *Repository) SupportArm64() bool {
-	return slices.Contains(r.Arch, "aarch64")
-}
-
-// ToInlineYAML Will output a single line yaml string
-func (r *Repository) ToInlineYAML() string {
-	name := r.Name
-	desc := fmt.Sprintf("'%s'", r.Description) // add single quotes to description
-	module := r.Module
-	releases := compactIntArray(r.Releases)
-	arch := compactStrArray(r.Arch)
-	return fmt.Sprintf("- { name: %-14s ,description: %-20s ,module: %-8s ,releases: %-19s ,arch: %-17s ,baseurl: '%s' }",
-		name, desc, module, releases, arch, r.BaseURL["default"])
-}
-
 // InferOS infers the OS type from the repository releases fields and base URL
 func (r *Repository) InferOS() string {
 	if len(r.Releases) == 0 {
@@ -223,70 +202,4 @@ func (r *Repository) Content(region ...string) string {
 		return fmt.Sprintf("# %s %s\ndeb [%s] %s", r.Name, r.Description, debMeta, repoURL)
 	}
 	return ""
-}
-
-// compactArray formats the releases to a compact inline string
-func compactIntArray(rs []int) string {
-	if len(rs) == 0 {
-		return "[]"
-	}
-	s := make([]string, len(rs))
-	for i, v := range rs {
-		s[i] = strconv.Itoa(v)
-	}
-	return "[" + strings.Join(s, ",") + "]"
-}
-
-// compactStrArray formats the releases to a compact inline string
-func compactStrArray(a []string) string {
-	if len(a) == 0 {
-		return "[]"
-	}
-	return "[" + strings.Join(a, ", ") + "]"
-}
-
-// Info prints the information of a repository
-func (r *Repository) Info() string {
-	metaInfo := ""
-	if r.Meta != nil {
-		for key, value := range r.Meta {
-			metaInfo += fmt.Sprintf("%s=%s ", key, value)
-		}
-	}
-	availInfo := fmt.Sprintf("No (%s %s %s)", config.OSVendor, config.OSCode, config.OSArch)
-	if r.AvailableInCurrentOS() {
-		availInfo = fmt.Sprintf("Yes (%s %s %s)", config.OSVendor, config.OSCode, config.OSArch)
-	}
-	info := fmt.Sprintf(
-		"Name       : %s\n"+
-			"Summary    : %s\n"+
-			"Available  : %s\n"+
-			"Module     : %s\n"+
-			"OS Arch    : %s\n"+
-			"OS Distro  : %s\n"+
-			"Meta       : %s\n"+
-			"Base URL   : %s\n",
-		r.Name, r.Description, availInfo, r.Module, compactStrArray(r.Arch), r.InferOS()+" "+compactIntArray(r.Releases), metaInfo, r.BaseURL["default"])
-	if len(r.BaseURL) > 1 {
-		for key, value := range r.BaseURL {
-			if key != "default" {
-				// replace continues space into one space of value
-				if strings.Contains(value, " ") {
-					value = strings.Join(strings.Fields(value), " ")
-				}
-				info += fmt.Sprintf("%10s : %s\n", key, value)
-			}
-		}
-	}
-
-	info += fmt.Sprintf("\n# default repo content\n%s\n", r.Content("default"))
-	if len(r.BaseURL) > 1 {
-		for region := range r.BaseURL {
-			if region != "default" {
-				info += fmt.Sprintf("\n# %s mirror repo content\n%s\n", region, r.Content(region))
-			}
-		}
-	}
-
-	return info
 }

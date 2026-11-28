@@ -186,6 +186,8 @@ LOOP:
 	InternetAccess = ioSuccess || ccSuccess || googleSuccess
 	if InternetAccess && !googleSuccess {
 		Region = "china"
+	} else {
+		Region = "default"
 	}
 
 	for _, v := range AllVersions {

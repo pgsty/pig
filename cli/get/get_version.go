@@ -53,11 +53,12 @@ func ParseChecksums(r io.Reader, source string) ([]VersionInfo, error) {
 	return versions, nil
 }
 
+var pigstyTarballVersionPattern = regexp.MustCompile(`^pigsty-(v\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?)\.tgz$`)
+
 // GetVerFromName extracts semantic version from filename
 // Format: pigsty-vX.Y.Z[-{a|b|c|alpha|beta|rc}N].tgz
 func GetVerFromName(filename string) (string, error) {
-	re := regexp.MustCompile(`^pigsty-(v\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?)\.tgz$`)
-	matches := re.FindStringSubmatch(filename)
+	matches := pigstyTarballVersionPattern.FindStringSubmatch(filename)
 	if len(matches) != 2 {
 		return "", fmt.Errorf("invalid filename format: %s", filename)
 	}

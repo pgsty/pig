@@ -255,6 +255,70 @@ var ArchAliasOverride = map[string]map[string]string{
 	},
 }
 
+// commonAliases defines package aliases shared identically by EL and DEB distributions.
+var commonAliases = map[string]string{
+	// Legacy underscore package names remain aliases for the canonical hyphenated packages.
+	"blackbox_exporter":   "blackbox-exporter",
+	"kafka_exporter":      "kafka-exporter",
+	"keepalived_exporter": "keepalived-exporter",
+	"mongodb_exporter":    "mongodb-exporter",
+	"mysqld_exporter":     "mysqld-exporter",
+	"nginx_exporter":      "nginx-exporter",
+	"node_exporter":       "node-exporter",
+	"pg_exporter":         "pg-exporter",
+	"pg_timetable":        "pg-timetable",
+	"pgbackrest_exporter": "pgbackrest-exporter",
+	"redis_exporter":      "redis-exporter",
+	"zfs_exporter":        "zfs-exporter",
+	"pg_hardstorage":      "pg-hardstorage",
+	"timescaledb-utils":   "timescaledb-tools timescaledb-event-streamer",
+	"agensgraph":          "agensgraph-$v",
+	"agens":               "agensgraph-$v",
+	"polardb":             "polardb-$v",
+	"polar":               "polardb-$v",
+	"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
+	"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
+	"babelfish":           "babelfish-$v",
+	"babelfishpg":         "babelfish-$v",
+	"orioledb":            "orioledb-$v",
+	"orioledb-server":     "orioledb-$v",
+	"pgedge":              "pgedge-$v",
+	"ferretdb":            "ferretdb2",
+	"cloudberry":          "cloudberry cloudberry-backup cloudberry-pxf",
+	"docker":              "docker-ce docker-compose-plugin",
+	"kafka-stack":         "kafka kafka-exporter jmx-exporter",
+	"kube-runtime":        "containerd.io",
+	"kubernetes":          "kubeadm kubelet kubectl",
+	"infra":               "alertmanager ansible blackbox-exporter certbot dnsmasq etcd grafana grafana-plugins grafana-victorialogs-ds grafana-victoriametrics-ds kes mcli nginx nginx-exporter node-exporter openbao pev2 pg-exporter python3-certbot-nginx python3-requests redis restic victoria-logs victoria-metrics victoria-traces vlogscli vmutils",
+	"infra-extra":         "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter",
+	"clickhouse":          "clickhouse-server clickhouse-client clickhouse-common-static",
+	"victoria":            "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
+	"vmetrics":            "victoria-metrics victoria-metrics-cluster vmutils",
+	"vlogs":               "victoria-logs vlogscli vlagent",
+	"vtraces":             "victoria-traces",
+}
+
+func buildDistroAliasMap(distroAliases, pkgMapTmpl map[string]string) map[string]string {
+	pkgMap := make(map[string]string, len(commonAliases)+len(distroAliases)+len(pkgMapTmpl)*(len(pgver.KnownMajors())+1))
+	for k, v := range commonAliases {
+		pkgMap[k] = v
+	}
+	for k, v := range distroAliases {
+		pkgMap[k] = v
+	}
+	for k, v := range pkgMapTmpl {
+		pkgMap[k] = v
+	}
+	for _, ver := range pgver.KnownMajors() {
+		verStr := fmt.Sprintf("%d", ver)
+		pgPrefix := fmt.Sprintf("pg%d", ver)
+		for k, v := range pkgMapTmpl {
+			pkgMap[strings.Replace(k, "pgsql", pgPrefix, 1)] = strings.ReplaceAll(v, "$v", verStr)
+		}
+	}
+	return pkgMap
+}
+
 // LoadAliasMap loads the alias map for the given distribution code
 func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 	if distroCode == "" {
@@ -263,144 +327,56 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 	ec.AliasMap = map[string]string{}
 	switch distroCode {
 	case "el", "rpm", "el7", "el8", "el9", "el10":
-		pkgMap := map[string]string{
+		elAliases := map[string]string{
 			"postgresql":     "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl",
 			"pgsql-common":   "patroni patroni-etcd pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager",
 			"patroni":        "patroni patroni-etcd",
 			"ansible":        ansibleComboEL9,
 			"node-bootstrap": nodeBootstrapComboEL9,
 			"java-runtime":   "java-17-openjdk-src java-17-openjdk-headless",
-			// Legacy underscore package names remain aliases for the canonical hyphenated packages.
-			"blackbox_exporter":   "blackbox-exporter",
-			"kafka_exporter":      "kafka-exporter",
-			"keepalived_exporter": "keepalived-exporter",
-			"mongodb_exporter":    "mongodb-exporter",
-			"mysqld_exporter":     "mysqld-exporter",
-			"nginx_exporter":      "nginx-exporter",
-			"node_exporter":       "node-exporter",
-			"pg_exporter":         "pg-exporter",
-			"pg_timetable":        "pg-timetable",
-			"pgbackrest_exporter": "pgbackrest-exporter",
-			"redis_exporter":      "redis-exporter",
-			"zfs_exporter":        "zfs-exporter",
-			"pg-activity":         "pg_activity",
-			"pg-filedump":         "pg_filedump",
-			"pg_hardstorage":      "pg-hardstorage",
-			"timescaledb-utils":   "timescaledb-tools timescaledb-event-streamer",
-			"agensgraph":          "agensgraph-$v",
-			"agens":               "agensgraph-$v",
-			"polardb":             "polardb-$v",
-			"polar":               "polardb-$v",
-			"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
-			"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
-			"ivorysql5":           "ivorysql-18",
-			"babelfish":           "babelfish-$v",
-			"babelfishpg":         "babelfish-$v",
-			"orioledb":            "orioledb-$v",
-			"orioledb-server":     "orioledb-$v",
-			"pgedge":              "pgedge-$v",
-			"supabase":            "pg_tle_$v,pgvector_$v,pg_cron_$v,pgsodium_$v,pg_graphql_$v,pg_jsonschema_$v,wrappers_$v,vault_$v,pgjwt_$v,pgsql_http_$v,pg_net_$v,supautils_$v,index_advisor_$v,safeupdate_$v,pg_plan_filter_$v",
-			"pgtde":               "pgtde-18,pgtde-18-contrib",
-			"percona-core":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18",
-			"percona-main":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18,percona-postgis35_18,percona-postgis35_18-client,percona-postgis35_18-utils,percona-pgvector_18,percona-wal2json18,percona-pg_repack18,percona-pgaudit18,percona-pgaudit18_set_user,percona-pg_stat_monitor18,percona-pg_gather",
-			"ferretdb":            "ferretdb2",
-			"cloudberry":          "cloudberry cloudberry-backup cloudberry-pxf",
-			"greenplum":           "open-source-greenplum-db-7",
-			"docker":              "docker-ce docker-compose-plugin",
-			"kafka-stack":         "kafka kafka-exporter jmx-exporter",
-			"mysql":               "mysql-community-server mysql-community-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
-			"kube-runtime":        "containerd.io",
-			"kubernetes":          "kubeadm kubelet kubectl",
-			"node":                "audit bash bind-utils bzip2 ca-certificates chkconfig chrony cronie dnf etcd git grubby haproxy htop iotop ipvsadm jq keepalived lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-clients openssh-server openssl patch pig pv python3 readline rsync socat sysstat tcpdump telnet tuned unzip uv vector vim-minimal wget zlib",
-			"infra":               "alertmanager ansible blackbox-exporter certbot dnsmasq etcd grafana grafana-plugins grafana-victorialogs-ds grafana-victoriametrics-ds kes mcli nginx nginx-exporter node-exporter openbao pev2 pg-exporter python3-certbot-nginx python3-requests redis restic victoria-logs victoria-metrics victoria-traces vlogscli vmutils",
-			"infra-extra":         "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter",
-			"clickhouse":          "clickhouse-server clickhouse-client clickhouse-common-static",
-			"victoria":            "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
-			"vmetrics":            "victoria-metrics victoria-metrics-cluster vmutils",
-			"vlogs":               "victoria-logs vlogscli vlagent",
-			"vtraces":             "victoria-traces",
+			"pg-activity":    "pg_activity",
+			"pg-filedump":    "pg_filedump",
+			"ivorysql5":      "ivorysql-18",
+			"supabase":       "pg_tle_$v,pgvector_$v,pg_cron_$v,pgsodium_$v,pg_graphql_$v,pg_jsonschema_$v,wrappers_$v,vault_$v,pgjwt_$v,pgsql_http_$v,pg_net_$v,supautils_$v,index_advisor_$v,safeupdate_$v,pg_plan_filter_$v",
+			"pgtde":          "pgtde-18,pgtde-18-contrib",
+			"percona-core":   "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18",
+			"percona-main":   "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18,percona-postgis35_18,percona-postgis35_18-client,percona-postgis35_18-utils,percona-pgvector_18,percona-wal2json18,percona-pg_repack18,percona-pgaudit18,percona-pgaudit18_set_user,percona-pg_stat_monitor18,percona-pg_gather",
+			"greenplum":      "open-source-greenplum-db-7",
+			"mysql":          "mysql-community-server mysql-community-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
+			"node":           "audit bash bind-utils bzip2 ca-certificates chkconfig chrony cronie dnf etcd git grubby haproxy htop iotop ipvsadm jq keepalived lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-clients openssh-server openssl patch pig pv python3 readline rsync socat sysstat tcpdump telnet tuned unzip uv vector vim-minimal wget zlib",
 		}
-		pkgMapTmpl := map[string]string{
-			"pgsql":         "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl", // postgresql$v-llvmjit
+		elTmpl := map[string]string{
+			"pgsql":         "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl",
 			"pgsql-mini":    "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib",
-			"pgsql-core":    "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl", // postgresql$v-llvmjit
+			"pgsql-core":    "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl",
 			"pgsql-full":    "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl postgresql$v-llvmjit postgresql$v-test postgresql$v-devel",
-			"pgsql-main":    "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl pg_repack_$v wal2json_$v pgvector_$v", // postgresql$v-llvmjit
+			"pgsql-main":    "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl pg_repack_$v wal2json_$v pgvector_$v",
 			"pgsql-client":  "postgresql$v",
 			"pgsql-server":  "postgresql$v-server postgresql$v-libs postgresql$v-contrib",
 			"pgsql-contrib": "postgresql$v-contrib",
 			"pgsql-devel":   "postgresql$v-devel",
 			"pgsql-basic":   "pg_repack_$v wal2json_$v pgvector_$v",
 		}
-		for k, v := range pkgMapTmpl {
-			pkgMap[k] = v
-		}
-		for _, ver := range pgver.KnownMajors() {
-			for k, v := range pkgMapTmpl {
-				key := strings.Replace(k, "pgsql", fmt.Sprintf("pg%d", ver), 1)
-				value := strings.Replace(v, "$v", fmt.Sprintf("%d", ver), -1)
-				pkgMap[key] = value
-			}
-		}
-		ec.AliasMap = pkgMap
+		ec.AliasMap = buildDistroAliasMap(elAliases, elTmpl)
 	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
-		pkgMap := map[string]string{
+		debAliases := map[string]string{
 			"postgresql":     "postgresql-$v",
 			"pgsql-common":   "patroni python3-etcd pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager",
 			"patroni":        "patroni python3-etcd",
 			"ansible":        ansibleComboDEB,
 			"node-bootstrap": nodeBootstrapComboU22,
 			"java-runtime":   "openjdk-17-jdk",
-			// Legacy underscore package names remain aliases for the canonical hyphenated packages.
-			"blackbox_exporter":   "blackbox-exporter",
-			"kafka_exporter":      "kafka-exporter",
-			"keepalived_exporter": "keepalived-exporter",
-			"mongodb_exporter":    "mongodb-exporter",
-			"mysqld_exporter":     "mysqld-exporter",
-			"nginx_exporter":      "nginx-exporter",
-			"node_exporter":       "node-exporter",
-			"pg_exporter":         "pg-exporter",
-			"pg_timetable":        "pg-timetable",
-			"pgbackrest_exporter": "pgbackrest-exporter",
-			"redis_exporter":      "redis-exporter",
-			"zfs_exporter":        "zfs-exporter",
-			"pg_activity":         "pg-activity",
-			"pg_filedump":         "postgresql-filedump",
-			"pg_hardstorage":      "pg-hardstorage",
-			"timescaledb-utils":   "timescaledb-tools timescaledb-event-streamer",
-			"agensgraph":          "agensgraph-$v",
-			"agens":               "agensgraph-$v",
-			"polardb":             "polardb-$v",
-			"polar":               "polardb-$v",
-			"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
-			"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
-			"ivorysql-5":          "ivorysql-18",
-			"babelfish":           "babelfish-$v",
-			"babelfishpg":         "babelfish-$v",
-			"orioledb":            "orioledb-$v",
-			"orioledb-server":     "orioledb-$v",
-			"pgedge":              "pgedge-$v",
-			"supabase":            "postgresql-$v-pg-tle,postgresql-$v-pg-graphql,postgresql-$v-pg-jsonschema,postgresql-$v-wrappers,postgresql-$v-pgvector,postgresql-$v-cron,postgresql-$v-pgsodium,postgresql-$v-vault,postgresql-$v-pgjwt,postgresql-$v-http,postgresql-$v-pg-net,postgresql-$v-supautils,postgresql-$v-index-advisor,postgresql-$v-pg-safeupdate,postgresql-$v-pg-plan-filter",
-			"pgtde":               "pgtde-18 pgtde-18-contrib",
-			"percona-core":        "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18",
-			"percona-main":        "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18 percona-postgresql-18-postgis-3 percona-postgresql-18-pgvector percona-postgresql-18-wal2json percona-postgresql-18-repack percona-postgresql-18-pgaudit percona-pgaudit18-set-user percona-pg-stat-monitor18 percona-pg-gather",
-			"cloudberry":          "cloudberry cloudberry-backup cloudberry-pxf",
-			"ferretdb":            "ferretdb2",
-			"docker":              "docker-ce docker-compose-plugin",
-			"kafka-stack":         "kafka kafka-exporter jmx-exporter",
-			"mysql":               "mysql-server mysql-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
-			"kube-runtime":        "containerd.io",
-			"kubernetes":          "kubeadm kubelet kubectl",
-			"node":                "acl bash bzip2 ca-certificates chrony cron etcd git haproxy htop iotop ipvsadm jq keepalived libreadline-dev lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-client openssh-server openssl patch pig pv python3 rsync socat sysstat telnet tuned unzip uv vector vim-tiny wget zlib1g",
-			"infra":               "alertmanager ansible blackbox-exporter certbot dnsmasq etcd grafana grafana-plugins grafana-victorialogs-ds grafana-victoriametrics-ds kes mcli nginx nginx-exporter node-exporter openbao pev2 pg-exporter python3-certbot-nginx python3-requests redis restic victoria-logs victoria-metrics victoria-traces vlogscli vmutils",
-			"infra-extra":         "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter",
-			"clickhouse":          "clickhouse-server clickhouse-client clickhouse-common-static",
-			"victoria":            "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
-			"vmetrics":            "victoria-metrics victoria-metrics-cluster vmutils",
-			"vlogs":               "victoria-logs vlogscli vlagent",
-			"vtraces":             "victoria-traces",
+			"pg_activity":    "pg-activity",
+			"pg_filedump":    "postgresql-filedump",
+			"ivorysql-5":     "ivorysql-18",
+			"supabase":       "postgresql-$v-pg-tle,postgresql-$v-pg-graphql,postgresql-$v-pg-jsonschema,postgresql-$v-wrappers,postgresql-$v-pgvector,postgresql-$v-cron,postgresql-$v-pgsodium,postgresql-$v-vault,postgresql-$v-pgjwt,postgresql-$v-http,postgresql-$v-pg-net,postgresql-$v-supautils,postgresql-$v-index-advisor,postgresql-$v-pg-safeupdate,postgresql-$v-pg-plan-filter",
+			"pgtde":          "pgtde-18 pgtde-18-contrib",
+			"percona-core":   "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18",
+			"percona-main":   "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18 percona-postgresql-18-postgis-3 percona-postgresql-18-pgvector percona-postgresql-18-wal2json percona-postgresql-18-repack percona-postgresql-18-pgaudit percona-pgaudit18-set-user percona-pg-stat-monitor18 percona-pg-gather",
+			"mysql":          "mysql-server mysql-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
+			"node":           "acl bash bzip2 ca-certificates chrony cron etcd git haproxy htop iotop ipvsadm jq keepalived libreadline-dev lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-client openssh-server openssl patch pig pv python3 rsync socat sysstat telnet tuned unzip uv vector vim-tiny wget zlib1g",
 		}
-		pkgMapTmpl := map[string]string{
+		debTmpl := map[string]string{
 			"pgsql":         "postgresql-$v postgresql-client-$v postgresql-plpython3-$v postgresql-plperl-$v postgresql-pltcl-$v",
 			"pgsql-mini":    "postgresql-$v postgresql-client-$v",
 			"pgsql-core":    "postgresql-$v postgresql-client-$v postgresql-plpython3-$v postgresql-plperl-$v postgresql-pltcl-$v",
@@ -412,17 +388,7 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 			"pgsql-devel":   "postgresql-server-dev-$v",
 			"pgsql-basic":   "postgresql-$v-repack postgresql-$v-wal2json postgresql-$v-pgvector",
 		}
-		for k, v := range pkgMapTmpl {
-			pkgMap[k] = v
-		}
-		for _, ver := range pgver.KnownMajors() {
-			for k, v := range pkgMapTmpl {
-				key := strings.Replace(k, "pgsql", fmt.Sprintf("pg%d", ver), 1)
-				value := strings.Replace(v, "$v", fmt.Sprintf("%d", ver), -1)
-				pkgMap[key] = value
-			}
-		}
-		ec.AliasMap = pkgMap
+		ec.AliasMap = buildDistroAliasMap(debAliases, debTmpl)
 	}
 
 	osCode := distroCode

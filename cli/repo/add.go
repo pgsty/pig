@@ -182,20 +182,12 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 		return output.Fail(output.CodeRepoUnsupportedOS,
 			fmt.Sprintf("unsupported platform: %s %s", config.OSVendor, config.OSVersionFull))
 	}
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  manager.OsDistroCode,
-		Arch:  manager.OsArch,
-		Type:  manager.OsType,
-		Major: manager.OsMajorVersion,
-	}
-
 	// Expand and normalize modules
 	expandedModules := manager.normalizeModules(modules...)
 
 	// Prepare data structure
 	data := &RepoAddData{
-		OSEnv:            osEnv,
+		OSEnv:            manager.osEnv(),
 		Region:           opts.Region,
 		Mirror:           opts.Mirror,
 		RequestedModules: modules,

@@ -116,19 +116,16 @@ func (m *Manager) LoadData(data []byte) error {
 	}
 
 	// Filter available repos and build maps
-	m.Data = make([]*Repository, 0)
+	m.Data = make([]*Repository, 0, len(tmpData))
 	m.List = make([]*Repository, 0)
 	m.Map = make(map[string]*Repository)
 	m.Module = make(map[string][]string)
-	for i := range tmpData {
-		repoPointer := &tmpData[i]
-		repoPointer.Distro = repoPointer.InferOS()
-		m.Data = append(m.Data, repoPointer)
-	}
 
 	isLinuxDistro := m.OsType == config.DistroEL || m.OsType == config.DistroDEB
-	for _, repo := range m.Data {
+	for i := range tmpData {
+		repo := &tmpData[i]
 		repo.Distro = repo.InferOS()
+		m.Data = append(m.Data, repo)
 		m.applyRepositoryDefaults(repo)
 
 		// It's user's responsibility to ensure the repo name is unique for all the combinations of os, arch

@@ -92,12 +92,7 @@ func InstallPackagesWithOptions(pgVer int, names []string, opts PackageOptions) 
 	}
 	installCmds := append([]string{manager}, scopeArgs...)
 	switch config.OSType {
-	case config.DistroEL:
-		installCmds = append(installCmds, "install")
-		if yes {
-			installCmds = append(installCmds, "-y")
-		}
-	case config.DistroDEB:
+	case config.DistroEL, config.DistroDEB:
 		installCmds = append(installCmds, "install")
 		if yes {
 			installCmds = append(installCmds, "-y")
@@ -166,12 +161,8 @@ func verifyLocalPackagesAvailable(manager string, packages []string, opts Packag
 	available := make(map[string]bool, len(packages))
 	for _, line := range strings.Split(string(output), "\n") {
 		line = strings.TrimSpace(line)
-		if config.OSType == config.DistroDEB {
-			if fields := strings.SplitN(line, "|", 2); len(fields) == 2 {
-				available[strings.TrimSpace(fields[0])] = true
-			}
-		} else {
-			available[line] = true
+		if fields := strings.SplitN(line, "|", 2); len(fields) == 2 {
+			available[strings.TrimSpace(fields[0])] = true
 		}
 	}
 	missing := make([]string, 0)

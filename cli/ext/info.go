@@ -40,21 +40,21 @@ func (e *Extension) FormatInfo() string {
 	sb.WriteString("│  Attributes  │ Has Binary │ Has Library │ Need Load │ Create DDL │ Relocatable │   Trusted   │\n")
 	sb.WriteString("├──────────────┼────────────┼─────────────┼───────────┼────────────┼─────────────┼─────────────┤\n")
 	sb.WriteString(fmt.Sprintf("│%s│%s│%s│%s│%s│%s│%s│\n",
-		center(e.GetFlag(), 14),
-		center(boolYesNo(e.HasBin), 12),
-		center(boolYesNo(e.HasLib), 13),
-		center(boolYesNo(e.NeedLoad), 11),
-		center(boolYesNo(e.NeedDDL), 12),
-		center(relocStr(e.Relocatable), 13),
-		center(trustStr(e.Trusted), 13)))
+		centerStr(e.GetFlag(), 14),
+		centerStr(yesNo(e.HasBin), 12),
+		centerStr(yesNo(e.HasLib), 13),
+		centerStr(yesNo(e.NeedLoad), 11),
+		centerStr(yesNo(e.NeedDDL), 12),
+		centerStr(triStateTF(e.Relocatable), 13),
+		centerStr(triStateTF(e.Trusted), 13)))
 	sb.WriteString("├──────────────┴────────────┴─────────────┴───────────┴────────────┴─────────────┴─────────────┤\n")
 
 	// Relationship section
 	sb.WriteString("│ Relationship                                                                                 │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	sb.WriteString(fmt.Sprintf("│ Requires:    │ %-77s │\n", truncate(join(e.Requires, ", "), 77)))
-	sb.WriteString(fmt.Sprintf("│ Required By: │ %-77s │\n", truncate(join(e.DependsOn(), ", "), 77)))
-	sb.WriteString(fmt.Sprintf("│ See Also:    │ %-77s │\n", truncate(join(e.SeeAlso, ", "), 77)))
+	sb.WriteString(fmt.Sprintf("│ Requires:    │ %-77s │\n", truncate(strings.Join(e.Requires, ", "), 77)))
+	sb.WriteString(fmt.Sprintf("│ Required By: │ %-77s │\n", truncate(strings.Join(e.DependsOn(), ", "), 77)))
+	sb.WriteString(fmt.Sprintf("│ See Also:    │ %-77s │\n", truncate(strings.Join(e.SeeAlso, ", "), 77)))
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// EXT Summary section
@@ -62,8 +62,8 @@ func (e *Extension) FormatInfo() string {
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
 	sb.WriteString(fmt.Sprintf("│ Repository   │ %-77s │\n", e.Repo))
 	sb.WriteString(fmt.Sprintf("│ Version      │ %-77s │\n", e.Version))
-	sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", join(filterActivePGVersionStrings(e.PgVer), ", ")))
-	sb.WriteString(fmt.Sprintf("│ Schemas      │ %-77s │\n", truncate(join(e.Schemas, ", "), 77)))
+	sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", strings.Join(filterActivePGVersionStrings(e.PgVer), ", ")))
+	sb.WriteString(fmt.Sprintf("│ Schemas      │ %-77s │\n", truncate(strings.Join(e.Schemas, ", "), 77)))
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// RPM Package section (if available)
@@ -73,9 +73,9 @@ func (e *Extension) FormatInfo() string {
 		sb.WriteString(fmt.Sprintf("│ Package      │ %-77s │\n", e.RpmPkg))
 		sb.WriteString(fmt.Sprintf("│ Repository   │ %-77s │\n", e.RpmRepo))
 		sb.WriteString(fmt.Sprintf("│ Version      │ %-77s │\n", e.RpmVer))
-		sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", join(filterActivePGVersionStrings(e.RpmPg), ", ")))
+		sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", strings.Join(filterActivePGVersionStrings(e.RpmPg), ", ")))
 		if len(e.RpmDeps) > 0 {
-			sb.WriteString(fmt.Sprintf("│ Dependency   │ %-77s │\n", truncate(join(e.RpmDeps, ", "), 77)))
+			sb.WriteString(fmt.Sprintf("│ Dependency   │ %-77s │\n", truncate(strings.Join(e.RpmDeps, ", "), 77)))
 		}
 		sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 	}
@@ -87,9 +87,9 @@ func (e *Extension) FormatInfo() string {
 		sb.WriteString(fmt.Sprintf("│ Package      │ %-77s │\n", e.DebPkg))
 		sb.WriteString(fmt.Sprintf("│ Repository   │ %-77s │\n", e.DebRepo))
 		sb.WriteString(fmt.Sprintf("│ Version      │ %-77s │\n", e.DebVer))
-		sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", join(filterActivePGVersionStrings(e.DebPg), ", ")))
+		sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", strings.Join(filterActivePGVersionStrings(e.DebPg), ", ")))
 		if len(e.DebDeps) > 0 {
-			sb.WriteString(fmt.Sprintf("│ Dependency   │ %-77s │\n", truncate(join(e.DebDeps, ", "), 77)))
+			sb.WriteString(fmt.Sprintf("│ Dependency   │ %-77s │\n", truncate(strings.Join(e.DebDeps, ", "), 77)))
 		}
 		sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 	}
@@ -137,10 +137,6 @@ func (e *Extension) FormatInfo() string {
 
 // Helper functions
 
-func join(strs []string, sep string) string {
-	return strings.Join(strs, sep)
-}
-
 func truncate(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
@@ -149,43 +145,6 @@ func truncate(s string, maxLen int) string {
 		return s[:maxLen]
 	}
 	return s[:maxLen-3] + "..."
-}
-
-func center(s string, width int) string {
-	if len(s) >= width {
-		return s[:width]
-	}
-	padding := width - len(s)
-	leftPad := padding / 2
-	rightPad := padding - leftPad
-	return strings.Repeat(" ", leftPad) + s + strings.Repeat(" ", rightPad)
-}
-
-func boolYesNo(b bool) string {
-	if b {
-		return "Yes"
-	}
-	return "No"
-}
-
-func relocStr(s string) string {
-	if s == "t" {
-		return "Yes"
-	}
-	if s == "f" {
-		return "No"
-	}
-	return "N/A"
-}
-
-func trustStr(s string) string {
-	if s == "t" {
-		return "Yes"
-	}
-	if s == "f" {
-		return "No"
-	}
-	return "N/A"
 }
 
 // GetExtraString returns a string value from the Extra map

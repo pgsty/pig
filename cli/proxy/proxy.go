@@ -1,4 +1,4 @@
-package build
+package proxy
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"pig/internal/config"
 	"pig/internal/utils"
-	"strconv"
 	"strings"
 	"time"
 
@@ -107,7 +106,7 @@ func parseRemoteTarget(remote string) (userID string, host string, port string, 
 	if host == "" {
 		return "", "", "", fmt.Errorf("invalid host:port format, host is empty")
 	}
-	if err := validatePort(port); err != nil {
+	if _, err := parseProxyPort(port); err != nil {
 		return "", "", "", err
 	}
 	return parts[0], host, port, nil
@@ -115,14 +114,14 @@ func parseRemoteTarget(remote string) (userID string, host string, port string, 
 
 func parseLocalListen(local string) (host string, port string, normalized string, err error) {
 	if local == "" {
-		local = "127.0.0.1:12345"
+		local = DefaultProxyListen
 	}
 
 	host, port, err = net.SplitHostPort(local)
 	if err != nil {
 		return "", "", "", fmt.Errorf("invalid local listen address, expected host:port")
 	}
-	if err := validatePort(port); err != nil {
+	if _, err := parseProxyPort(port); err != nil {
 		return "", "", "", err
 	}
 
@@ -134,14 +133,6 @@ func parseLocalListen(local string) (host string, port string, normalized string
 	}
 
 	return host, port, net.JoinHostPort(host, port), nil
-}
-
-func validatePort(port string) error {
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("invalid port (must be in range 1-65535)")
-	}
-	return nil
 }
 
 // InstallProxy installs Xray for the new explicit client/server workflow.

@@ -510,17 +510,9 @@ func CacheWithResult(dirPath, pkgPath string, repos []string) *output.Result {
 	startTime := time.Now()
 	dirPath, pkgPath, repos = cacheDefaults(dirPath, pkgPath, repos)
 
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  config.OSCode,
-		Arch:  config.OSArch,
-		Type:  config.OSType,
-		Major: config.OSMajor,
-	}
-
 	// Prepare data structure
 	data := &RepoCacheData{
-		OSEnv:          osEnv,
+		OSEnv:          currentOSEnv(),
 		SourceDir:      dirPath,
 		TargetPkg:      pkgPath,
 		RequestedRepos: append([]string(nil), repos...),

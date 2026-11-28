@@ -93,17 +93,9 @@ func bootWithResult(offlinePkg, targetDir string, configureLocal bool) *output.R
 	inputPkg := offlinePkg
 	offlinePkg, targetDir = bootDefaults(offlinePkg, targetDir)
 
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  config.OSCode,
-		Arch:  config.OSArch,
-		Type:  config.OSType,
-		Major: config.OSMajor,
-	}
-
 	// Prepare data structure
 	data := &RepoBootData{
-		OSEnv:     osEnv,
+		OSEnv:     currentOSEnv(),
 		SourcePkg: offlinePkg,
 		TargetDir: targetDir,
 	}

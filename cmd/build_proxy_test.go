@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"pig/cli/build"
+	"pig/cli/proxy"
 	"pig/internal/config"
 )
 
@@ -22,7 +22,7 @@ func TestBuildProxyRoleGrammarAndDefaults(t *testing.T) {
 		}
 	}
 	client := newBuildProxyClientCommand()
-	if f := client.Flags().Lookup("listen"); f == nil || f.DefValue != build.DefaultProxyListen {
+	if f := client.Flags().Lookup("listen"); f == nil || f.DefValue != proxy.DefaultProxyListen {
 		t.Fatal("client does not retain the 12345 default")
 	}
 	server := newBuildProxyServerCommand()

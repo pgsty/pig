@@ -131,7 +131,7 @@ func TestUbuntuRepoReleasePolicy(t *testing.T) {
 		t.Helper()
 		for _, r := range repos {
 			if r.Name == name && r.Description == desc && r.InferOS() == distro && slicesContains(r.Arch, arch) {
-				if compactIntArray(r.Releases) != compactIntArray(want) {
+				if formatIntSlice(r.Releases) != formatIntSlice(want) {
 					t.Fatalf("%s/%s/%s releases = %v, want %v", name, desc, arch, r.Releases, want)
 				}
 				return
@@ -173,7 +173,7 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 			if r.Name != name || r.Description != desc || r.InferOS() != distro || !slicesContains(r.Arch, arch) {
 				continue
 			}
-			if compactIntArray(r.Releases) != compactIntArray(wantReleases) {
+			if formatIntSlice(r.Releases) != formatIntSlice(wantReleases) {
 				t.Fatalf("%s/%s/%s/%s releases = %v, want %v", name, desc, distro, arch, r.Releases, wantReleases)
 			}
 			if wantURL != "" && r.BaseURL["default"] != wantURL {

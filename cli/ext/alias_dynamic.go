@@ -10,28 +10,7 @@ import (
 	"sync"
 )
 
-var (
-	categoryAliasSet = map[string]struct{}{
-		"time":  {},
-		"gis":   {},
-		"rag":   {},
-		"fts":   {},
-		"olap":  {},
-		"feat":  {},
-		"lang":  {},
-		"type":  {},
-		"util":  {},
-		"func":  {},
-		"admin": {},
-		"stat":  {},
-		"sec":   {},
-		"fdw":   {},
-		"sim":   {},
-		"etl":   {},
-	}
-
-	categoryAliasCache sync.Map // key -> []string
-)
+var categoryAliasCache sync.Map // key -> []string
 
 type categoryAliasSpec struct {
 	category string
@@ -89,7 +68,7 @@ func resolveCategoryAliasPackages(alias string, targetPgVer int) ([]string, bool
 func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, ok bool) {
 	if strings.HasPrefix(alias, "pgsql-") {
 		category := strings.TrimPrefix(alias, "pgsql-")
-		if _, exists := categoryAliasSet[category]; !exists {
+		if _, exists := CategoryMap[category]; !exists {
 			return categoryAliasSpec{}, false
 		}
 		if targetPgVer == 0 {
@@ -119,7 +98,7 @@ func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, 
 	}
 
 	category := parts[1]
-	if _, exists := categoryAliasSet[category]; !exists {
+	if _, exists := CategoryMap[category]; !exists {
 		return categoryAliasSpec{}, false
 	}
 

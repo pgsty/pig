@@ -44,7 +44,7 @@ func BuildExtension(pkg string, pgVersions string, noDebug bool) error {
 	if err != nil {
 		return err
 	}
-	extension, err := resolveExtension(pkg)
+	extension, err := ResolvePackage(pkg)
 	if err != nil || shouldUseMakeForKernelPackage(pkg, extension) {
 		return BuildMake(resolveMakeBuildTarget(pkg, extension), pgVersions, noDebug)
 	}
@@ -188,18 +188,4 @@ func BuildMake(pkg string, pgVersions string, noDebug bool) error {
 
 	logrus.Infof("[MAKE] PASS Build completed successfully (%.1fs)", duration.Seconds())
 	return nil
-}
-
-// Helper functions (now mostly moved to builder.go)
-
-func resolveExtension(pkg string) (*ext.Extension, error) {
-	// Try by name first
-	if e, found := ext.Catalog.ExtNameMap[pkg]; found {
-		return e, nil
-	}
-	// Try by package name
-	if e, found := ext.Catalog.ExtPkgMap[pkg]; found {
-		return e, nil
-	}
-	return nil, fmt.Errorf("extension not found: %s", pkg)
 }

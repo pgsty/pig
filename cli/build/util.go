@@ -12,10 +12,13 @@ import (
 // ResolvePackage resolves user input to standard extension package
 // Handles various input formats: extension name, package name, aliases
 func ResolvePackage(input string) (*ext.Extension, error) {
+	input = strings.TrimSpace(input)
 	if input == "" {
 		return nil, fmt.Errorf("empty package name")
 	}
-	input = strings.TrimSpace(input)
+	if ext.Catalog == nil {
+		return nil, fmt.Errorf("extension catalog is not initialized")
+	}
 	if e, ok := ext.Catalog.ExtNameMap[input]; ok {
 		return e, nil
 	}

@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -52,10 +53,11 @@ type ExtensionBuilder struct {
 	SpecPath string // Path to spec/control file
 
 	// Logging
-	LogDir    string   // Log directory path
-	LogPath   string   // Full log path
-	LogFile   *os.File // Log file handle
-	LogAppend bool     // Append to existing log
+	LogDir    string     // Log directory path
+	LogPath   string     // Full log path
+	LogFile   *os.File   // Log file handle
+	LogAppend bool       // Append to existing log
+	logMu     sync.Mutex // Guards concurrent LogFile writes from stdout/stderr readers
 
 	// Build tracking
 	Builds      map[int]*BuildTask // Build tasks per PG version
@@ -135,7 +137,7 @@ func appendEnvironmentOption(options, option string) string {
 
 // NewExtensionBuilder creates a new ExtensionBuilder instance
 func NewExtensionBuilder(packageName string) (*ExtensionBuilder, error) {
-	extension, err := resolveExtension(packageName)
+	extension, err := ResolvePackage(packageName)
 	if err != nil {
 		logrus.Debugf("package %s not found in extension catalog", packageName)
 	}
@@ -497,9 +499,12 @@ func (b *ExtensionBuilder) initLogger() error {
 
 // closeLogger closes the log file
 func (b *ExtensionBuilder) closeLogger() {
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
 	if b.LogFile != nil {
 		_ = b.LogFile.Sync() // Flush buffer to disk
 		_ = b.LogFile.Close()
+		b.LogFile = nil
 	}
 }
 
@@ -566,14 +571,25 @@ func (b *ExtensionBuilder) buildPath(pgVer int) string {
 	return strings.Join(finalPaths, ":")
 }
 
-// writeLog writes lines to the log file
+// writeLog writes lines to the log file safely across concurrent stdout/stderr readers.
 func (b *ExtensionBuilder) writeLog(lines ...string) {
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
 	if b.LogFile == nil {
 		return
 	}
 	for _, line := range lines {
 		fmt.Fprintln(b.LogFile, line)
 	}
+}
+
+// printProgress writes transient progress output to stdout only in text mode so
+// structured JSON/YAML stdout streams are never corrupted by ANSI escape codes.
+func (b *ExtensionBuilder) printProgress(format string, args ...any) {
+	if config.IsStructuredOutput() {
+		return
+	}
+	fmt.Printf(format, args...)
 }
 
 // writeTaskHeader writes task metadata header to log
@@ -600,9 +616,11 @@ func (b *ExtensionBuilder) writeTaskFooter(task *BuildTask) {
 	b.writeLog(strings.Repeat("=", b.HeaderWidth), "")
 
 	// Flush to disk immediately after task completion
+	b.logMu.Lock()
 	if b.LogFile != nil {
 		_ = b.LogFile.Sync()
 	}
+	b.logMu.Unlock()
 }
 
 // formatPGVersions formats PG versions for display
@@ -617,7 +635,7 @@ func (b *ExtensionBuilder) formatPGVersions() string {
 // buildForPGVersion builds for a specific PG version
 func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	// Display progress
-	fmt.Printf("[PG%d]  Building %s...", pgVer, b.Extension.Name)
+	b.printProgress("[PG%d]  Building %s...", pgVer, b.Extension.Name)
 
 	// Initialize build task
 	beginTime := time.Now()
@@ -645,7 +663,7 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	default:
 		task.Error = fmt.Sprintf("unsupported OS type: %s", b.OSType)
 		task.EndTime = time.Now()
-		fmt.Print("\r\033[K") // Clear progress line
+		b.printProgress("\r\033[K") // Clear progress line
 		logrus.Errorf("[PG%d]  FAIL %s", pgVer, task.Error)
 		return
 	}
@@ -675,7 +693,7 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	b.writeTaskFooter(task)
 
 	// Clear progress line and display result
-	fmt.Print("\r\033[K")
+	b.printProgress("\r\033[K")
 	if task.Success {
 		logrus.Infof("[PG%d] [PASS] %s", pgVer, task.Artifact)
 	} else {
@@ -686,7 +704,7 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 // buildForAll builds all PG versions at once (Debian/Ubuntu)
 func (b *ExtensionBuilder) buildForAll() {
 	// Display progress
-	fmt.Printf("[ALL]  Building %s for all PG versions...", b.Extension.Name)
+	b.printProgress("[ALL]  Building %s for all PG versions...", b.Extension.Name)
 
 	// Initialize build task (use pgVer=0 as special marker for "all versions")
 	beginTime := time.Now()
@@ -757,7 +775,7 @@ func (b *ExtensionBuilder) buildForAll() {
 	b.writeTaskFooter(task)
 
 	// Clear progress line and display result
-	fmt.Print("\r\033[K")
+	b.printProgress("\r\033[K")
 	if task.Success {
 		if task.Artifact != "" {
 			logrus.Infof("[ALL] [PASS] Built packages:")
@@ -893,10 +911,10 @@ func (b *ExtensionBuilder) processCommandOutput(stdout, stderr io.Reader, pgVer 
 
 			// Display progress
 			if pgVer > 0 {
-				fmt.Printf("\r\033[K[PG%d]  %s", pgVer, truncateLine(line, 60))
+				b.printProgress("\r\033[K[PG%d]  %s", pgVer, truncateLine(line, 60))
 			} else if pgVer == 0 && b.OSType == config.DistroDEB {
 				// Debian all-versions build
-				fmt.Printf("\r\033[K[ALL]  %s", truncateLine(line, 60))
+				b.printProgress("\r\033[K[ALL]  %s", truncateLine(line, 60))
 			}
 		}
 		doneChan <- true

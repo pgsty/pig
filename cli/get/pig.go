@@ -71,12 +71,12 @@ func UpdatePig(pigVer, region string) error {
 	default:
 		return fmt.Errorf("unsupported platform: %s (%s)", config.OSVendor, config.OSType)
 	}
-	downloadTo = fmt.Sprintf("/tmp/%s", filename)
-
-	logrus.Infof("wipe destination file %s", downloadTo)
-	if err := utils.DelFile(downloadTo); err != nil {
-		return fmt.Errorf("failed to wipe destination file: %v", err)
+	tmpDir, err := os.MkdirTemp("", "pig-update-*")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary download directory: %w", err)
 	}
+	defer os.RemoveAll(tmpDir)
+	downloadTo = filepath.Join(tmpDir, filename)
 
 	logrus.Infof("downloading pig %s package from %s to %s", config.OSType, packageURL, downloadTo)
 	if err := utils.DownloadFile(packageURL, downloadTo); err != nil {
@@ -199,9 +199,10 @@ func fetchLatestPigVersion(latestURL string) (string, error) {
 	return version, nil
 }
 
+var pigVersionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
+
 func ValidVersion(version string) bool {
-	re := regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
-	return re.MatchString(version)
+	return pigVersionPattern.MatchString(version)
 }
 
 func PrintInstallMethod() {
