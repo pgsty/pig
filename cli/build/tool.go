@@ -2,8 +2,8 @@ package build
 
 import (
 	"fmt"
-	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 
@@ -47,7 +47,7 @@ var buildTools = map[string][]string{
 }
 
 func postgresELBuildPackages() []string {
-	versions := ext.PostgresActiveMajorVersionsAscForOS(config.OSCode)
+	versions := pgver.ActiveAscForOS(config.OSCode)
 	packages := make([]string, 0, len(versions)*2)
 	for _, version := range versions {
 		packages = append(packages,
@@ -59,19 +59,19 @@ func postgresELBuildPackages() []string {
 }
 
 func postgresBetaBuildPackages() []string {
-	if !ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) || !ext.SupportsOSPG(config.OSCode, ext.PostgresBetaMajorVersion) {
+	if !pgver.IsBeta(pgver.BetaMajor) || !pgver.SupportsOS(config.OSCode, pgver.BetaMajor) {
 		return nil
 	}
 	switch config.OSType {
 	case config.DistroEL:
 		return []string{
-			fmt.Sprintf("postgresql%d-devel", ext.PostgresBetaMajorVersion),
-			fmt.Sprintf("postgresql%d-server", ext.PostgresBetaMajorVersion),
+			fmt.Sprintf("postgresql%d-devel", pgver.BetaMajor),
+			fmt.Sprintf("postgresql%d-server", pgver.BetaMajor),
 		}
 	case config.DistroDEB:
 		return []string{
-			fmt.Sprintf("postgresql-%d", ext.PostgresBetaMajorVersion),
-			fmt.Sprintf("postgresql-server-dev-%d", ext.PostgresBetaMajorVersion),
+			fmt.Sprintf("postgresql-%d", pgver.BetaMajor),
+			fmt.Sprintf("postgresql-server-dev-%d", pgver.BetaMajor),
 		}
 	default:
 		return nil
@@ -104,7 +104,7 @@ func buildToolInstallCommand(mode string, includeBeta bool) ([]string, error) {
 		tools = filteredTools
 	}
 
-	pkgMgr := ext.PackageManagerCmd()
+	pkgMgr := config.PackageManagerCmd()
 	switch config.OSType {
 	case config.DistroEL, config.DistroDEB:
 		if pkgMgr == "" {

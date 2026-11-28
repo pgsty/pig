@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"sort"
 	"strings"
@@ -334,7 +335,7 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 		for k, v := range pkgMapTmpl {
 			pkgMap[k] = v
 		}
-		for _, ver := range PostgresKnownMajorVersions() {
+		for _, ver := range pgver.KnownMajors() {
 			for k, v := range pkgMapTmpl {
 				key := strings.Replace(k, "pgsql", fmt.Sprintf("pg%d", ver), 1)
 				value := strings.Replace(v, "$v", fmt.Sprintf("%d", ver), -1)
@@ -414,7 +415,7 @@ func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
 		for k, v := range pkgMapTmpl {
 			pkgMap[k] = v
 		}
-		for _, ver := range PostgresKnownMajorVersions() {
+		for _, ver := range pgver.KnownMajors() {
 			for k, v := range pkgMapTmpl {
 				key := strings.Replace(k, "pgsql", fmt.Sprintf("pg%d", ver), 1)
 				value := strings.Replace(v, "$v", fmt.Sprintf("%d", ver), -1)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"sort"
 	"strconv"
 	"strings"
@@ -205,7 +206,7 @@ func detectInstalledPGVersionsInDir(baseDir string) []int {
 		if err != nil {
 			continue
 		}
-		if !ext.IsInstallablePGMajorForOS(config.OSCode, v) {
+		if !pgver.IsInstallableForOS(config.OSCode, v) {
 			continue
 		}
 		if _, ok := seen[v]; ok {

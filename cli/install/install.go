@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 
@@ -47,15 +48,15 @@ func InstallPackagesWithOptions(pgVer int, names []string, opts PackageOptions) 
 		return fmt.Errorf("no package names provided")
 	}
 	if pgVer == 0 {
-		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", ext.PostgresDefaultMajorVersion)
-		pgVer = ext.PostgresDefaultMajorVersion
+		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", pgver.DefaultMajor)
+		pgVer = pgver.DefaultMajor
 	}
 
 	if config.OSType == config.DistroMAC {
 		logrus.Warnf("macOS brew installation is not supported yet")
 		return fmt.Errorf("macOS brew installation is not supported yet")
 	}
-	manager := ext.PackageManagerCmd()
+	manager := config.PackageManagerCmd()
 	if manager == "" {
 		return fmt.Errorf("unsupported OS type: %s", config.OSType)
 	}

@@ -13,10 +13,10 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"pig/cli/ext"
 	"pig/cli/get"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"pig/inventory"
 	"regexp"
@@ -450,7 +450,7 @@ func configureSuccessMessage(home, outputPath string) string {
 }
 
 func configureBetaWarning(home, mode string, pgVersion int) string {
-	if !ext.IsBetaPGMajor(pgVersion) {
+	if !pgver.IsBeta(pgVersion) {
 		return ""
 	}
 	betaMode := fmt.Sprintf("pg%d", pgVersion)
@@ -468,11 +468,11 @@ func configureOSPGWarning(pgVersion int) string {
 		return ""
 	}
 	osCode := strings.TrimSpace(config.OSCode)
-	if osCode == "" || ext.SupportsOSPG(osCode, pgVersion) {
+	if osCode == "" || pgver.SupportsOS(osCode, pgVersion) {
 		return ""
 	}
 	return fmt.Sprintf("PostgreSQL %d packages are not available on local OS %s (supported: %s); ignore this warning if configuring remote targets on another OS",
-		pgVersion, osCode, ext.PostgresInstallableVersionStringForOS(osCode))
+		pgVersion, osCode, pgver.InstallableStringForOS(osCode))
 }
 
 func configureCPUCount(requested int) int {
@@ -580,8 +580,8 @@ func validatePGVersion(ver string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid pg major version: %s", ver)
 	}
-	if !ext.IsInstallablePGMajor(v) {
-		return 0, fmt.Errorf("invalid pg major version: %s (valid: %s)", ver, ext.PostgresInstallableVersionString())
+	if !pgver.IsInstallable(v) {
+		return 0, fmt.Errorf("invalid pg major version: %s (valid: %s)", ver, pgver.InstallableString())
 	}
 	return v, nil
 }
@@ -1490,7 +1490,7 @@ func applyTemplatePGVersion(mutation *inventory.Mutation, globals *inventory.Map
 
 	// Beta majors beyond the stable window ship from the PGDG testing repos.
 	// Only all.vars module lists are changed; group/host overrides remain intact.
-	if ext.IsBetaPGMajor(effectiveVersion) {
+	if pgver.IsBeta(effectiveVersion) {
 		enabled, err := enableBetaRepoModules(mutation)
 		if err != nil {
 			return 0, nil, err

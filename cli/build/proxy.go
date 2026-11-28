@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
-	"pig/cli/ext"
+	"pig/internal/config"
 	"pig/internal/utils"
 	"strconv"
 	"strings"
@@ -155,7 +155,7 @@ func installLegacyProxy() error {
 		return nil
 	}
 
-	manager := ext.PackageManagerCmd()
+	manager := config.PackageManagerCmd()
 	command, err := proxyInstallCommand(manager)
 	if err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 	"time"
@@ -26,8 +27,8 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	}
 
 	if pgVer == 0 {
-		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", PostgresDefaultMajorVersion)
-		pgVer = PostgresDefaultMajorVersion
+		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", pgver.DefaultMajor)
+		pgVer = pgver.DefaultMajor
 	}
 
 	if importPath == "" {
@@ -182,11 +183,8 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 // DownloadRPM downloads RPM packages and dependencies with dnf (repotrack on EL7).
 func DownloadRPM(pkgNames []string, workDir string) ([]string, error) {
 	osarch := config.OSArch
-	switch osarch {
-	case "x86_64", "amd64":
-		osarch = "x86_64,noarch"
-	case "aarch64", "arm64":
-		osarch = "aarch64,noarch"
+	if rpmArch, ok := config.RPMArch(osarch); ok {
+		osarch = rpmArch + ",noarch"
 	}
 
 	downloadCmds := []string{"dnf", "download", "--resolve", "--alldeps", "--arch", osarch}

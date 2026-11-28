@@ -266,11 +266,8 @@ func printFinalPackageInfo(pkgPath string) error {
 	logrus.Infof("offline package md5  : %s", checksum)
 
 	osarch := config.OSArch
-	switch config.OSArch {
-	case "amd64":
-		osarch = "x86_64"
-	case "arm64":
-		osarch = "aarch64"
+	if rpmArch, ok := config.RPMArch(config.OSArch); ok {
+		osarch = rpmArch
 	}
 	inferName := fmt.Sprintf("pigsty-pkg-v%s.%s.%s.tgz", config.PigstyVersion, config.OSCode, osarch)
 	logrus.Infof("offline package arch : %s", osarch)

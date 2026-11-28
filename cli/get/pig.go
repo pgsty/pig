@@ -54,13 +54,8 @@ func UpdatePig(pigVer, region string) error {
 	var filename, packageURL, downloadTo string
 	switch config.OSType {
 	case config.DistroEL:
-		osarch := config.OSArch
-		switch osarch {
-		case "amd64", "x86_64":
-			osarch = "x86_64"
-		case "arm64", "aarch64":
-			osarch = "aarch64"
-		default:
+		osarch, ok := config.RPMArch(config.OSArch)
+		if !ok {
 			return fmt.Errorf("unsupported arch: %s on %s %s", config.OSArch, config.OSType, config.OSCode)
 		}
 		logrus.Debugf("osarch=%s, pig=%s", osarch, pigVer)

@@ -2,13 +2,12 @@ package build
 
 import (
 	"fmt"
+	"pig/internal/config"
+	"pig/internal/pgver"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"pig/cli/ext"
-	"pig/internal/config"
 )
 
 func withBuildToolTestEnv(t *testing.T, osType, osVersion, osCode string, activePG []int) func() {
@@ -17,20 +16,20 @@ func withBuildToolTestEnv(t *testing.T, osType, osVersion, osCode string, active
 	oldOSType := config.OSType
 	oldOSVersion := config.OSVersion
 	oldOSCode := config.OSCode
-	oldActivePG := ext.PostgresActiveMajorVersions
-	oldBeta := ext.PostgresBetaMajorVersion
+	oldActivePG := pgver.ActiveMajors
+	oldBeta := pgver.BetaMajor
 
 	config.OSType = osType
 	config.OSVersion = osVersion
 	config.OSCode = osCode
-	ext.PostgresActiveMajorVersions = append([]int(nil), activePG...)
+	pgver.ActiveMajors = append([]int(nil), activePG...)
 
 	return func() {
 		config.OSType = oldOSType
 		config.OSVersion = oldOSVersion
 		config.OSCode = oldOSCode
-		ext.PostgresActiveMajorVersions = oldActivePG
-		ext.PostgresBetaMajorVersion = oldBeta
+		pgver.ActiveMajors = oldActivePG
+		pgver.BetaMajor = oldBeta
 	}
 }
 
@@ -158,8 +157,8 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 	}
 
 	for _, pkg := range []string{
-		fmt.Sprintf("postgresql%d-devel", ext.PostgresBetaMajorVersion),
-		fmt.Sprintf("postgresql%d-server", ext.PostgresBetaMajorVersion),
+		fmt.Sprintf("postgresql%d-devel", pgver.BetaMajor),
+		fmt.Sprintf("postgresql%d-server", pgver.BetaMajor),
 	} {
 		if !slices.Contains(got, pkg) {
 			t.Fatalf("beta command missing %s:\n%v", pkg, got)
@@ -167,7 +166,7 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 	}
 
 	// When no beta major is active (PostgresBetaMajorVersion=0), --beta is a no-op.
-	ext.PostgresBetaMajorVersion = 0
+	pgver.BetaMajor = 0
 	noBetaGot, err := buildToolInstallCommand("", true)
 	if err != nil {
 		t.Fatalf("buildToolInstallCommand(no-active-beta) returned error: %v", err)
@@ -175,7 +174,7 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 	if slices.Contains(noBetaGot, "postgresql0-devel") {
 		t.Fatalf("inactive beta must not emit postgresql0 packages: %v", noBetaGot)
 	}
-	ext.PostgresBetaMajorVersion = 20
+	pgver.BetaMajor = 20
 
 	// EL 8 must not request beta PG 20+ packages.
 	config.OSCode = "el8"
@@ -192,7 +191,7 @@ func TestBuildToolInstallCommandBetaAddsInstallableBetaPackages(t *testing.T) {
 func TestBuildToolInstallCommandBetaAddsDebianBetaPackages(t *testing.T) {
 	cleanup := withBuildToolTestEnv(t, config.DistroDEB, "12", "d12", []int{19, 18, 17, 16, 15})
 	defer cleanup()
-	ext.PostgresBetaMajorVersion = 20
+	pgver.BetaMajor = 20
 
 	got, err := buildToolInstallCommand("", true)
 	if err != nil {
@@ -200,8 +199,8 @@ func TestBuildToolInstallCommandBetaAddsDebianBetaPackages(t *testing.T) {
 	}
 
 	for _, pkg := range []string{
-		fmt.Sprintf("postgresql-%d", ext.PostgresBetaMajorVersion),
-		fmt.Sprintf("postgresql-server-dev-%d", ext.PostgresBetaMajorVersion),
+		fmt.Sprintf("postgresql-%d", pgver.BetaMajor),
+		fmt.Sprintf("postgresql-server-dev-%d", pgver.BetaMajor),
 	} {
 		if !slices.Contains(got, pkg) {
 			t.Fatalf("debian beta command missing %s:\n%v", pkg, got)

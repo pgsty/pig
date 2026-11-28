@@ -8,6 +8,7 @@ import (
 	stycli "pig/cli/sty"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 
@@ -79,9 +80,9 @@ and controller-side Grafana dashboards.
 }
 
 func styConfigureVersionSummary() string {
-	active := strings.Join(ext.PostgresActiveVersionStrings(), "|")
-	if ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) {
-		return fmt.Sprintf("%s (beta: %d)", active, ext.PostgresBetaMajorVersion)
+	active := strings.Join(pgver.ActiveStrings(), "|")
+	if pgver.IsBeta(pgver.BetaMajor) {
+		return fmt.Sprintf("%s (beta: %d)", active, pgver.BetaMajor)
 	}
 	return active
 }

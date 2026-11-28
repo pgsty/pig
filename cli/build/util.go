@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"strconv"
 	"strings"
 )
@@ -45,11 +46,11 @@ func parsePgVersions(pgVersions string) ([]int, error) {
 		}
 
 		// Validate installable PostgreSQL major versions, including beta targets.
-		if !ext.IsInstallablePGMajor(ver) {
-			return nil, fmt.Errorf("PG version %d is not supported (valid: %s)", ver, ext.PostgresInstallableVersionStringForOS(config.OSCode))
+		if !pgver.IsInstallable(ver) {
+			return nil, fmt.Errorf("PG version %d is not supported (valid: %s)", ver, pgver.InstallableStringForOS(config.OSCode))
 		}
-		if config.OSType != config.DistroMAC && !ext.SupportsOSPG(config.OSCode, ver) {
-			return nil, fmt.Errorf("PG version %d is not supported on %s (valid: %s)", ver, config.OSCode, ext.PostgresInstallableVersionStringForOS(config.OSCode))
+		if config.OSType != config.DistroMAC && !pgver.SupportsOS(config.OSCode, ver) {
+			return nil, fmt.Errorf("PG version %d is not supported on %s (valid: %s)", ver, config.OSCode, pgver.InstallableStringForOS(config.OSCode))
 		}
 
 		if !seen[ver] {
@@ -62,14 +63,10 @@ func parsePgVersions(pgVersions string) ([]int, error) {
 
 // getElArch returns the system architecture alias used by EL
 func getElArch() string {
-	switch strings.ToLower(config.OSArch) {
-	case "amd64", "x86_64", "x64":
-		return "x86_64"
-	case "arm64", "aarch64", "armv8":
-		return "aarch64"
-	default:
-		return "x86_64" // default
+	if rpmArch, ok := config.RPMArch(config.OSArch); ok {
+		return rpmArch
 	}
+	return "x86_64"
 }
 
 // truncateLine truncates a line to specified length

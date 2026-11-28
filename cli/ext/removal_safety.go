@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,7 +113,7 @@ func protectedPackageMajor(pkg, pattern string) (int, bool) {
 }
 
 func removalAliasTarget(alias string, pgVer int) (string, int) {
-	for _, major := range PostgresKnownMajorVersions() {
+	for _, major := range pgver.KnownMajors() {
 		prefix := fmt.Sprintf("pg%d", major)
 		if alias == prefix || strings.HasPrefix(alias, prefix+"-") {
 			return "pgsql" + strings.TrimPrefix(alias, prefix), major

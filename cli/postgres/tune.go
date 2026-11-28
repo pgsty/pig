@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"pig/cli/ext"
+	"pig/internal/pgver"
 	"runtime"
 	"strconv"
 	"strings"
@@ -287,8 +287,8 @@ func resolvePgVersion(cfg *Config) int {
 	if err == nil && pg != nil {
 		return pg.MajorVersion
 	}
-	logrus.Warnf("cannot detect PG version, assuming %d", ext.PostgresDefaultMajorVersion)
-	return ext.PostgresDefaultMajorVersion
+	logrus.Warnf("cannot detect PG version, assuming %d", pgver.DefaultMajor)
+	return pgver.DefaultMajor
 }
 
 // ============================================================================

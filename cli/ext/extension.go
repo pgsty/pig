@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"sort"
 	"strconv"
@@ -98,7 +99,7 @@ func filterActivePGVersionStrings(pgVers []string) []string {
 			continue
 		}
 		verInt, err := strconv.Atoi(ver)
-		if err != nil || !IsActivePGMajor(verInt) || seen[verInt] {
+		if err != nil || !pgver.IsActive(verInt) || seen[verInt] {
 			continue
 		}
 		filtered = append(filtered, strconv.Itoa(verInt))
@@ -143,7 +144,7 @@ func (e *Extension) Availability(distroCode string) string {
 
 	filtered := make([]string, 0, len(vers))
 	for _, v := range vers {
-		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && SupportsOSPG(distroCode, verInt) {
+		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pgver.SupportsOS(distroCode, verInt) {
 			filtered = append(filtered, strconv.Itoa(verInt))
 		}
 	}
@@ -503,7 +504,7 @@ func (e *Extension) Available(pgVer int) bool {
 	// catalogs without a matrix retain the RPM/DEB metadata fallback below.
 	if validOSCodes[config.OSCode] && config.OSType != config.DistroMAC {
 		if matrix := lead.GetPkgMatrix(); matrix != nil {
-			if IsLegacyPGMajor(pgVer) && len(matrix.FilterByPG(pgVer)) == 0 {
+			if pgver.IsLegacy(pgVer) && len(matrix.FilterByPG(pgVer)) == 0 {
 				return e.AvailableByMetadata(pgVer)
 			}
 			return matrix.IsAvailable(config.OSCode, normalizeMatrixArch(config.OSArch), pgVer)
@@ -521,7 +522,7 @@ func (e *Extension) AvailableByMetadata(pgVer int) bool {
 	if e == nil {
 		return false
 	}
-	if config.OSType != config.DistroMAC && !SupportsOSPG(config.OSCode, pgVer) {
+	if config.OSType != config.DistroMAC && !pgver.SupportsOS(config.OSCode, pgVer) {
 		return false
 	}
 	verStr := strconv.Itoa(pgVer)

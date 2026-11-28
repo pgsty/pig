@@ -12,15 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"pig/internal/config"
+	"pig/internal/output"
+	"pig/internal/utils"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-
-	"pig/cli/ext"
-	"pig/internal/output"
-	"pig/internal/utils"
 
 	"github.com/sirupsen/logrus"
 )
@@ -108,7 +107,7 @@ func installXray() error {
 		if os.Geteuid() != 0 {
 			return fmt.Errorf("xray installation requires root; run with sudo")
 		}
-		manager := ext.PackageManagerCmd()
+		manager := config.PackageManagerCmd()
 		if manager != "dnf" && manager != "yum" && manager != "apt-get" {
 			return fmt.Errorf("configure an apt or yum repository providing xray first")
 		}

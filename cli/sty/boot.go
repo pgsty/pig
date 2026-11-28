@@ -12,14 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-
-	"pig/cli/ext"
 	"pig/cli/install"
 	"pig/cli/repo"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
+	"strings"
 )
 
 const BootResultKind = "pig.sty.boot/v2"
@@ -272,7 +270,7 @@ func retryBootstrapLocale(ctx context.Context, data *BootData) {
 // path so an explicit or committed local repository is never ignored.
 func bootstrapAnsible(opts NativeBootstrapOptions, data *BootData, pkg string, hasLocalRepo bool) *output.Result {
 	overwrite := !opts.Keep
-	manager := ext.PackageManagerCmd()
+	manager := config.PackageManagerCmd()
 	if manager == "" {
 		return output.Fail(output.CodeStyBootstrapResourceMissing, "native bootstrap supports dnf, yum on EL7, and apt-get").WithData(data)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"pig/cli/ext"
 	"pig/cli/install"
+	"pig/internal/pgver"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -98,7 +99,7 @@ func installProbeVersion() (int, error) {
 	return probePostgresMajorVersion(pgMajorProbeOptions{
 		Version:        installPgVer,
 		PGConfig:       installPgConfig,
-		DefaultVersion: ext.PostgresDefaultMajorVersion,
+		DefaultVersion: pgver.DefaultMajor,
 		BothSetError: func() error {
 			return fmt.Errorf("both pg version and pg_config path are specified, please specify only one")
 		},

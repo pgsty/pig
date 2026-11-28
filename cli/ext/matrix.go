@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,7 +176,7 @@ func (m PkgMatrix) FilterByPG(pg int) PkgMatrix {
 
 // FilterActivePG returns entries within the active PostgreSQL major support window.
 func (m PkgMatrix) FilterActivePG() PkgMatrix {
-	return m.filter(func(e *PkgMatrixEntry) bool { return IsActivePGMajor(e.PG) })
+	return m.filter(func(e *PkgMatrixEntry) bool { return pgver.IsActive(e.PG) })
 }
 
 // FilterAvailable returns entries with Available state
@@ -236,7 +237,7 @@ func (m PkgMatrix) PGList() []int {
 	}
 	seen := make(map[int]bool)
 	for _, e := range m {
-		if e != nil && IsActivePGMajor(e.PG) {
+		if e != nil && pgver.IsActive(e.PG) {
 			seen[e.PG] = true
 		}
 	}
@@ -294,9 +295,9 @@ func compareVersions(v1, v2 string) int {
 ********************/
 
 func osFullName(os, arch string) string {
-	archName := "x86_64"
-	if arch == "arm64" {
-		archName = "aarch64"
+	archName, ok := config.RPMArch(arch)
+	if !ok {
+		archName = "x86_64"
 	}
 	return os + "." + archName
 }

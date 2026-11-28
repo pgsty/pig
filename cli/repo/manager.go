@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"pig/cli/get"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -213,7 +215,12 @@ func (m *Manager) addDefaultModules() {
 	switch m.OsType {
 	case config.DistroEL:
 		m.Module["pigsty"] = m.availableRepos("pigsty-infra", "pigsty-pgsql")
-		m.Module["pgdg"] = m.availableRepos("pgdg-common", "pgdg19", "pgdg18", "pgdg17", "pgdg16", "pgdg15")
+		pgdgCandidates := make([]string, 0, len(pgver.ActiveMajors)+1)
+		pgdgCandidates = append(pgdgCandidates, "pgdg-common")
+		for _, v := range pgver.ActiveMajors {
+			pgdgCandidates = append(pgdgCandidates, "pgdg"+strconv.Itoa(v))
+		}
+		m.Module["pgdg"] = m.availableRepos(pgdgCandidates...)
 		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgdg"], m.Module["node"])
 	case config.DistroDEB:
 		m.Module["pigsty"] = m.availableRepos("pigsty-infra", "pigsty-pgsql")

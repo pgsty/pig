@@ -36,8 +36,8 @@ var (
 	OSVersionFull         string // 9.6 / 22.04 / 12 from VERSION_ID
 	OSVersionCode         string // OS full version string
 	CurrentUser           string // current user
-	NodeHostname          string // hostname from /etc/hostname
-	NodeCPUCount          int    // cpu count from /proc/cpuinfo
+	NodeHostname          string // hostname from os.Hostname()
+	NodeCPUCount          int    // cpu count from runtime.NumCPU()
 )
 
 const (
@@ -114,10 +114,66 @@ var ValidOutputFormats = []string{OUTPUT_TEXT, OUTPUT_YAML, OUTPUT_JSON, OUTPUT_
 // OutputFormat is the global output format setting (default: text)
 var OutputFormat = OUTPUT_TEXT
 
+// NormalizeOutputFormat normalizes and validates a CLI output format string.
+func NormalizeOutputFormat(format string) (string, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(format))
+	for _, valid := range ValidOutputFormats {
+		if normalized == valid {
+			return normalized, true
+		}
+	}
+	return normalized, false
+}
+
+// IsStructuredFormat reports whether format is a machine-readable output mode.
+func IsStructuredFormat(format string) bool {
+	return format == OUTPUT_YAML || format == OUTPUT_JSON || format == OUTPUT_JSON_PRETTY
+}
+
 // IsStructuredOutput returns true if the current output format is structured (YAML/JSON)
 // rather than plain text. Useful for suppressing progress output in structured mode.
 func IsStructuredOutput() bool {
-	return OutputFormat == OUTPUT_YAML || OutputFormat == OUTPUT_JSON || OutputFormat == OUTPUT_JSON_PRETTY
+	return IsStructuredFormat(OutputFormat)
+}
+
+// NormalizeArch maps common architecture aliases to canonical Go/DEB names ("amd64" or "arm64").
+func NormalizeArch(arch string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "amd64", "x86_64", "x64":
+		return "amd64", true
+	case "arm64", "aarch64", "arm64v8", "armv8":
+		return "arm64", true
+	default:
+		return "", false
+	}
+}
+
+// RPMArch maps common architecture aliases to RPM names ("x86_64" or "aarch64").
+// Unknown inputs are returned lowercased and trimmed with ok=false.
+func RPMArch(arch string) (string, bool) {
+	norm, ok := NormalizeArch(arch)
+	if !ok {
+		return strings.ToLower(strings.TrimSpace(arch)), false
+	}
+	if norm == "arm64" {
+		return "aarch64", true
+	}
+	return "x86_64", true
+}
+
+// PackageManagerCmd returns the canonical package manager binary for the current OS.
+func PackageManagerCmd() string {
+	switch OSType {
+	case DistroEL:
+		if OSVersion == "7" || OSMajor == 7 {
+			return "yum"
+		}
+		return "dnf"
+	case DistroDEB:
+		return "apt-get"
+	default:
+		return ""
+	}
 }
 
 // Build information. Populated at build-time via ldflags.
@@ -304,19 +360,44 @@ func validatePigstyHome(pigstyHomePath string) bool {
 	return false
 }
 
-func expandHomePath(value string) string {
+// ExpandHomePath expands a leading "~" or "~/" using HomeDir (falling back to
+// os.UserHomeDir if HomeDir is unset). Errors resolving home leave value unchanged.
+func ExpandHomePath(value string) string {
+	expanded, err := ExpandHomePathE(value)
+	if err != nil {
+		return strings.TrimSpace(value)
+	}
+	return expanded
+}
+
+// ExpandHomePathE expands a leading "~" or "~/" using HomeDir (falling back to
+// os.UserHomeDir if HomeDir is unset), returning any error from home resolution.
+func ExpandHomePathE(value string) (string, error) {
 	value = strings.TrimSpace(value)
+	sepPrefix := "~" + string(os.PathSeparator)
+	if value != "~" && !strings.HasPrefix(value, "~/") && !strings.HasPrefix(value, sepPrefix) {
+		return value, nil
+	}
+	home := HomeDir
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+	}
 	if value == "~" {
-		return HomeDir
+		return home, nil
 	}
-	if strings.HasPrefix(value, "~/") {
-		return filepath.Join(HomeDir, strings.TrimPrefix(value, "~/"))
+	rest := strings.TrimPrefix(value, "~/")
+	if rest == value {
+		rest = strings.TrimPrefix(value, sepPrefix)
 	}
-	return value
+	return filepath.Join(home, rest), nil
 }
 
 func resolveInventoryCandidate(value, base string) string {
-	value = expandHomePath(value)
+	value = ExpandHomePath(value)
 	if value == "" {
 		return ""
 	}

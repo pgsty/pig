@@ -101,13 +101,7 @@ func (r *Repository) AvailableInCurrentOS() bool {
 // Available checks if the repository is available for a given distribution and architecture
 func (r *Repository) Available(code string, arch string) bool {
 	code = strings.ToLower(code)
-	arch = strings.ToLower(arch)
-	switch arch {
-	case "amd64", "x86_64":
-		arch = "x86_64" // convert arch to x86_64 or aarch64
-	case "arm64", "aarch64", "arm64v8":
-		arch = "aarch64" // convert arm64 arch to aarch64
-	}
+	arch, _ = config.RPMArch(arch)
 	if config.OSType == config.DistroMAC {
 		return false
 	}

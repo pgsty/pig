@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 )
 
 /********************
@@ -201,7 +202,7 @@ func getGlobalAvailability(osCode, arch string) *output.Result {
 
 		// Use the OS-compatible active PostgreSQL version list
 		normArch := normalizeMatrixArch(arch)
-		for _, pg := range PostgresActiveMajorVersionsForOS(osCode) {
+		for _, pg := range pgver.ActiveForOS(osCode) {
 			if matrix != nil {
 				entry := matrix.Get(osCode, normArch, pg)
 				if entry != nil && entry.State == PkgAvail {

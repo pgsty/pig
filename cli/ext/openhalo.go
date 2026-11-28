@@ -2,6 +2,7 @@ package ext
 
 import (
 	"fmt"
+	"pig/internal/pgver"
 	"regexp"
 	"strings"
 
@@ -27,7 +28,7 @@ func OpenHaloTarget(name string) (string, error) {
 }
 
 func openHaloAvailableOn(osCode string) bool {
-	return validOSCodes[osCode] && SupportsOSPG(osCode, 19)
+	return validOSCodes[osCode] && pgver.SupportsOS(osCode, 19)
 }
 
 // ValidateOpenHaloPackages checks translated operands. Zero means the caller did not select a major.

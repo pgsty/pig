@@ -136,16 +136,11 @@ func printAgentHint(w io.Writer) {
 }
 
 func validateOutputFormat(format string) string {
-	normalized := strings.ToLower(strings.TrimSpace(format))
-	if normalized == "" {
+	normalized, valid := config.NormalizeOutputFormat(format)
+	if !valid {
 		return ""
 	}
-	for _, valid := range config.ValidOutputFormats {
-		if normalized == valid {
-			return normalized
-		}
-	}
-	return ""
+	return normalized
 }
 
 func walkCommands(root *cobra.Command, fn func(*cobra.Command)) {

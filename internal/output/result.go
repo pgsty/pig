@@ -2,6 +2,7 @@ package output
 
 import (
 	"fmt"
+	"pig/internal/config"
 	"strings"
 )
 
@@ -115,13 +116,13 @@ func (r *Result) Render(format string) ([]byte, error) {
 		return nil, fmt.Errorf("cannot render nil Result")
 	}
 	switch format {
-	case "yaml":
+	case config.OUTPUT_YAML:
 		return r.YAML()
-	case "json":
+	case config.OUTPUT_JSON:
 		return r.JSON()
-	case "json-pretty":
+	case config.OUTPUT_JSON_PRETTY:
 		return r.JSONPretty()
-	case "text":
+	case config.OUTPUT_TEXT:
 		return []byte(r.Text()), nil
 	case "text-color":
 		return []byte(r.ColorText()), nil

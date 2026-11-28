@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"sort"
 	"strings"
 )
@@ -389,11 +390,8 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 		if arch == "" {
 			arch = config.OSArch
 		}
-		switch arch {
-		case "x86_64":
-			arch = "amd64"
-		case "aarch64":
-			arch = "arm64"
+		if norm, ok := config.NormalizeArch(arch); ok {
+			arch = norm
 		}
 
 		if !validOSCodes[osCode] {
@@ -419,7 +417,7 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 			return packages[i].ID < packages[j].ID
 		})
 
-		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, PostgresActiveMajorVersionsForOS(osCode)))
+		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, pgver.ActiveForOS(osCode)))
 		return sb.String()
 	}
 

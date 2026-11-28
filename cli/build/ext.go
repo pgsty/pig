@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"strconv"
 	"strings"
 	"time"
@@ -102,7 +103,7 @@ func splitPGMajorSuffix(pkg string) (string, string, bool) {
 	}
 	major := key[idx+1:]
 	majorNum, err := strconv.Atoi(major)
-	if err != nil || !ext.IsInstallablePGMajor(majorNum) {
+	if err != nil || !pgver.IsInstallable(majorNum) {
 		return "", "", false
 	}
 	return key[:idx], major, true

@@ -1,19 +1,19 @@
 package build
 
 import (
-	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"strconv"
 	"testing"
 )
 
 func TestParsePGVersions(t *testing.T) {
-	oldBeta := ext.PostgresBetaMajorVersion
+	oldBeta := pgver.BetaMajor
 	oldOSType, oldOSCode := config.OSType, config.OSCode
-	ext.PostgresBetaMajorVersion = 20
+	pgver.BetaMajor = 20
 	config.OSType, config.OSCode = config.DistroEL, "el9"
 	t.Cleanup(func() {
-		ext.PostgresBetaMajorVersion = oldBeta
+		pgver.BetaMajor = oldBeta
 		config.OSType, config.OSCode = oldOSType, oldOSCode
 	})
 
@@ -28,7 +28,7 @@ func TestParsePGVersions(t *testing.T) {
 		{"Multiple versions", "15,18,19", []int{15, 18, 19}, false},
 		{"With spaces", "15, 18, 19", []int{15, 18, 19}, false},
 		{"Duplicates removed", "16,16,15", []int{16, 15}, false},
-		{"PG beta", strconv.Itoa(ext.PostgresBetaMajorVersion), []int{ext.PostgresBetaMajorVersion}, false},
+		{"PG beta", strconv.Itoa(pgver.BetaMajor), []int{pgver.BetaMajor}, false},
 		{"Empty string", "", nil, false},
 
 		// Invalid inputs

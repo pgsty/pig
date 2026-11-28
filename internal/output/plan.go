@@ -3,6 +3,7 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"pig/internal/config"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -209,13 +210,13 @@ func (p *Plan) Render(format string) ([]byte, error) {
 		p.API = APIVersion
 	}
 	switch format {
-	case "yaml":
+	case config.OUTPUT_YAML:
 		return p.YAML()
-	case "json":
+	case config.OUTPUT_JSON:
 		return p.JSON()
-	case "json-pretty":
+	case config.OUTPUT_JSON_PRETTY:
 		return p.JSONPretty()
-	case "text", "text-color":
+	case config.OUTPUT_TEXT, "text-color":
 		return []byte(p.Text()), nil
 	default:
 		return nil, fmt.Errorf("unknown output format: %s", format)

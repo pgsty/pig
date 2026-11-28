@@ -117,18 +117,11 @@ func resolveInstallTarget(targetDir string) (string, error) {
 	if targetDir == "" {
 		targetDir = DefaultDir
 	}
-	if strings.HasPrefix(targetDir, "~/") {
-		homeDir := config.HomeDir
-		if homeDir == "" {
-			var err error
-			homeDir, err = os.UserHomeDir()
-			if err != nil {
-				return "", fmt.Errorf("failed to get user home directory: %w", err)
-			}
-		}
-		targetDir = filepath.Join(homeDir, targetDir[2:])
+	expanded, err := config.ExpandHomePathE(targetDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to get user home directory: %w", err)
 	}
-	abs, err := filepath.Abs(targetDir)
+	abs, err := filepath.Abs(expanded)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve install target: %w", err)
 	}

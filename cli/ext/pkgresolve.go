@@ -51,21 +51,6 @@ type packageResolveOptions struct {
 	ParseVersion      bool
 }
 
-// PackageManagerCmd returns the package manager binary for current OS.
-func PackageManagerCmd() string {
-	switch config.OSType {
-	case config.DistroEL:
-		if config.OSVersion == "7" {
-			return "yum"
-		}
-		return "dnf"
-	case config.DistroDEB:
-		return "apt-get"
-	default:
-		return ""
-	}
-}
-
 // ProcessPkgName expands package patterns and replaces $v with target PostgreSQL version.
 func ProcessPkgName(pkgName string, pgVer int) []string {
 	if pkgName == "" {

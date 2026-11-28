@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"pig/internal/config"
 	"pig/internal/utils"
 	"regexp"
 	"sort"
@@ -178,19 +179,11 @@ func resolveGrafanaDumpScope(options GrafanaOptions) (*grafanaScope, error) {
 }
 
 func absoluteGrafanaPath(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "~" || strings.HasPrefix(value, "~"+string(os.PathSeparator)) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		if value == "~" {
-			value = home
-		} else {
-			value = filepath.Join(home, strings.TrimPrefix(value, "~"+string(os.PathSeparator)))
-		}
+	expanded, err := config.ExpandHomePathE(value)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Abs(filepath.Clean(value))
+	return filepath.Abs(filepath.Clean(expanded))
 }
 
 func nearestGrafanaRoot(selected string) string {
