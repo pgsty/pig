@@ -68,9 +68,15 @@ func (m *Mutation) Upsert(path Path, value any, options ...InsertOption) error {
 	return m.apply(func(editor *Editor) error { return editor.Upsert(path, value, options...) })
 }
 
-// Delete removes an active mapping entry.
+// Delete removes a mapping entry or a sequence item at its current index.
+// Removing the last sequence item leaves an explicit empty list.
 func (m *Mutation) Delete(path Path) error {
-	return m.apply(func(editor *Editor) error { return editor.Delete(path) })
+	return m.apply(func(editor *Editor) error {
+		if last, ok := path.Last(); ok && last.Kind == IndexSegment {
+			return editor.deleteSequenceItem(path)
+		}
+		return editor.Delete(path)
+	})
 }
 
 // Rename changes only the final mapping-key lexeme at path.

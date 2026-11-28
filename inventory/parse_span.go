@@ -177,8 +177,7 @@ func (d *Document) indicatorOffset(node *yaml.Node, indicators ...byte) (int, bo
 	}
 	// If yaml.Node positioned on a preceding anchor/tag property, advance past
 	// property tokens and whitespace until reaching the scalar indicator.
-	i := start
-	for i < len(d.source) {
+	for i := d.skipYAMLSpace(start); i < len(d.source); i = d.skipYAMLSpace(i) {
 		b := d.source[i]
 		if bytes.IndexByte(indicators, b) >= 0 {
 			return i, true
@@ -187,14 +186,6 @@ func (d *Document) indicatorOffset(node *yaml.Node, indicators ...byte) (int, bo
 			for i < len(d.source) && d.source[i] != ' ' && d.source[i] != '\t' && d.source[i] != '\r' && d.source[i] != '\n' {
 				i++
 			}
-			continue
-		}
-		if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
-			i++
-			continue
-		}
-		if b == '#' {
-			i = d.lineEnd(i, true)
 			continue
 		}
 		break
@@ -240,7 +231,7 @@ func (d *Document) nodeSpan(node *yaml.Node) byteSpan {
 		start = len(d.source)
 	}
 	if node.Style&yaml.FlowStyle != 0 {
-		if end, ok := d.matchFlowEnd(start); ok {
+		if end, ok := d.flowEnd(node); ok {
 			return byteSpan{start: start, end: end}
 		}
 	}
@@ -412,60 +403,39 @@ func (d *Document) lineEnd(start int, includeNewline bool) int {
 	return len(d.source)
 }
 
-func (d *Document) matchFlowEnd(start int) (int, bool) {
-	if start < 0 || start >= len(d.source) || (d.source[start] != '{' && d.source[start] != '[') {
+func (d *Document) flowEnd(node *yaml.Node) (int, bool) {
+	open, close := byte('{'), byte('}')
+	if node.Kind == yaml.SequenceNode {
+		open, close = '[', ']'
+	}
+	start, ok := d.indicatorOffset(node, open)
+	if !ok {
 		return 0, false
 	}
-	open := d.source[start]
-	close := byte('}')
-	if open == '[' {
-		close = ']'
+	end := start + 1
+	if n := len(node.Content); n > 0 {
+		end = d.nodeSpan(node.Content[n-1]).end
 	}
-	depth := 0
-	var quote byte
-	escaped := false
-	for i := start; i < len(d.source); i++ {
-		b := d.source[i]
-		if quote != 0 {
-			consumeFlowQuotedByte(d.source, &i, &quote, &escaped)
-			continue
-		}
-		if b == '\'' || b == '"' {
-			quote = b
-			continue
-		}
-		if b == open {
-			depth++
-			continue
-		}
-		if b == close {
-			depth--
-			if depth == 0 {
-				return i + 1, true
-			}
-		}
+	end = d.skipYAMLSpace(end)
+	if end < len(d.source) && d.source[end] == ',' {
+		end = d.skipYAMLSpace(end + 1)
 	}
-	return 0, false
+	return end + 1, end < len(d.source) && d.source[end] == close
 }
 
-func consumeFlowQuotedByte(source []byte, index *int, quote *byte, escaped *bool) {
-	b := source[*index]
-	if *quote == '"' && *escaped {
-		*escaped = false
-		return
+// Skip whitespace and comments between parsed YAML tokens.
+func (d *Document) skipYAMLSpace(offset int) int {
+	for offset < len(d.source) {
+		switch d.source[offset] {
+		case ' ', '\t', '\r', '\n':
+			offset++
+		case '#':
+			offset = d.lineEnd(offset, true)
+		default:
+			return offset
+		}
 	}
-	if *quote == '"' && b == '\\' {
-		*escaped = true
-		return
-	}
-	if b != *quote {
-		return
-	}
-	if *quote == '\'' && *index+1 < len(source) && source[*index+1] == '\'' {
-		*index++
-		return
-	}
-	*quote = 0
+	return offset
 }
 
 func (d *Document) flowEntrySpan(mapping *yaml.Node, entry int) byteSpan {

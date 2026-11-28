@@ -16,6 +16,21 @@ import (
 	"testing"
 )
 
+func mutateTemplateDocument(content string, opts mutationOptions) (*templateMutationResult, error) {
+	doc, err := inventory.Parse(opts.Mode+".yml", []byte(content))
+	if err != nil {
+		return nil, err
+	}
+	prepared, err := preparePGTemplate(doc, opts.Mode, opts.PGVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateConfigureIPReplacementPlanDoc(prepared.Document, opts.Mode, configureMutationIPs(opts)); err != nil {
+		return nil, err
+	}
+	return renderTemplateDocument(prepared, opts)
+}
+
 func mutateTemplate(content string, opts mutationOptions) (string, []string, []string, error) {
 	result, err := mutateTemplateDocument(content, opts)
 	if err != nil {
@@ -252,14 +267,18 @@ func TestValidateConfigureIPReplacementPlan(t *testing.T) {
   vars:
     admin_ip: 10.10.10.10
 `
-	err := validateConfigureIPReplacementPlan(content, "ha/trio", []string{"10.10.10.11"})
+	doc, err := inventory.Parse("trio.yml", []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = validateConfigureIPReplacementPlanDoc(doc, "ha/trio", []string{"10.10.10.11"})
 	if err == nil || !strings.Contains(err.Error(), "collides with unreplaced template key 10.10.10.11") {
 		t.Fatalf("expected actionable collision, got %v", err)
 	}
-	if err := validateConfigureIPReplacementPlan(content, "ha/trio", []string{"10.10.10.11", "10.10.10.12", "10.10.10.13"}); err != nil {
+	if err := validateConfigureIPReplacementPlanDoc(doc, "ha/trio", []string{"10.10.10.11", "10.10.10.12", "10.10.10.13"}); err != nil {
 		t.Fatalf("complete placeholder remap should be valid: %v", err)
 	}
-	if err := validateConfigureIPReplacementPlan(content, "ha/trio", []string{"192.0.2.10"}); err != nil {
+	if err := validateConfigureIPReplacementPlanDoc(doc, "ha/trio", []string{"192.0.2.10"}); err != nil {
 		t.Fatalf("non-placeholder address should be valid: %v", err)
 	}
 }
@@ -346,6 +365,160 @@ func TestMutateTemplatePG19StableDoesNotInjectBeta(t *testing.T) {
 	}
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings for stable PG 19: %v", warnings)
+	}
+}
+
+func TestConfigurePG19OptionalExtensions(t *testing.T) {
+	const template = `all:
+  vars:
+    pg_version: 18
+    pg_libs: 'citus, timescaledb, pg_stat_statements, auto_explain' # keep
+    pg_parameters: {shared_preload_libraries: "'$libdir/timescaledb, citus'"}
+    pg_extensions: [ postgis, timescaledb, timescaledb_toolkit, citus ]
+    pg_packages: [ timescaledb-tsl_$v, citus_$v, postgresql-19-citus ]
+    repo_packages: [ pgsql-time, pgsql-olap, 'pg18-main jq timescaledb,citus,pgvector', timescaledb-utils ]
+    repo_extra_packages: [ 'postgresql-${pg_version}-timescaledb-tsl', 'postgresql-${pg_version}-citus', postgresql-18-timescaledb, citus_18 ]
+    pg_default_extensions: [{name: timescaledb, schema: public}, citus]
+    pg_databases:
+      - name: timescaledb
+        extensions:
+          - timescaledb # remove
+          # keep this comment
+          - {name: citus, schema: citus}
+          - {name: vector, schema: public}
+      - {name: metrics, extensions: [vector, {name: timescaledb}, citus_columnar, citus]}
+    other: {extensions: [timescaledb, citus], pg_extensions: [timescaledb, citus]}
+  children:
+    legacy:
+      vars: {pg_version: 18, pg_packages: [pg18-main], pg_extensions: [timescaledb, citus]}
+      children:
+        nested:
+          vars: {pg_libs: timescaledb, pg_packages: [pg18-time]}
+          hosts:
+            db1: {pg_version: 19, pg_packages: [pg18-main], pg_extensions: [timescaledb, citus]}
+    metrics:
+      vars: {pg_libs: timescaledb, pg_extensions: ['{{ timescaledb }}']}
+    shard:
+      vars: {pg_mode: citus, pg_version: 18, pg_extensions: [citus]}
+`
+	opts := mutationOptions{Mode: "rich", PGVersion: 19}
+	got, _, _, err := mutateTemplate(template, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"pg_libs: 'pg_stat_statements, auto_explain' # keep",
+		`shared_preload_libraries: "''"`,
+		"pg_extensions: [ postgis, timescaledb_toolkit ]", "pg_packages: []",
+		"repo_packages: [ pg19-time, pg19-olap, 'pg19-main jq pgvector', timescaledb-utils ]",
+		"repo_extra_packages: [ postgresql-18-timescaledb, citus_18 ]", "pg_default_extensions: []",
+		"- name: timescaledb\n        extensions:\n          # keep this comment\n          - {name: vector, schema: public}",
+		"- {name: metrics, extensions: [vector, citus_columnar]}", "other: {extensions: [timescaledb, citus], pg_extensions: [timescaledb, citus]}",
+		"vars: {pg_version: 18, pg_packages: [pg18-main], pg_extensions: [timescaledb, citus]}",
+		"vars: {pg_libs: timescaledb, pg_packages: [pg18-time]}",
+		"db1: {pg_version: 19, pg_packages: [pg19-main], pg_extensions: []}", `vars: {pg_libs: "", pg_extensions: ['{{ timescaledb }}']}`,
+		"vars: {pg_mode: citus, pg_version: 18, pg_extensions: [citus]}",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if twice, _, _, err := mutateTemplate(got, opts); err != nil || twice != got {
+		t.Fatalf("second PG 19 configuration changed the result: %v", err)
+	}
+}
+
+func TestConfigureCitusKeepsTemplateMajor(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		file, input, requested, preset, extra string
+	}{
+		{"ha/citus", "citus", "19", "18", ""},
+		{"ha/citus", "ha/citus", "20", "17", ""},
+		{"citus", "citus", "20", "18", ""},
+		{"citus", "citus", "19", "", ""},
+		{"fork/citus", "fork/citus", "19", "18", ""},
+		{"custom", "custom", "19", "18", "    pg_mode: citus\n"},
+		{"fork/sharded", "fork/sharded", "20", "18", "    pg_mode: citus\n"},
+		{"custom", "custom", "20", "18", "  children: {shard: {vars: {pg_mode: citus}, hosts: {10.10.10.10: {}}}}\n"},
+		{"custom", "custom", "19", "18", "  children: {shard: {vars: {pg_mode: citus}, hosts: {10.10.10.10: {pg_version: 19}}}}\n"},
+	} {
+		t.Run(tc.file+"/"+tc.requested, func(t *testing.T) {
+			home := t.TempDir()
+			source := "all:\n  vars:\n    admin_ip: 10.10.10.10\n"
+			if tc.preset != "" {
+				source += "    pg_version: " + tc.preset + "\n    pg_packages: [pg" + tc.preset + "-main]\n"
+			}
+			source += "    node_repo_modules: pgsql\n    pg_extensions: [citus, timescaledb]\n" +
+				"    pg_libs: 'citus, pg_stat_statements'\n    pg_databases: [{name: db, extensions: [citus]}]\n" + tc.extra
+			writeConfigureTemplate(t, home, tc.file, source)
+			opts := ConfigureOptions{PigstyHome: home, Mode: tc.input, Region: "default", Skip: true, DisablePreflight: true}
+			defaults := ConfigureNative(opts)
+			if !defaults.Success {
+				t.Fatal(defaults.Message)
+			}
+			out := filepath.Join(home, "pigsty.yml")
+			want, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts.PGVersion = tc.requested
+			result := ConfigureNative(opts)
+			if !result.Success {
+				t.Fatal(result.Message)
+			}
+			data := result.Data.(*ConfigureData)
+			warnings := strings.Join(data.Warnings, "\n")
+			if data.PGVersion != tc.requested || data.EffectivePGVersion != tc.preset ||
+				!strings.Contains(warnings, "Citus does not support PostgreSQL 19 or 20") || strings.Contains(warnings, "beta") {
+				t.Fatalf("request=%s, effective=%s, warnings=%s", data.PGVersion, data.EffectivePGVersion, warnings)
+			}
+			if tc.preset == "" && strings.Contains(data.Text(), "pg_version = "+tc.requested) {
+				t.Fatal("text output reported the ignored request as the effective major")
+			}
+			got, err := os.ReadFile(out)
+			if err != nil || string(got) != string(want) {
+				t.Fatalf("ignored version changed the generated inventory: %v", err)
+			}
+		})
+	}
+}
+
+func TestConfigurePG19FollowsEffectiveMajor(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	home := t.TempDir()
+	outputPath := filepath.Join(home, "result.yml")
+	const fields = "    pg_extensions: [timescaledb]\n    node_repo_modules: 'node,pgsql,beta'\n    repo_modules: pgsql,beta\n"
+	for _, tc := range []struct {
+		mode                 string
+		template, requested  int
+		wantExtensions, repo string
+	}{
+		{"pg19", 19, 0, "[]", "pgsql"},
+		{"pg19", 19, 20, "[]", "pgsql"},
+		{"pg18", 18, 19, "[timescaledb]", "pgsql,beta"},
+		{"meta", 18, 20, "[timescaledb]", "pgsql,beta"},
+		{"meta", 19, 0, "[]", "pgsql,beta"},
+	} {
+		input := fmt.Sprintf("all:\n  vars:\n    admin_ip: 10.10.10.10\n    pg_version: %d\n%s", tc.template, fields)
+		writeConfigureTemplate(t, home, tc.mode, input)
+		result := ConfigureNative(ConfigureOptions{
+			PigstyHome: home, Mode: tc.mode, PGVersion: formatOptionalPGVersion(tc.requested),
+			OutputFile: outputPath, Region: "default", Skip: true, NonInteractive: true, DisablePreflight: true,
+		})
+		if !result.Success {
+			t.Fatalf("%s -v %d: %s", tc.mode, tc.requested, result.Message)
+		}
+		warnings := strings.Join(result.Data.(*ConfigureData).Warnings, "\n")
+		if strings.Contains(warnings, "is a beta major") != (tc.mode == "meta" && tc.requested == 20) {
+			t.Errorf("%s -v %d: unexpected beta warning result: %s", tc.mode, tc.requested, warnings)
+		}
+		data, err := os.ReadFile(outputPath)
+		got := string(data)
+		if err != nil || !strings.Contains(got, "pg_extensions: "+tc.wantExtensions+"\n") ||
+			!strings.Contains(got, "node_repo_modules: 'node,"+tc.repo+"'\n") || !strings.Contains(got, "repo_modules: "+tc.repo+"\n") {
+			t.Errorf("%s -v %d: %v\n%s", tc.mode, tc.requested, err, got)
+		}
 	}
 }
 
@@ -494,30 +667,41 @@ func TestMutateTemplateBetaPGRepoModuleIgnoresComments(t *testing.T) {
 	}
 }
 
-func TestMutateTemplateBetaPGSkipsPinnedKernelModes(t *testing.T) {
-	withSimulatedBetaPG(t, 20)
-	content := `all:
-  vars:
-    node_repo_modules: node,infra,pgsql
-    pg_version: 17
-`
-	for _, mode := range []string{"mssql", "polar", "fork/mssql", "fork/polar"} {
-		got, _, warnings, err := mutateTemplate(content, mutationOptions{
-			Mode:      mode,
-			PGVersion: pgver.BetaMajor,
+func TestConfigureForkPGVersions(t *testing.T) {
+	for _, tc := range []struct {
+		mode, clusterMode       string
+		preset, requested, want int // zero want denotes an unsupported request
+	}{
+		{"fork/mssql", "mssql", 17, 0, 18}, {"mssql", "mssql", 18, 17, 17}, {"fork/mssql", "mssql", 17, 19, 0},
+		{"fork/halo", "mysql", 14, 0, 19}, {"fork/mysql", "mysql", 14, 19, 19}, {"mysql", "mysql", 14, 18, 0},
+		{"fork/oriole", "oriole", 18, 17, 17}, {"fork/oriole", "oriole", 18, 19, 0}, {"fork/pgedge", "pgedge", 18, 15, 15},
+		{"fork/mongo", "", 18, 15, 0}, {"fork/pgtde", "pgtde", 18, 19, 0}, {"fork/polar", "polar", 17, 20, 0},
+		{"fork/pgsql", "", 18, 19, 19}, {"fork/custom", "", 16, 17, 0},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.mode, tc.requested), func(t *testing.T) {
+			content := fmt.Sprintf("all:\n  vars: {node_repo_modules: pgsql, pg_version: %d, pg_packages: [pg%d-main]}\n", tc.preset, tc.preset)
+			pins := 1
+			if tc.clusterMode != "" {
+				content += fmt.Sprintf("  children:\n    db:\n      vars: {pg_mode: %s, pg_version: %d}\n", tc.clusterMode, tc.preset)
+				pins++
+			}
+			result, err := mutateTemplateDocument(content, mutationOptions{Mode: tc.mode, PGVersion: tc.requested})
+			if tc.want == 0 {
+				if err == nil || output.StatusCodeOf(err, 0) != output.CodeStyConfigureInvalidArgs ||
+					!strings.Contains(err.Error(), fmt.Sprintf("does not support PostgreSQL %d", tc.requested)) {
+					t.Fatalf("expected unsupported kernel version, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(result.Document.Bytes())
+			if result.EffectivePGVersion != tc.want || strings.Count(got, fmt.Sprintf("pg_version: %d", tc.want)) != pins ||
+				!strings.Contains(got, fmt.Sprintf("[pg%d-main]", tc.want)) || len(result.Warnings) != 0 {
+				t.Fatalf("want PG %d at %d declarations, got:\n%s\nwarnings: %v", tc.want, pins, got, result.Warnings)
+			}
 		})
-		if err != nil {
-			t.Fatalf("mutateTemplate error for %s: %v", mode, err)
-		}
-		if strings.Contains(got, "beta") {
-			t.Fatalf("unexpected beta module for pinned-kernel mode %s, got:\n%s", mode, got)
-		}
-		if !strings.Contains(got, "pg_version: 17") {
-			t.Fatalf("expected pinned pg_version kept for %s, got:\n%s", mode, got)
-		}
-		if len(warnings) != 1 || !strings.Contains(warnings[0], "ignored") {
-			t.Fatalf("expected version-ignored warning for %s, got: %v", mode, warnings)
-		}
 	}
 }
 
@@ -614,17 +798,16 @@ func TestMutateTemplateFixedPGMajorUsesEffectiveVersion(t *testing.T) {
 	}
 }
 
-func TestMutateTemplateFixedKernelDoesNotReportRequestedVersionAsEffective(t *testing.T) {
-	content := "all:\n  vars:\n    node_repo_modules: node,infra,pgsql\n"
-	result, err := mutateTemplateDocument(content, mutationOptions{Mode: "mssql", PGVersion: 17})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.EffectivePGVersion != 0 {
-		t.Fatalf("unknown pinned version reported as %d", result.EffectivePGVersion)
-	}
-	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "pins its own PostgreSQL version") {
-		t.Fatalf("warnings = %v", result.Warnings)
+func TestConfigureKernelDefaultWithoutVersionDeclaration(t *testing.T) {
+	const content = "all:\n  vars:\n    node_repo_modules: pgsql\n"
+	for mode, major := range map[string]int{"mssql": 18, "halo": 19} {
+		result, err := mutateTemplateDocument(content, mutationOptions{Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.EffectivePGVersion != major || !strings.Contains(string(result.Document.Bytes()), fmt.Sprintf("pg_version: %d", major)) {
+			t.Fatalf("%s: missing default PG %d", mode, major)
+		}
 	}
 }
 
@@ -681,7 +864,7 @@ func TestMutateTemplateLocaleNeedsPgVersionLine(t *testing.T) {
     region: default
 `
 	got, _, _, err := mutateTemplate(content, mutationOptions{
-		Mode:            "mssql",
+		Mode:            "meta",
 		PrimaryIP:       defaultPrimaryIP,
 		Region:          "default",
 		LocaleAvailable: true,
@@ -898,7 +1081,7 @@ func TestMutateTemplateScopesPGVersionToAllVars(t *testing.T) {
 	content := `all:
   children:
     pg-a:
-      hosts: { 10.10.10.10: { pg_seq: 1, pg_role: primary } }
+      hosts: { 10.10.10.10: { pg_seq: 1, pg_role: primary, pg_version: 16 } }
       vars: { pg_cluster: pg-a, pg_version: 16 }
     pg-b:
       hosts: { 10.10.10.11: { pg_seq: 1, pg_role: primary } }
@@ -909,7 +1092,7 @@ func TestMutateTemplateScopesPGVersionToAllVars(t *testing.T) {
     pg_version: 18
     pg_packages: [ pg18-main ]
 `
-	got, _, _, err := mutateTemplate(content, mutationOptions{Mode: "meta", PrimaryIP: defaultPrimaryIP, PGVersion: 15})
+	got, _, warnings, err := mutateTemplate(content, mutationOptions{Mode: "meta", PrimaryIP: "192.0.2.10", PGVersion: 15})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -919,6 +1102,9 @@ func TestMutateTemplateScopesPGVersionToAllVars(t *testing.T) {
 	}
 	if !strings.Contains(got, "    pg_version: 15") || !strings.Contains(got, "pg15-main") {
 		t.Fatalf("all.vars version or package alias not updated:\n%s", got)
+	}
+	if !strings.Contains(strings.Join(warnings, "\n"), "/hosts/192.0.2.10/pg_version") {
+		t.Fatalf("override warning omitted the rendered host path: %v", warnings)
 	}
 }
 
@@ -1914,7 +2100,7 @@ func TestMutatePinnedKernelLocaleUsesEffectiveVersion(t *testing.T) {
 		version int
 		want    bool
 	}{
-		{mode: "mssql", version: 16, want: false},
+		{mode: "polar", version: 16, want: false},
 		{mode: "mssql", version: 17, want: true},
 		{mode: "polar", version: 17, want: true},
 	} {

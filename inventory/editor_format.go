@@ -11,6 +11,81 @@ import (
 	"unicode/utf8"
 )
 
+// Sequence indices are edited one at a time by Mutation, so the delimiters
+// and the decision to emit an empty list always refer to the current source.
+func (e *Editor) deleteSequenceItem(path Path) error {
+	ref, err := e.reference(path)
+	if err != nil {
+		return err
+	}
+	seq := ref.parent
+	if protectedFragmentNode(ref.node) || seq.Anchor != "" || seq.Style&yaml.TaggedStyle != 0 {
+		return fmt.Errorf("delete %s: %w", path, ErrProtectedNode)
+	}
+	if seq.Style&yaml.FlowStyle != 0 {
+		return e.deleteFlowItem(path, ref)
+	}
+
+	d := e.base
+	dash, _ := d.offsetAt(seq.Line, seq.Column)
+	if ref.entry > 0 {
+		dash = d.skipYAMLSpace(d.nodeSpan(seq.Content[ref.entry-1]).end)
+	}
+	if dash >= len(d.source) || d.source[dash] != '-' {
+		return fmt.Errorf("cannot locate sequence item at %s", path)
+	}
+	span := d.blockBodySpan(ref.node)
+	span.start = d.lineStarts[d.positionAt(dash).Line-1]
+	var replacement []byte
+	if len(seq.Content) == 1 {
+		parent, _ := path.Parent()
+		seqRef := d.refs[pathKey(parent)]
+		if seqRef.key != nil {
+			// Inline [] also works when the dashes are flush with the key.
+			colon, ok := d.mappingColon(seqRef.keySpan, d.lineEnd(seqRef.keySpan.end, false))
+			if !ok {
+				return fmt.Errorf("cannot locate sequence key at %s", parent)
+			}
+			if _, err := e.stage(byteSpan{colon + 1, colon + 1}, []byte(" []")); err != nil {
+				return err
+			}
+		} else {
+			replacement = []byte("[]")
+		}
+	}
+	if replacement != nil || !horizontalWhitespace(d.source[span.start:dash]) {
+		// A compact nested sequence shares its first line with its parent.
+		span.start = dash
+		span.end = dash + len(bytes.TrimRight(d.source[dash:span.end], "\r\n"))
+	}
+	return e.stageChange("delete", path, span, replacement, finalIdentifier(path))
+}
+
+func (e *Editor) deleteFlowItem(path Path, ref *nodeRef) error {
+	d, seq, span := e.base, ref.parent, ref.valueSpan
+	list := d.nodeSpan(seq)
+	if len(seq.Content) == 1 && !bytes.ContainsAny(d.source[list.start:list.end], "\r\n") {
+		return e.stageChange("delete", path, list, []byte("[]"), finalIdentifier(path))
+	}
+	if comma := d.skipYAMLSpace(span.end); comma < list.end && d.source[comma] == ',' {
+		end := comma + 1
+		for end < list.end && (d.source[end] == ' ' || d.source[end] == '\t') {
+			end++
+		}
+		if end < list.end && d.source[end] == '#' {
+			end = comma + 1 // Keep the whitespace that introduces the comment.
+		}
+		if horizontalWhitespace(d.source[span.end:comma]) {
+			span.end = end
+		} else if _, err := e.stage(byteSpan{comma, end}, nil); err != nil {
+			return err
+		}
+	} else if left := bytes.TrimRight(d.source[list.start:span.start], " \t"); bytes.HasSuffix(left, []byte(",")) {
+		span.start = list.start + len(left) - 1
+	}
+	return e.stageChange("delete", path, span, nil, finalIdentifier(path))
+}
+
 func (e *Editor) flowInsertion(parent Path, parentRef *nodeRef, after string, hasAfter bool, entry string) (byteSpan, string, error) {
 	span := e.base.nodeSpan(parentRef.node)
 	if !span.valid(len(e.base.source)) || span.end <= span.start || e.base.source[span.end-1] != '}' {

@@ -264,6 +264,7 @@ const (
 type replaceOptions struct {
 	targets    LiteralTarget
 	identifier string
+	excluded   []Path
 }
 
 // ReplaceOption customizes exact token-local literal replacement.
@@ -273,6 +274,11 @@ type ReplaceOption func(*replaceOptions)
 // keys, comments, or any combination of those regions.
 func WithLiteralTargets(targets LiteralTarget) ReplaceOption {
 	return func(options *replaceOptions) { options.targets = targets }
+}
+
+// WithoutLiteralPaths skips tokens within the specified YAML values.
+func WithoutLiteralPaths(paths ...Path) ReplaceOption {
+	return func(options *replaceOptions) { options.excluded = paths }
 }
 
 // WithIdentifier overrides the non-sensitive ChangeSet label.
@@ -302,14 +308,27 @@ func (e *Editor) ReplaceAll(old, replacement string, options ...ReplaceOption) (
 	if config.targets == 0 {
 		return 0, nil
 	}
-	if protectedPath, protected := e.base.protectedLiteralOccurrence([]byte(old), config.targets); protected {
+	var excluded []byteSpan
+	for _, path := range config.excluded {
+		ref, err := e.reference(path)
+		if err != nil {
+			return 0, err
+		}
+		excluded = append(excluded, ref.valueSpan)
+	}
+	skip := func(span byteSpan) bool {
+		return slices.ContainsFunc(excluded, func(value byteSpan) bool {
+			return value.start <= span.start && span.end <= value.end
+		})
+	}
+	if protectedPath, protected := e.base.protectedLiteralOccurrence([]byte(old), config.targets, skip); protected {
 		return 0, fmt.Errorf("replace literal %q at %s: %w", config.identifier, protectedPath.String(), ErrProtectedNode)
 	}
 	containers := e.base.literalContainers(config.targets)
 	var occurrences []byteSpan
 	needle := []byte(old)
 	for _, container := range containers {
-		if !container.valid(len(e.base.source)) || container.end <= container.start {
+		if !container.valid(len(e.base.source)) || container.end <= container.start || skip(container) {
 			continue
 		}
 		search := e.base.source[container.start:container.end]
@@ -336,10 +355,10 @@ func (e *Editor) ReplaceAll(old, replacement string, options ...ReplaceOption) (
 	return len(occurrences), nil
 }
 
-func (d *Document) protectedLiteralOccurrence(needle []byte, targets LiteralTarget) (Path, bool) {
+func (d *Document) protectedLiteralOccurrence(needle []byte, targets LiteralTarget, skip func(byteSpan) bool) (Path, bool) {
 	contains := func(node *yaml.Node, span byteSpan) bool {
 		span = d.literalSpan(node, span)
-		return span.valid(len(d.source)) && bytes.Contains(d.source[span.start:span.end], needle)
+		return span.valid(len(d.source)) && !skip(span) && bytes.Contains(d.source[span.start:span.end], needle)
 	}
 	for _, ref := range d.refs {
 		if ref == nil {

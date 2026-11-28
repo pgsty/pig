@@ -169,7 +169,7 @@ func configurePGVersion(d *ConfigureData) string {
 	if d == nil {
 		return ""
 	}
-	if version := strings.TrimSpace(d.EffectivePGVersion); version != "" {
+	if version := strings.TrimSpace(d.EffectivePGVersion); version != "" || d.Native {
 		return version
 	}
 	return strings.TrimSpace(d.PGVersion)

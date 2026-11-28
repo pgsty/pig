@@ -46,7 +46,10 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 	if err != nil {
 		return output.Fail(output.CodeStyConfigureFailed, fmt.Sprintf("failed to parse inventory template: %v", err))
 	}
-	previewPGVersion := previewEffectivePGVersionDoc(templateDoc, mode, pgVer)
+	prepared, err := preparePGTemplate(templateDoc, mode, pgVer)
+	if err != nil {
+		return output.Fail(output.StatusCodeOf(err, output.CodeStyConfigureFailed), err.Error())
+	}
 
 	region := strings.TrimSpace(strings.ToLower(opts.Region))
 	if region == "" {
@@ -68,6 +71,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 			fmt.Sprintf("output file %s must not overwrite its source template %s", outputPath, templatePath))
 	}
 	prelude := &ConfigureData{
+		Native:             true,
 		Mode:               mode,
 		TemplatePath:       templatePath,
 		OutputPath:         outputPath,
@@ -75,7 +79,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		Domain:             domain,
 		SSHPort:            strings.TrimSpace(opts.SSHPort),
 		PGVersion:          strings.TrimSpace(opts.PGVersion),
-		EffectivePGVersion: formatOptionalPGVersion(previewPGVersion),
+		EffectivePGVersion: formatOptionalPGVersion(prepared.EffectivePGVersion),
 	}
 	preludePrinted := false
 	beforePrompt := configurePreludePrinter(prelude, &preludePrinted)
@@ -84,7 +88,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 	if err != nil {
 		return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
 	}
-	if err := validateConfigureIPReplacementPlanDoc(templateDoc, mode, primaryIPs); err != nil {
+	if err := validateConfigureIPReplacementPlanDoc(prepared.Document, mode, primaryIPs); err != nil {
 		return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
 	}
 	primaryIP := primaryIPs[0]
@@ -94,13 +98,12 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 	}
 	warnings = append(warnings, preflightWarnings...)
 
-	if warning := configureBetaWarning(home, mode, pgVer); warning != "" {
+	if warning := configureBetaWarning(home, mode, prepared.EffectivePGVersion); warning != "" {
 		warnings = append(warnings, warning)
 	}
 
-	mutationResult, err := mutateTemplateDocument(string(templateBytes), mutationOptions{
+	mutationResult, err := renderTemplateDocument(prepared, mutationOptions{
 		Mode:             mode,
-		TemplateDoc:      templateDoc,
 		PrimaryIP:        primaryIP,
 		PrimaryIPs:       primaryIPs,
 		Domain:           domain,
@@ -115,11 +118,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		return output.Fail(output.CodeStyConfigureFailed, err.Error())
 	}
 	warnings = append(warnings, mutationResult.Warnings...)
-	effectivePG := mutationResult.EffectivePGVersion
-	if effectivePG == 0 {
-		effectivePG = pgVer
-	}
-	if warning := configureOSPGWarning(effectivePG); warning != "" {
+	if warning := configureOSPGWarning(prepared.EffectivePGVersion); warning != "" {
 		warnings = append(warnings, warning)
 	}
 	candidate := mutationResult.Document
@@ -251,11 +250,6 @@ func validatePGVersion(ver string) (int, error) {
 		return 0, fmt.Errorf("invalid pg major version: %s (valid: %s)", ver, pgver.InstallableString())
 	}
 	return v, nil
-}
-
-func previewEffectivePGVersionDoc(doc *inventory.Document, mode string, requested int) int {
-	templateVersion := configureTemplatePGVersion(doc.Mutate().AllVars(), mode)
-	return chooseEffectivePGVersion(mode, requested, templateVersion)
 }
 
 func resolveOutputPath(home, outputFile string) string {

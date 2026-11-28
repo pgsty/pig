@@ -81,7 +81,7 @@ func TestConfigureNativeResolvedModeControlsBehavior(t *testing.T) {
 	const template = "all:\n  vars:\n    admin_ip: 10.10.10.10\n    region: default\n    pg_version: 17\n    pg_packages: [pg17-main]\n"
 	for _, test := range []struct {
 		input, canonical string
-		pinned, build    bool
+		reject, build    bool
 	}{
 		{"full", "ha/full", false, false},
 		{"./conf/ha/full.yml", "ha/full", false, false},
@@ -94,16 +94,31 @@ func TestConfigureNativeResolvedModeControlsBehavior(t *testing.T) {
 		{"mssql", "mssql", true, false},
 		{"polar", "polar", true, false},
 		{"app/mssql", "app/mssql", false, false},
+		{"mysql", "demo/mysql", false, false},
 	} {
 		t.Run(test.canonical+"/"+test.input, func(t *testing.T) {
 			home := t.TempDir()
 			writeConfigureTemplate(t, home, test.canonical, template)
+			out := filepath.Join(home, "pigsty.yml")
+			if err := os.WriteFile(out, []byte("existing inventory"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			adminChecks = 0
 			locale := false
 			result := ConfigureNative(ConfigureOptions{
 				PigstyHome: home, Mode: test.input, Region: "default", PrimaryIP: "192.168.0.10",
 				PGVersion: "16", CPUCount: 8, LocaleAvailable: &locale, NonInteractive: true,
 			})
+			if test.reject {
+				if result.Success || result.Code != output.CodeStyConfigureInvalidArgs || adminChecks != 0 ||
+					!strings.Contains(result.Message, test.canonical+" does not support PostgreSQL 16") {
+					t.Fatalf("expected a kernel version error before preflight, got %+v", result)
+				}
+				if got, err := os.ReadFile(out); err != nil || string(got) != "existing inventory" {
+					t.Fatalf("invalid kernel version changed the destination: %v", err)
+				}
+				return
+			}
 			if !result.Success {
 				t.Fatalf("configure failed: %+v", result)
 			}
@@ -118,16 +133,10 @@ func TestConfigureNativeResolvedModeControlsBehavior(t *testing.T) {
 					t.Fatalf("build behavior lost after resolution: %+v", data)
 				}
 			}
-			if test.pinned {
-				wantVersion = "17"
-				if !strings.Contains(strings.Join(data.Warnings, "\n"), test.canonical+" template pins PostgreSQL 17") {
-					t.Fatalf("missing pinned-version warning: %v", data.Warnings)
-				}
-			}
 			if data.PrimaryIP != wantIP || adminChecks != wantChecks || data.EffectivePGVersion != wantVersion {
 				t.Fatalf("mode behavior: ip=%s, admin checks=%d, version=%s", data.PrimaryIP, adminChecks, data.EffectivePGVersion)
 			}
-			rendered, err := os.ReadFile(filepath.Join(home, "pigsty.yml"))
+			rendered, err := os.ReadFile(out)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"pig/internal/output"
 	"pig/internal/pgver"
 	"pig/inventory"
 	"regexp"
@@ -14,7 +15,6 @@ import (
 
 type mutationOptions struct {
 	Mode             string
-	TemplateDoc      *inventory.Document
 	PrimaryIP        string
 	PrimaryIPs       []string
 	Domain           string
@@ -53,17 +53,6 @@ func configureMutationIPs(opts mutationOptions) []string {
 		primaryIPs = primaryIPs[:MaxConfigureIPs]
 	}
 	return primaryIPs
-}
-
-func validateConfigureIPReplacementPlan(content, mode string, primaryIPs []string) error {
-	if len(primaryIPs) == 0 || strings.HasPrefix(mode, "build/") {
-		return nil
-	}
-	doc, err := inventory.Parse(mode+".yml", []byte(content))
-	if err != nil {
-		return fmt.Errorf("failed to parse inventory template: %w", err)
-	}
-	return validateConfigureIPReplacementPlanDoc(doc, mode, primaryIPs)
 }
 
 func validateConfigureIPReplacementPlanDoc(doc *inventory.Document, mode string, primaryIPs []string) error {
@@ -180,15 +169,8 @@ func isDomainTokenByte(value byte) bool {
 		value == '.' || value == '-' || value == '_'
 }
 
-func mutateTemplateDocument(content string, opts mutationOptions) (*templateMutationResult, error) {
-	if opts.TemplateDoc != nil {
-		if err := validateConfigureIPReplacementPlanDoc(opts.TemplateDoc, opts.Mode, configureMutationIPs(opts)); err != nil {
-			return nil, err
-		}
-	} else if err := validateConfigureIPReplacementPlan(content, opts.Mode, configureMutationIPs(opts)); err != nil {
-		return nil, err
-	}
-	placeholderResult := replaceConfigurePlaceholdersDetailed(content, opts)
+func renderTemplateDocument(prepared *templateMutationResult, opts mutationOptions) (*templateMutationResult, error) {
+	placeholderResult := replaceConfigurePlaceholdersDetailed(string(prepared.Document.Bytes()), opts)
 	doc, err := inventory.Parse(opts.Mode+".yml", []byte(placeholderResult.Content))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse inventory template: %w", err)
@@ -196,6 +178,10 @@ func mutateTemplateDocument(content string, opts mutationOptions) (*templateMuta
 	mutation := doc.Mutate()
 	globals := mutation.AllVars()
 	warnings := discardedIPWarnings(placeholderResult)
+	if opts.PGVersion > 0 && opts.PGVersion == prepared.EffectivePGVersion && !pgMajorTemplateMode.MatchString(opts.Mode) {
+		warnings = append(warnings, pgVersionOverrideWarnings(doc, opts.PGVersion)...)
+	}
+	warnings = append(warnings, prepared.Warnings...)
 	if err := applyTinyTemplateDefaults(globals, opts.CPUCount); err != nil {
 		return nil, err
 	}
@@ -208,13 +194,7 @@ func mutateTemplateDocument(content string, opts mutationOptions) (*templateMuta
 			return nil, err
 		}
 	}
-	effectivePGVersion, versionWarnings, err := applyTemplatePGVersion(mutation, globals, opts)
-	if err != nil {
-		return nil, err
-	}
-	warnings = append(warnings, versionWarnings...)
-
-	if shouldSetLocale(effectivePGVersion, opts.LocaleAvailable) {
+	if shouldSetLocale(prepared.EffectivePGVersion, opts.LocaleAvailable) {
 		if err := ensureLocaleSettings(mutation); err != nil {
 			return nil, err
 		}
@@ -236,7 +216,7 @@ func mutateTemplateDocument(content string, opts mutationOptions) (*templateMuta
 		return nil, fmt.Errorf("failed to commit inventory edits: %w", err)
 	}
 	return &templateMutationResult{
-		Document: committed, EffectivePGVersion: effectivePGVersion, Generated: generated, Warnings: warnings,
+		Document: committed, EffectivePGVersion: prepared.EffectivePGVersion, Generated: generated, Warnings: warnings,
 		IPReplacements: placeholderResult.Replacements, DiscardedIPs: placeholderResult.DiscardedIPs,
 	}, nil
 }
@@ -285,70 +265,123 @@ func applyTemplateRegion(mutation *inventory.Mutation, globals *inventory.Mappin
 	return nil
 }
 
-func applyTemplatePGVersion(mutation *inventory.Mutation, globals *inventory.MappingEditor, opts mutationOptions) (int, []string, error) {
-	templateVersion := configureTemplatePGVersion(globals, opts.Mode)
-	effectiveVersion := chooseEffectivePGVersion(opts.Mode, opts.PGVersion, templateVersion)
+// Resolve the major and check the template before IP selection or external preflight.
+func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*templateMutationResult, error) {
+	mutation := doc.Mutate()
+	globals := mutation.AllVars()
+	templateVersion := configureTemplatePGVersion(globals, mode)
+	major, kernel := resolveTemplatePGVersion(mode, requested, templateVersion)
+	scopes := templatePGScopes(doc, kernel, major)
+	if citusUnsupported(mode, scopes) {
+		return &templateMutationResult{
+			Document: doc, EffectivePGVersion: templateVersion,
+			Warnings: []string{"Citus does not support PostgreSQL 19 or 20. Keeping the template's original PostgreSQL settings."},
+		}, nil
+	}
+	if err := validateKernelPGVersion(mode, kernel, requested, templateVersion); err != nil {
+		return nil, err
+	}
 	var warnings []string
-	canOverride := !isPinnedPGVersionMode(opts.Mode)
-	if opts.PGVersion > 0 && canOverride {
-		if err := globals.Set("pg_version", opts.PGVersion, insertAfterExisting(globals, "node_repo_modules")...); err != nil {
-			return 0, nil, err
+	if requested > 0 && major != requested {
+		warnings = append(warnings, fmt.Sprintf("pg_version %d ignored: %s template pins PostgreSQL %d", requested, mode, major))
+	} else if major != templateVersion {
+		if err := setGlobalPGMajor(mutation, scopes, templateVersion, major); err != nil {
+			return nil, err
 		}
-		if templateVersion > 0 && templateVersion != opts.PGVersion {
-			if _, err := mutation.ReplaceAll(fmt.Sprintf("pg%d-", templateVersion), fmt.Sprintf("pg%d-", opts.PGVersion),
-				inventory.WithLiteralTargets(inventory.LiteralScalars|inventory.LiteralComments),
-				inventory.WithIdentifier("pg_package_alias")); err != nil {
-				return 0, nil, err
-			}
-		}
-		warnings = append(warnings, pgVersionOverrideWarnings(mutation.Document(), opts.PGVersion)...)
-	} else if opts.PGVersion > 0 && opts.PGVersion != effectiveVersion {
-		warnings = append(warnings, pinnedPGVersionWarning(opts, effectiveVersion))
 	}
-
-	// Beta majors beyond the stable window ship from the PGDG testing repos.
-	// Only all.vars module lists are changed; group/host overrides remain intact.
-	if pgver.IsBeta(effectiveVersion) {
-		enabled, err := enableBetaRepoModules(mutation)
+	for _, scope := range scopes {
+		if err := scope.apply(mutation); err != nil {
+			return nil, err
+		}
+	}
+	beta := pgver.IsBeta(major)
+	if beta || (mode == "pg19" && major == 19) {
+		enabled, err := configureBetaRepoModules(globals, beta)
 		if err != nil {
-			return 0, nil, err
+			return nil, err
 		}
-		if !enabled {
+		if beta && !enabled {
 			warnings = append(warnings, fmt.Sprintf(
-				"beta repo module not enabled: no all.vars repo module list with 'pgsql' in template, add 'beta' manually for PG%d packages", effectiveVersion))
+				"beta repo module not enabled: no all.vars repo module list with 'pgsql' in template, add 'beta' manually for PG%d packages", major))
 		}
 	}
-	return effectiveVersion, warnings, nil
+	return &templateMutationResult{Document: mutation.Document(), EffectivePGVersion: major, Warnings: warnings}, nil
 }
 
-func pinnedPGVersionWarning(opts mutationOptions, effectiveVersion int) string {
-	if effectiveVersion > 0 {
-		return fmt.Sprintf("pg_version %d ignored: %s template pins PostgreSQL %d", opts.PGVersion, opts.Mode, effectiveVersion)
+func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, old, major int) error {
+	globals := m.AllVars()
+	if err := globals.Set("pg_version", major, insertAfterExisting(globals, "node_repo_modules")...); err != nil {
+		return err
 	}
-	return fmt.Sprintf("pg_version %d ignored: %s template pins its own PostgreSQL version", opts.PGVersion, opts.Mode)
+	if old == 0 {
+		return nil
+	}
+	var pinned []inventory.Path
+	for _, scope := range scopes {
+		if scope.vars != nil && scope.major != major {
+			pinned = append(pinned, scope.vars.Path)
+		}
+	}
+	_, err := m.ReplaceAll(fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major),
+		inventory.WithLiteralTargets(inventory.LiteralScalars|inventory.LiteralComments),
+		inventory.WithoutLiteralPaths(pinned...), inventory.WithIdentifier("pg_package_alias"))
+	return err
 }
 
 func configureTemplatePGVersion(globals *inventory.MappingEditor, mode string) int {
-	templateVersion, _ := mappingInteger(globals, "pg_version")
+	value, _ := globals.Lookup("pg_version")
+	templateVersion := inventoryPGMajor(value)
 	if templateVersion == 0 && pgMajorTemplateMode.MatchString(mode) {
 		templateVersion, _ = strconv.Atoi(strings.TrimPrefix(mode, "pg"))
 	}
 	return templateVersion
 }
 
-func chooseEffectivePGVersion(mode string, requested, templateVersion int) int {
-	if requested > 0 && !isPinnedPGVersionMode(mode) {
-		return requested
-	}
-	return templateVersion
+// Empty lists denote kernels bound to the major declared in the installed template.
+var forkTemplateMajors = map[string][]int{
+	"agens": {}, "ivory": {}, "pgtde": {}, "polar": {},
+	"mysql": {19}, "mssql": {18, 17},
+	"mongo": {16, 17, 18}, "oriole": {16, 17, 18}, "pgedge": {15, 16, 17, 18},
 }
 
-func isPinnedPGVersionMode(mode string) bool {
-	switch mode {
-	case "mssql", "polar", "fork/mssql", "fork/polar":
-		return true
+func templateKernel(mode string) string {
+	name, fork := strings.CutPrefix(mode, "fork/")
+	if name == "halo" {
+		return "mysql"
 	}
-	return pgMajorTemplateMode.MatchString(mode)
+	if _, known := forkTemplateMajors[name]; known || (fork && name != "pgsql" && name != "citus") {
+		return name
+	}
+	return ""
+}
+
+// Return the effective major and the kernel whose cluster declarations must follow it.
+func resolveTemplatePGVersion(mode string, requested, templateVersion int) (int, string) {
+	if pgMajorTemplateMode.MatchString(mode) {
+		return templateVersion, ""
+	}
+	kernel := templateKernel(mode)
+	if requested > 0 {
+		return requested, kernel
+	}
+	if kernel == "mysql" || kernel == "mssql" {
+		return forkTemplateMajors[kernel][0], kernel
+	}
+	return templateVersion, ""
+}
+
+func validateKernelPGVersion(mode, kernel string, requested, templateVersion int) error {
+	if kernel == "" || requested == 0 {
+		return nil
+	}
+	supported := forkTemplateMajors[kernel]
+	if len(supported) == 0 && templateVersion > 0 {
+		supported = []int{templateVersion}
+	}
+	if !slices.Contains(supported, requested) {
+		return commandFailedf(output.CodeStyConfigureInvalidArgs, "kernel template %s does not support PostgreSQL %d (supported majors: %v)", mode, requested, supported)
+	}
+	return nil
 }
 
 func enableChinaTemplateKey(mutation *inventory.Mutation, key string) error {
@@ -422,23 +455,15 @@ func pgVersionOverrideWarnings(doc *inventory.Document, target int) []string {
 
 var pgMajorTemplateMode = regexp.MustCompile(`^pg[0-9]+$`)
 
-func mappingInteger(mapping *inventory.MappingEditor, key string) (int, bool) {
-	value, ok := mapping.Lookup(key)
-	if !ok || value == nil || value.Scalar == nil || value.Scalar.Kind != inventory.IntegerScalar {
-		return 0, false
+func inventoryPGMajor(value *inventory.Value) int {
+	if value == nil || value.Scalar == nil || (value.Scalar.Kind != inventory.IntegerScalar && value.Scalar.Kind != inventory.StringScalar) {
+		return 0
 	}
-	switch number := value.Scalar.Value.(type) {
-	case int:
-		return number, true
-	case int64:
-		return int(number), int64(int(number)) == number
-	case uint:
-		return int(number), uint(int(number)) == number
-	case uint64:
-		return int(number), uint64(int(number)) == number
-	default:
-		return 0, false
+	v, err := strconv.Atoi(fmt.Sprint(value.Scalar.Value))
+	if err != nil {
+		return 0
 	}
+	return v
 }
 
 func formatOptionalPGVersion(version int) string {
@@ -495,8 +520,7 @@ func upsertProxyEnv(mutation *inventory.Mutation, proxy map[string]string) error
 	return nil
 }
 
-func enableBetaRepoModules(mutation *inventory.Mutation) (bool, error) {
-	globals := mutation.AllVars()
+func configureBetaRepoModules(globals *inventory.MappingEditor, beta bool) (bool, error) {
 	enabled := false
 	for _, key := range []string{"node_repo_modules", "repo_modules"} {
 		value, ok := globals.Lookup(key)
@@ -507,18 +531,24 @@ func enableBetaRepoModules(mutation *inventory.Mutation) (bool, error) {
 		for i := range modules {
 			modules[i] = strings.TrimSpace(modules[i])
 		}
-		if slices.Contains(modules, "beta") {
+		hasBeta := slices.Contains(modules, "beta")
+		if beta == hasBeta {
+			enabled = enabled || hasBeta
+			continue
+		}
+		if beta {
+			pgsql := slices.Index(modules, "pgsql")
+			if pgsql < 0 {
+				continue
+			}
+			modules = slices.Insert(modules, pgsql+1, "beta")
 			enabled = true
-			continue
+		} else {
+			modules = slices.DeleteFunc(modules, func(module string) bool { return module == "beta" })
 		}
-		pgsql := slices.Index(modules, "pgsql")
-		if pgsql < 0 {
-			continue
-		}
-		if err := globals.Set(key, strings.Join(slices.Insert(modules, pgsql+1, "beta"), ",")); err != nil {
+		if err := globals.Set(key, strings.Join(modules, ",")); err != nil {
 			return false, err
 		}
-		enabled = true
 	}
 	return enabled, nil
 }

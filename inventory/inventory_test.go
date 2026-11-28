@@ -332,6 +332,42 @@ func TestFlowInsertDeleteAndBlockInsert(t *testing.T) {
 	}
 }
 
+func TestMutationDeleteSequenceItem(t *testing.T) {
+	const prefix = "all:\n  vars:\n    items:"
+	for _, tc := range []struct {
+		name, before, after string
+		indexes             []int
+	}{
+		{"flow", " [ first, {name: middle}, 'last', first ]", " [ 'last' ]", []int{3, 1, 0}},
+		{"singleton", " [last,] # key", " [] # key", []int{0}},
+		{"comment delimiter", " [ # ]\n      {name: O'Reilly},\n    ]", " [ # ]\n      \n    ]", []int{0}},
+		{"comment after first item", " [first, # keep\n      last]", " [ # keep\n      last]", []int{0}},
+		{"multiline flow", " [first, # keep, this\n      middle # more, comments\n      , last]", " [first, # keep, this\n       # more, comments\n      last]", []int{1}},
+		{"block", "\n      - first  # keep\n      # independent\n      - name: remove\n        schema: some\n      - last", "\n      - first  # keep\n      # independent\n      - last", []int{1}},
+		{"indentless", "  # key\r\n    # independent\r\n    - first\r\n    -\r\n      name: last\r\n", " []  # key\r\n    # independent\r\n", []int{1, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := []byte(prefix + tc.before)
+			doc, err := Parse("list.yml", source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := doc.Mutate()
+			for _, index := range tc.indexes {
+				if err := m.Delete(AllVars("items").ChildIndex(index)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, _, err := m.Commit()
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertByteExact(t, "list edit", []byte(prefix+tc.after), result.Bytes())
+			assertByteExact(t, "immutable source", source, doc.Bytes())
+		})
+	}
+}
+
 func TestBlockInsertInheritsPaddingAndCommentColumn(t *testing.T) {
 	source := []byte("all:\n  vars:\n    short     : old       # existing value\n    # keep this standalone comment with next\n    next      : keep      # next value\n")
 	doc, err := Parse("aligned.yml", source)
