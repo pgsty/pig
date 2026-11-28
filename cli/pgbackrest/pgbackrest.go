@@ -41,10 +41,19 @@ type Config struct {
 
 // DefaultConfig returns a new Config with default values.
 func DefaultConfig() *Config {
-	return &Config{
-		ConfigPath: DefaultConfigPath,
-		DbSU:       utils.GetDBSU(""),
+	return (&Config{}).withDefaults()
+}
+
+func (cfg *Config) withDefaults() *Config {
+	var effective Config
+	if cfg != nil {
+		effective = *cfg
 	}
+	if effective.ConfigPath == "" {
+		effective.ConfigPath = DefaultConfigPath
+	}
+	effective.DbSU = utils.GetDBSU(effective.DbSU)
+	return &effective
 }
 
 // Pre-compiled regex patterns
@@ -84,19 +93,13 @@ func ListStanzaNames(configPath, dbsu string) ([]string, error) {
 		return nil, fmt.Errorf("%w: cannot read config file: %v", ErrConfigNotFound, err)
 	}
 
-	var stanzas []string
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if matches := sectionRegex.FindStringSubmatch(line); matches != nil {
-			section := matches[1]
-			if !strings.HasPrefix(section, "global") {
-				stanzas = append(stanzas, section)
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
+	rows, err := parseStanzaConfigs(content)
+	if err != nil {
 		return nil, fmt.Errorf("error parsing config file: %w", err)
+	}
+	var stanzas []string
+	for _, row := range rows {
+		stanzas = append(stanzas, row.Name)
 	}
 	return stanzas, nil
 }
@@ -129,38 +132,22 @@ func GetPgPathFromConfig(configPath, stanza, dbsu string) string {
 	return ""
 }
 
-// readConfigFile reads the config file content, using DBSU privilege escalation if needed.
-// Uses the 3-tier execution strategy from utils.DBSUCommandStdout:
-//   - If current user is DBSU: read directly
-//   - If current user is root: use "su - <dbsu> -c cat"
-//   - Otherwise: use "sudo -H -u <dbsu> -- cat"
+// readConfigFile tries the caller's permissions first. Only a permission
+// error warrants a second read under the selected database account.
 func readConfigFile(configPath, dbsu string) (string, error) {
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-
-	// If current user is DBSU, read directly
-	if utils.IsDBSU(dbsu) {
-		content, err := os.ReadFile(configPath)
-		if err != nil {
-			return "", err
-		}
-		return string(content), nil
-	}
-
-	// Try direct read first (may succeed if file is world-readable)
 	content, err := os.ReadFile(configPath)
-	if err == nil {
-		return string(content), nil
-	}
-
-	// Check if it's a permission error - if so, use DBSU
-	if os.IsPermission(err) {
+	dbsu = utils.GetDBSU(dbsu)
+	if os.IsPermission(err) && !utils.IsDBSU(dbsu) {
 		logrus.Debugf("permission denied reading %s, trying as %s", configPath, dbsu)
-		return utils.DBSUCommandStdout(dbsu, []string{"cat", configPath})
+		// Preserve the exact native config path, including symlink/.. traversal,
+		// and the cat invocation accepted by existing sudoers rules.
+		args := []string{"cat"}
+		if strings.HasPrefix(configPath, "-") {
+			args = append(args, "--")
+		}
+		return utils.DBSUCommandStdout(dbsu, append(args, configPath))
 	}
-
-	return "", err
+	return string(content), err
 }
 
 // GetEffectiveConfig returns merged config with defaults and auto-detection.
@@ -169,19 +156,7 @@ func GetEffectiveConfig(cfg *Config) (*Config, error) {
 	if cfg == nil {
 		return nil, errors.New("pgBackRest configuration is required")
 	}
-	result := &Config{
-		ConfigPath: cfg.ConfigPath,
-		Stanza:     cfg.Stanza,
-		Repo:       cfg.Repo,
-		DbSU:       cfg.DbSU,
-	}
-
-	if result.ConfigPath == "" {
-		result.ConfigPath = DefaultConfigPath
-	}
-	if result.DbSU == "" {
-		result.DbSU = utils.GetDBSU("")
-	}
+	result := cfg.withDefaults()
 
 	// Check config file exists (use DBSU if needed for permission)
 	if err := checkConfigExists(result.ConfigPath, result.DbSU); err != nil {
@@ -226,15 +201,8 @@ func RequireExplicitStanza(cfg *Config) ([]string, error) {
 	if cfg != nil && cfg.Stanza != "" {
 		return nil, nil
 	}
-	configPath := DefaultConfigPath
-	dbsu := ""
-	if cfg != nil {
-		if cfg.ConfigPath != "" {
-			configPath = cfg.ConfigPath
-		}
-		dbsu = cfg.DbSU
-	}
-	stanzas, err := ListStanzaNames(configPath, dbsu)
+	effective := cfg.withDefaults()
+	stanzas, err := ListStanzaNames(effective.ConfigPath, effective.DbSU)
 	if err != nil || len(stanzas) <= 1 {
 		return nil, nil
 	}

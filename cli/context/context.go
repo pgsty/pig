@@ -873,13 +873,8 @@ func collectPgBackRestContext() *PgBackRestContext {
 
 	// Use the first stanza for context (pgbackrest info returns an array).
 	info := infos[0]
-	if len(infos) == 1 && info.Status.Code != 0 {
-		lower := strings.ToLower(info.Status.Message)
-		if strings.Contains(lower, "stanza") &&
-			(strings.Contains(lower, "not found") || strings.Contains(lower, "missing") || strings.Contains(lower, "does not exist")) {
-			ctx.Configured = false
-			return ctx
-		}
+	if len(infos) == 1 && info.Status.MissingStanza() {
+		return ctx
 	}
 
 	ctx.Configured = true

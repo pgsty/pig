@@ -90,12 +90,8 @@ func backupListResult(cfg *Config) *output.Result {
 			WithDetail("pgbackrest info returned empty result").
 			WithData(data)
 	}
-	if len(infos) == 1 && infos[0].Status.Code != 0 {
-		code := output.CodePbInfoFailed
-		if isStanzaNotFoundMessage(infos[0].Status.Message) {
-			code = output.CodePbStanzaNotFound
-		}
-		return output.Fail(code, infos[0].Status.Message).WithData(data)
+	if failure := singleStanzaFailure(infos); failure != nil {
+		return failure.WithData(data)
 	}
 
 	return output.OK("pgBackRest backups listed", data)
@@ -123,49 +119,36 @@ func normalizeLsType(opts *LsOptions) (string, error) {
 }
 
 func loadRepoList(cfg *Config) ([]RepoListItem, error) {
-	effCfg, err := listConfigOnly(cfg)
+	content, err := readListConfig(cfg)
 	if err != nil {
 		return nil, err
-	}
-	content, err := readConfigFile(effCfg.ConfigPath, effCfg.DbSU)
-	if err != nil {
-		return nil, fmt.Errorf("%w: cannot read config file: %v", ErrConfigNotFound, err)
 	}
 	return parseRepoConfigs(content)
 }
 
 func loadStanzaList(cfg *Config) ([]StanzaListItem, error) {
-	effCfg, err := listConfigOnly(cfg)
+	content, err := readListConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	content, err := readConfigFile(effCfg.ConfigPath, effCfg.DbSU)
+	rows, err := parseStanzaConfigs(content)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot read config file: %v", ErrConfigNotFound, err)
+		return nil, fmt.Errorf("error reading config: %w", err)
 	}
-	return parseStanzaConfigs(content)
+	return rows, nil
 }
 
-func listConfigOnly(cfg *Config) (*Config, error) {
-	result := DefaultConfig()
-	if cfg != nil {
-		if cfg.ConfigPath != "" {
-			result.ConfigPath = cfg.ConfigPath
-		}
-		if cfg.Stanza != "" {
-			result.Stanza = cfg.Stanza
-		}
-		if cfg.Repo != "" {
-			result.Repo = cfg.Repo
-		}
-		if cfg.DbSU != "" {
-			result.DbSU = cfg.DbSU
-		}
+// Listing repositories and stanzas only requires a readable configuration.
+func readListConfig(cfg *Config) (string, error) {
+	effective := cfg.withDefaults()
+	if err := checkConfigExists(effective.ConfigPath, effective.DbSU); err != nil {
+		return "", err
 	}
-	if err := checkConfigExists(result.ConfigPath, result.DbSU); err != nil {
-		return nil, err
+	content, err := readConfigFile(effective.ConfigPath, effective.DbSU)
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot read config file: %v", ErrConfigNotFound, err)
 	}
-	return result, nil
+	return content, nil
 }
 
 func parseRepoConfigs(content string) ([]RepoListItem, error) {
@@ -275,18 +258,6 @@ func repoDisplayLocation(repo RepoListItem) string {
 func parseStanzaConfigs(content string) ([]StanzaListItem, error) {
 	var stanzas []StanzaListItem
 	var current *StanzaListItem
-
-	appendCurrent := func() {
-		if current == nil {
-			return
-		}
-		if current.PGPort == "" {
-			current.PGPort = "5432"
-		}
-		stanzas = append(stanzas, *current)
-		current = nil
-	}
-
 	scanner := bufio.NewScanner(strings.NewReader(content))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -296,9 +267,10 @@ func parseStanzaConfigs(content string) ([]StanzaListItem, error) {
 
 		if matches := sectionRegex.FindStringSubmatch(line); matches != nil {
 			section := matches[1]
-			appendCurrent()
+			current = nil
 			if !strings.HasPrefix(section, "global") {
-				current = &StanzaListItem{Name: section}
+				stanzas = append(stanzas, StanzaListItem{Name: section, PGPort: "5432"})
+				current = &stanzas[len(stanzas)-1]
 			}
 			continue
 		}
@@ -312,9 +284,8 @@ func parseStanzaConfigs(content string) ([]StanzaListItem, error) {
 			}
 		}
 	}
-	appendCurrent()
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("error reading config: %w", err)
+		return nil, err
 	}
 	return stanzas, nil
 }

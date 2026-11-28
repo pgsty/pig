@@ -42,16 +42,21 @@ func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
 
 	// Preserve existing semantics: if a single stanza reports non-zero status,
 	// treat it as a failure (but still include the upstream info payload).
-	if len(infos) == 1 && infos[0].Status.Code != 0 {
-		code := output.CodePbInfoFailed
-		if isStanzaNotFoundMessage(infos[0].Status.Message) {
-			code = output.CodePbStanzaNotFound
-		}
-		return output.Fail(code, infos[0].Status.Message).
-			WithData(data)
+	if failure := singleStanzaFailure(infos); failure != nil {
+		return failure.WithData(data)
 	}
-
 	return output.OK("pgBackRest backup info retrieved", data)
+}
+
+func singleStanzaFailure(infos []PgBackRestInfo) *output.Result {
+	if len(infos) != 1 || infos[0].Status.Code == 0 {
+		return nil
+	}
+	status := infos[0].Status
+	if status.MissingStanza() {
+		return output.Fail(output.CodePbStanzaNotFound, status.Message)
+	}
+	return output.Fail(output.CodePbInfoFailed, status.Message)
 }
 
 // containsAny checks if s contains any of the substrings. This is reserved
@@ -69,11 +74,7 @@ func containsAny(s string, substrings ...string) bool {
 // isStanzaNotFoundMessage checks if a status message indicates stanza is missing.
 func isStanzaNotFoundMessage(message string) bool {
 	lower := strings.ToLower(message)
-	if strings.Contains(lower, "stanza") &&
-		(strings.Contains(lower, "not found") || strings.Contains(lower, "missing") || strings.Contains(lower, "does not exist")) {
-		return true
-	}
-	return false
+	return strings.Contains(lower, "stanza") && containsAny(lower, "not found", "missing", "does not exist")
 }
 
 func infoReadFailure(err error) *output.Result {

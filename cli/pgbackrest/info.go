@@ -27,6 +27,11 @@ type PgBackRestInfo struct {
 	Status  StatusInfo    `json:"status"`
 }
 
+// MissingStanza classifies the native status shared by info, list and context.
+func (s StatusInfo) MissingStanza() bool {
+	return s.Code != 0 && isStanzaNotFoundMessage(s.Message)
+}
+
 // ArchiveInfo represents WAL archive information
 type ArchiveInfo struct {
 	Database DBRef  `json:"database"`

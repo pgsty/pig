@@ -2,8 +2,10 @@ package pgbackrest
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,4 +194,76 @@ func withDirectDBSU(t *testing.T, user string) {
 	orig := config.CurrentUser
 	config.CurrentUser = user
 	t.Cleanup(func() { config.CurrentUser = orig })
+}
+
+func TestStanzaListingAndTargetSelection(t *testing.T) {
+	cfg := &Config{ConfigPath: writePgBackRestConfig(t, `[global]
+repo1-path=/backup
+[two]
+pg1-path=/first
+pg2-path=/second
+[one]
+[two]
+pg1-path=/third
+`)}
+	names, err := ListStanzaNames(cfg.ConfigPath, cfg.DbSU)
+	if err != nil || !slices.Equal(names, []string{"two", "one", "two"}) {
+		t.Fatalf("stanza names = %v, %v", names, err)
+	}
+	rows, err := loadStanzaList(cfg)
+	want := []StanzaListItem{
+		{Name: "two", PGPath: "/second", PGPort: "5432"},
+		{Name: "one", PGPort: "5432"},
+		{Name: "two", PGPath: "/third", PGPort: "5432"},
+	}
+	if err != nil || !slices.Equal(rows, want) {
+		t.Fatalf("listed stanzas = %+v, %v", rows, err)
+	}
+	effective, err := GetEffectiveConfig(cfg)
+	if err != nil || effective.Stanza != "two" {
+		t.Fatalf("automatic stanza = %+v, %v", effective, err)
+	}
+	if target := GetPgPathFromConfig(cfg.ConfigPath, effective.Stanza, cfg.DbSU); target != "/first" {
+		t.Fatalf("restore target path = %q", target)
+	}
+	cfg.ConfigPath = writePgBackRestConfig(t, "[global]\nrepo1-path=/backup")
+	if rows, err := loadRepoList(cfg); err != nil || len(rows) != 1 {
+		t.Fatalf("repository list without stanza = %+v, %v", rows, err)
+	}
+	if _, err := GetEffectiveConfig(cfg); !errors.Is(err, ErrStanzaNotFound) {
+		t.Fatalf("operation with missing stanza = %v", err)
+	}
+}
+
+func TestConfigReadAsDBSUPreservesNativePath(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(target, "child"), filepath.Join(dir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	path := dir + "/current/../pgbackrest.conf"
+	if err := os.WriteFile(path, []byte("[selected]"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !os.IsPermission(err) {
+		t.Skip("permission fallback requires an unprivileged filesystem user")
+	}
+	withDirectDBSU(t, "fixture-caller")
+	t.Setenv("PIG_TEST_NATIVE_PATH", path)
+	sudo := `#!/bin/sh
+if [ "$1" = "-n" ]; then shift; fi
+[ "$#" = 6 ] && [ "$1" = "-H" ] && [ "$2" = "-u" ] && [ "$3" = "fixture-dbsu" ] &&
+  [ "$4" = "--" ] && [ "$5" = "cat" ] && [ "$6" = "$PIG_TEST_NATIVE_PATH" ] || exit 1
+printf '[selected]\npg1-path=/fixture/data\n'
+`
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(sudo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := GetPgPathFromConfig(path, "selected", "fixture-dbsu"); got != "/fixture/data" {
+		t.Fatalf("target from native config path = %q", got)
+	}
 }
