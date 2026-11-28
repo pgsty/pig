@@ -38,8 +38,7 @@ type pigstySourceArchive struct {
 var (
 	bootInitUser              = bootstrapSSHUser
 	bootPigstySourceAvailable = func() bool {
-		get.NetworkCondition()
-		return get.Source != get.ViaNA
+		return get.ProbeNetwork(get.ProbeOptions{}).Source != get.ViaNA
 	}
 	bootFindLocalPigstySource = findLocalPigstySource
 	bootRunPigstyInit         = runDefaultPigstyInit

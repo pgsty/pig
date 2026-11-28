@@ -2,6 +2,7 @@ package status
 
 import (
 	"fmt"
+	"os"
 	"pig/cli/ext"
 	"pig/cli/get"
 	"pig/cli/license"
@@ -176,8 +177,7 @@ func PrintStatus(logLevel, logPath string) {
 	}
 
 	fmt.Println("\n" + padHeader("Network Conditions", padding))
-	get.Details = true
-	get.NetworkCondition()
+	get.ProbeNetwork(get.ProbeOptions{Details: os.Stdout})
 }
 
 func padKV(key string, value string) {

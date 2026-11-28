@@ -41,20 +41,17 @@ func Init(opts InitOptions) error {
 		eulaAccepted = true
 	}
 
-	get.NetworkCondition()
-	if opts.Mirror {
-		get.UseChinaMirror()
-	}
+	network := get.ProbeNetwork(get.ProbeOptions{ChinaMirror: opts.Mirror})
 	var ver *get.VersionInfo
-	if get.AllVersions == nil {
+	if network.Versions == nil {
 		logrus.Warnf("Fail to get pigsty version list, use the built-in version %s", config.PigstyVersion)
 		if version == "latest" {
 			version = config.PigstyVersion
 		}
-		ver = get.IsValidVersion(version)
+		ver = network.LookupVersion(version)
 	} else {
-		version = get.CompleteVersion(version)
-		ver = get.IsValidVersion(version)
+		version = network.CompleteVersion(version)
+		ver = network.LookupVersion(version)
 	}
 	if ver == nil {
 		logrus.Errorf("invalid pigsty version: %v", version)
@@ -63,7 +60,7 @@ func Init(opts InitOptions) error {
 	version = ver.Version
 
 	logrus.Infof("Get pigsty src %s from %s to %s", ver.Version, ver.DownloadURL, opts.DownloadDir)
-	if err := get.DownloadSrc(version, opts.DownloadDir); err != nil {
+	if err := ver.DownloadTo(opts.DownloadDir); err != nil {
 		logrus.Errorf("failed to download pigsty src %s: %v", version, err)
 		return commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to download pigsty src %s: %w", version, err))
 	}
@@ -97,21 +94,18 @@ func Download(opts DownloadOptions) error {
 	}
 
 	logrus.Info("fetching pigsty version info...")
-	get.NetworkCondition()
-	if opts.Mirror {
-		get.UseChinaMirror()
-	}
-	if get.AllVersions == nil {
+	network := get.ProbeNetwork(get.ProbeOptions{ChinaMirror: opts.Mirror})
+	if network.Versions == nil {
 		logrus.Errorf("Fail to get pigsty version list")
 		return commandFailedf(output.CodeStyReleaseMetadataUnavailable, "failed to get pigsty version list")
 	}
 
-	if completeVer := get.CompleteVersion(version); completeVer != version {
+	if completeVer := network.CompleteVersion(version); completeVer != version {
 		logrus.Debugf("Complete pigsty version from %s to %s", version, completeVer)
 		version = completeVer
 	}
 
-	ver := get.IsValidVersion(version)
+	ver := network.LookupVersion(version)
 	if ver == nil {
 		logrus.Errorf("Invalid version: %s", version)
 		return commandFailedf(output.CodeStyReleaseInvalidArgs, "invalid version: %s", version)
@@ -120,7 +114,7 @@ func Download(opts DownloadOptions) error {
 	logrus.Infof("Get pigsty src %s from %s to %s", ver.Version, ver.DownloadURL, opts.DownloadDir)
 
 	logrus.Debugf("Download pigsty src %s to %s", version, opts.DownloadDir)
-	if err := get.DownloadSrc(version, opts.DownloadDir); err != nil {
+	if err := ver.DownloadTo(opts.DownloadDir); err != nil {
 		logrus.Errorf("failed to download pigsty src: %v", err)
 		return commandFailed(output.CodeStyReleaseDownloadFailed, err)
 	}
@@ -148,11 +142,8 @@ type ListOptions struct {
 
 func ListVersionsWithOptions(opts ListOptions) error {
 	logrus.Info("fetching pigsty version info...")
-	get.NetworkCondition()
-	if opts.Mirror {
-		get.UseChinaMirror()
-	}
-	if get.AllVersions == nil {
+	network := get.ProbeNetwork(get.ProbeOptions{ChinaMirror: opts.Mirror})
+	if network.Versions == nil {
 		logrus.Errorf("Fail to list pigsty versions")
 		return commandFailedf(output.CodeStyReleaseMetadataUnavailable, "failed to list pigsty versions")
 	}
@@ -167,7 +158,7 @@ func ListVersionsWithOptions(opts ListOptions) error {
 			since = "v1.0.0"
 			logrus.Debugf("list all versions, set since to %s", since)
 		} else {
-			since = get.CompleteVersion(args[0])
+			since = network.CompleteVersion(args[0])
 			logrus.Debugf("complete given %s to %s", args[0], since)
 		}
 	} else {
@@ -181,8 +172,8 @@ func ListVersionsWithOptions(opts ListOptions) error {
 	}
 	logrus.Debugf("the since version %s given", since)
 
-	logrus.Infof("pigsty versions since %s ,from %s", since, get.Source)
-	get.PrintAllVersions(since)
+	logrus.Infof("pigsty versions since %s ,from %s", since, network.Source)
+	network.PrintVersions(since)
 	return nil
 }
 

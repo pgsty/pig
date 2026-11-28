@@ -284,12 +284,12 @@ func (m *Manager) DetectRegion(region string) {
 		logrus.Debugf("using specified region: %s", region)
 		return
 	}
-	get.NetworkCondition()
-	if !get.InternetAccess {
+	network := get.ProbeNetwork(get.ProbeOptions{})
+	if !network.InternetAccess {
 		logrus.Warnf("no internet access, using default region")
 		m.Region = "default"
 	} else {
-		m.Region = get.Region
+		m.Region = network.Region
 		logrus.Debugf("detected region: %s", m.Region)
 	}
 }

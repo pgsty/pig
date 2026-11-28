@@ -53,7 +53,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 
 	region := strings.TrimSpace(strings.ToLower(opts.Region))
 	if region == "" {
-		region = detectRegion()
+		region = regionDetectFn()
 	}
 
 	domain, err := normalizeConfigureDomain(opts.Domain)
@@ -290,22 +290,12 @@ func configurePathsSameFile(sourcePath, outputPath string) (bool, error) {
 	return os.SameFile(sourceInfo, outputInfo), nil
 }
 
-func detectRegion() string {
-	return regionDetectFn()
-}
-
-// detectRegionFromNetworkCondition reuses existing get.NetworkCondition()
-// probing logic for region inference.
 func detectRegionFromNetworkCondition() string {
-	_ = networkConditionFn()
-	region := strings.TrimSpace(strings.ToLower(networkRegionFn()))
-	if region != "" {
+	network := networkProbe(get.ProbeOptions{})
+	if region := strings.ToLower(strings.TrimSpace(network.Region)); region != "" {
 		return region
 	}
-	if !internetAccessFn() {
-		return "default"
-	}
-	if networkSourceFn() == get.ViaCC {
+	if network.InternetAccess && network.Source == get.ViaCC {
 		return "china"
 	}
 	return "default"

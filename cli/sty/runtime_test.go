@@ -7,68 +7,27 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
-	"pig/cli/get"
 	"pig/cli/license"
-	"pig/internal/config"
 	"pig/internal/output"
 )
 
-func TestUsePigstyMirrorSourceRewritesDownloadURLs(t *testing.T) {
-	origSource := get.Source
-	origRegion := get.Region
-	origAllVersions := get.AllVersions
-	defer func() {
-		get.Source = origSource
-		get.Region = origRegion
-		get.AllVersions = origAllVersions
-	}()
+type versionListTransport struct{ calls atomic.Int32 }
 
-	get.Source = get.ViaIO
-	get.Region = "default"
-	get.AllVersions = []get.VersionInfo{
-		{
-			Version:     "v1.2.3",
-			Checksum:    "abc",
-			DownloadURL: config.RepoPigstyIO + "/src/pigsty-v1.2.3.tgz",
-		},
-	}
-
-	get.UseChinaMirror()
-
-	if get.Source != get.ViaCC {
-		t.Fatalf("Source = %q, want %q", get.Source, get.ViaCC)
-	}
-	if get.Region != "china" {
-		t.Fatalf("Region = %q, want china", get.Region)
-	}
-	if got := get.AllVersions[0].DownloadURL; !strings.HasPrefix(got, config.RepoPigstyCC) {
-		t.Fatalf("DownloadURL = %q, want prefix %q", got, config.RepoPigstyCC)
-	}
-	if got := get.AllVersions[0].Checksum; got != "abc" {
-		t.Fatalf("Checksum = %q, want abc", got)
-	}
-}
-
-type versionListTransport struct{}
-
-func (versionListTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (transport *versionListTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	transport.calls.Add(1)
 	const checksums = "fixture pigsty-v1.10.3.tgz\nfixture pigsty-v1.1.8.tgz\nfixture pigsty-v1.1.99-rc1.tgz\nfixture pigsty-v1.1.2.tgz\n"
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(checksums)), Header: make(http.Header), Request: req}, nil
 }
 
 func TestListVersionsPreservesHighestMatchingCompletion(t *testing.T) {
 	oldTransport, oldStdout := http.DefaultTransport, os.Stdout
-	oldVersions, oldLatest := get.AllVersions, get.LatestVersion
-	oldSource, oldRegion, oldAccess, oldDetails := get.Source, get.Region, get.InternetAccess, get.Details
 	t.Cleanup(func() {
 		http.DefaultTransport, os.Stdout = oldTransport, oldStdout
-		get.AllVersions, get.LatestVersion = oldVersions, oldLatest
-		get.Source, get.Region, get.InternetAccess, get.Details = oldSource, oldRegion, oldAccess, oldDetails
 	})
-	http.DefaultTransport = versionListTransport{}
-	get.Details = false
+	http.DefaultTransport = &versionListTransport{}
 	for input, want := range map[string]string{
 		"1.1": "v1.10.3,v1.1.99-rc1,v1.1.8", "1.10": "v1.10.3", "1": "v1.10.3",
 		"1.1.2": "v1.10.3,v1.1.99-rc1,v1.1.8,v1.1.2", "1.1.99-rc1": "v1.10.3,v1.1.99-rc1",
@@ -165,13 +124,12 @@ func TestLifecycleCommandsRunInHomeWithoutChangingProcessDirectory(t *testing.T)
 }
 
 func TestProInitRejectsBeforeNetworkOrFilesystemMutation(t *testing.T) {
-	originalManager := license.Manager
-	originalSource := get.Source
+	originalManager, originalTransport := license.Manager, http.DefaultTransport
+	transport := &versionListTransport{}
+	http.DefaultTransport = transport
 	license.Manager = &license.LicenseManager{Valid: true}
-	get.Source = "eula-sentinel"
 	t.Cleanup(func() {
-		license.Manager = originalManager
-		get.Source = originalSource
+		license.Manager, http.DefaultTransport = originalManager, originalTransport
 	})
 	t.Setenv("PIG_NON_INTERACTIVE", "1")
 
@@ -180,8 +138,8 @@ func TestProInitRejectsBeforeNetworkOrFilesystemMutation(t *testing.T) {
 	if got := lifecycleStatusCode(err); got != output.CodeStyInitEULARequired {
 		t.Fatalf("Init code = %d, want %d; error=%v", got, output.CodeStyInitEULARequired, err)
 	}
-	if get.Source != "eula-sentinel" {
-		t.Fatalf("network discovery ran before EULA: source=%q", get.Source)
+	if calls := transport.calls.Load(); calls != 0 {
+		t.Fatalf("rejected Pro init made %d network requests", calls)
 	}
 	if _, statErr := os.Lstat(target); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected Pro init mutated target: %v", statErr)

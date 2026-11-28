@@ -11,14 +11,11 @@ import (
 	"pig/internal/archive"
 	"pig/internal/config"
 	"pig/internal/utils"
-	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/sirupsen/logrus"
 )
-
-var pigstyVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
 
 // A nil override follows os.Stderr at download time. Progress is diagnostic
 // output; binding a file during package initialization bypasses later redirects.
@@ -262,25 +259,21 @@ func commitDownload(tempPath, targetPath string) error {
 	return nil
 }
 
-// DownloadSrc downloads the pigsty source package of specified version to target directory
-func DownloadSrc(version string, targetDir string) error {
-	// Get version info
-	verInfo := IsValidVersion(version)
-	if verInfo == nil {
-		return fmt.Errorf("invalid version: %s", version)
+// DownloadTo validates and atomically installs this release archive under targetDir.
+func (v VersionInfo) DownloadTo(targetDir string) error {
+	if !releaseVersion.MatchString(v.Version) {
+		return fmt.Errorf("invalid version: %s", v.Version)
 	}
-	version = verInfo.Version
-
 	var err error
 	targetDir, err = ensureTargetDir(targetDir)
 	if err != nil {
 		return err
 	}
 
-	filename := fmt.Sprintf("pigsty-%s.tgz", version)
+	filename := fmt.Sprintf("pigsty-%s.tgz", v.Version)
 	targetPath := filepath.Join(targetDir, filename)
 
-	skip, err := shouldSkipExistingFile(targetPath, verInfo.Checksum)
+	skip, err := shouldSkipExistingFile(targetPath, v.Checksum)
 	if err != nil {
 		return err
 	}
@@ -289,8 +282,8 @@ func DownloadSrc(version string, targetDir string) error {
 	}
 
 	// Start download
-	logrus.Infof("downloading: %s", verInfo.DownloadURL)
-	tempPath, downloadedChecksum, sizeMiB, err := downloadToTemp(verInfo.DownloadURL, targetDir, filename)
+	logrus.Infof("downloading: %s", v.DownloadURL)
+	tempPath, downloadedChecksum, sizeMiB, err := downloadToTemp(v.DownloadURL, targetDir, filename)
 	if err != nil {
 		return err
 	}
@@ -302,9 +295,9 @@ func DownloadSrc(version string, targetDir string) error {
 	}()
 
 	// Verify checksum if available
-	if verInfo.Checksum != "" {
-		if !strings.EqualFold(downloadedChecksum, verInfo.Checksum) {
-			return fmt.Errorf("checksum mismatch: expected %s, got %s", verInfo.Checksum, downloadedChecksum)
+	if v.Checksum != "" {
+		if !strings.EqualFold(downloadedChecksum, v.Checksum) {
+			return fmt.Errorf("checksum mismatch: expected %s, got %s", v.Checksum, downloadedChecksum)
 		}
 	}
 	if err := archive.ValidateTarGz(tempPath); err != nil {
@@ -319,41 +312,21 @@ func DownloadSrc(version string, targetDir string) error {
 	return nil
 }
 
-// IsValidVersion checks if a version string matches the expected format
-// Format: vX.Y.Z[-{a|b|c|alpha|beta|rc}N]
-// Returns a VersionInfo with download URL based on region
-func IsValidVersion(version string) *VersionInfo {
-	// Ensure version has 'v' prefix if it starts with a number
-	if len(version) > 0 && version[0] >= '0' && version[0] <= '9' {
-		version = "v" + version
-	}
-
-	// Check if version matches expected format
-	if !pigstyVersionRe.MatchString(version) {
+// LookupVersion retains checksums from the selected list. A full version that
+// is absent from the list can still be downloaded from the selected mirror.
+func (n Network) LookupVersion(version string) *VersionInfo {
+	version = "v" + strings.TrimPrefix(version, "v")
+	if !releaseVersion.MatchString(version) {
 		return nil
 	}
-
-	// First check if version exists in AllVersions cache
-	for _, v := range AllVersions {
+	for _, v := range n.Versions {
 		if v.Version == version {
 			return &v
 		}
 	}
-
-	// If not in cache, create VersionInfo based on region
-	// Choose repository based on Source/Region (default to io)
-	var baseURL string
-	if Source == ViaCC || Region == "china" {
+	baseURL := config.RepoPigstyIO
+	if n.Source == ViaCC || n.Region == "china" {
 		baseURL = config.RepoPigstyCC
-	} else {
-		baseURL = config.RepoPigstyIO
 	}
-
-	filename := fmt.Sprintf("pigsty-%s.tgz", version)
-	return &VersionInfo{
-		Version:     version,
-		DownloadURL: fmt.Sprintf("%s/src/%s", baseURL, filename),
-		// Checksum will be empty for versions not in cache
-		Checksum: "",
-	}
+	return &VersionInfo{Version: version, DownloadURL: releaseURL(baseURL, version)}
 }

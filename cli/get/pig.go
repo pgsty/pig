@@ -20,9 +20,8 @@ import (
 func UpdatePig(pigVer, region string) error {
 	var err error
 	if region == "" {
-		NetworkCondition()
-		logrus.Debugf("region is set to: %s", Region)
-		region = Region
+		region = ProbeNetwork(ProbeOptions{}).Region
+		logrus.Debugf("region is set to: %s", region)
 	}
 	baseURL := config.RepoPigstyIO
 	if region == "china" {
@@ -66,7 +65,7 @@ func UpdatePig(pigVer, region string) error {
 		filename = fmt.Sprintf("pig_%s-1_%s.deb", pigVer, config.OSArch)
 		packageURL = fmt.Sprintf("%s/pkg/pig/v%s/%s", baseURL, pigVer, filename)
 	case config.DistroMAC:
-		PrintInstallMethod()
+		printInstallMethod(region)
 		return fmt.Errorf("macos is not supported yet")
 	default:
 		return fmt.Errorf("unsupported platform: %s (%s)", config.OSVendor, config.OSType)
@@ -199,14 +198,8 @@ func fetchLatestPigVersion(latestURL string) (string, error) {
 	return version, nil
 }
 
-var pigVersionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
-
-func ValidVersion(version string) bool {
-	return pigVersionPattern.MatchString(version)
-}
-
-func PrintInstallMethod() {
-	if Region == "china" {
+func printInstallMethod(region string) {
+	if region == "china" {
 		fmt.Printf("\nInstall the latest pig (china mirror)\ncurl -fsSL %s/get | bash\n\n", config.RepoPigstyCC)
 	} else {
 		fmt.Printf("\nInstall the latest pig\ncurl -fsSL %s/get | bash\n\n", config.RepoPigstyIO)

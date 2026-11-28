@@ -18,21 +18,8 @@ import (
 	"pig/internal/config"
 )
 
-func TestIsValidVersion_NormalizesNumericPrefix(t *testing.T) {
-	origSource := Source
-	origRegion := Region
-	origAllVersions := AllVersions
-	defer func() {
-		Source = origSource
-		Region = origRegion
-		AllVersions = origAllVersions
-	}()
-
-	Source = ViaNA
-	Region = "default"
-	AllVersions = nil
-
-	info := IsValidVersion("1.2.3")
+func TestLookupVersion_NormalizesNumericPrefix(t *testing.T) {
+	info := (Network{}).LookupVersion("1.2.3")
 	if info == nil {
 		t.Fatal("expected non-nil VersionInfo")
 	}
@@ -47,11 +34,11 @@ func TestIsValidVersion_NormalizesNumericPrefix(t *testing.T) {
 	}
 }
 
-func TestIsValidVersion_Invalid(t *testing.T) {
-	if info := IsValidVersion("v1"); info != nil {
+func TestLookupVersion_Invalid(t *testing.T) {
+	if info := (Network{}).LookupVersion("v1"); info != nil {
 		t.Fatalf("expected nil for invalid version, got %+v", info)
 	}
-	if info := IsValidVersion("bad"); info != nil {
+	if info := (Network{}).LookupVersion("bad"); info != nil {
 		t.Fatalf("expected nil for invalid version, got %+v", info)
 	}
 }
@@ -153,7 +140,7 @@ func TestDownloadSrcAtomicallyReplacesInvalidArchive(t *testing.T) {
 		_, _ = w.Write(archive)
 	}))
 	defer server.Close()
-	restoreDownloadVersions(t, VersionInfo{Version: "v1.2.3", DownloadURL: server.URL})
+	version := VersionInfo{Version: "v1.2.3", DownloadURL: server.URL}
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "pigsty-v1.2.3.tgz")
@@ -161,7 +148,7 @@ func TestDownloadSrcAtomicallyReplacesInvalidArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := DownloadSrc("v1.2.3", dir); err != nil {
+	if err := version.DownloadTo(dir); err != nil {
 		t.Fatalf("DownloadSrc: %v", err)
 	}
 	got, err := os.ReadFile(target)
@@ -185,16 +172,16 @@ func TestDownloadSrcPreservesExistingFileWhenCandidateChecksumDiffers(t *testing
 		_, _ = w.Write(bad)
 	}))
 	defer server.Close()
-	restoreDownloadVersions(t, VersionInfo{
+	version := VersionInfo{
 		Version: "v1.2.3", DownloadURL: server.URL, Checksum: hex.EncodeToString(checksum[:]),
-	})
+	}
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "pigsty-v1.2.3.tgz")
 	if err := os.WriteFile(target, old, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := DownloadSrc("v1.2.3", dir); err == nil {
+	if err := version.DownloadTo(dir); err == nil {
 		t.Fatal("DownloadSrc unexpectedly accepted a checksum-mismatched candidate")
 	}
 	got, err := os.ReadFile(target)
@@ -213,14 +200,14 @@ func TestDownloadSrcPreservesExistingFileWhenUncheckedCandidateIsInvalid(t *test
 		_, _ = w.Write([]byte("truncated-or-invalid-response"))
 	}))
 	defer server.Close()
-	restoreDownloadVersions(t, VersionInfo{Version: "v1.2.3", DownloadURL: server.URL})
+	version := VersionInfo{Version: "v1.2.3", DownloadURL: server.URL}
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "pigsty-v1.2.3.tgz")
 	if err := os.WriteFile(target, old, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := DownloadSrc("v1.2.3", dir); err == nil || !strings.Contains(err.Error(), "archive is invalid") {
+	if err := version.DownloadTo(dir); err == nil || !strings.Contains(err.Error(), "archive is invalid") {
 		t.Fatalf("DownloadSrc error = %v, want archive validation failure", err)
 	}
 	got, err := os.ReadFile(target)
@@ -241,14 +228,14 @@ func TestDownloadSrcSkipsValidatedArchiveWithoutChecksum(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
-	restoreDownloadVersions(t, VersionInfo{Version: "v1.2.3", DownloadURL: server.URL})
+	version := VersionInfo{Version: "v1.2.3", DownloadURL: server.URL}
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "pigsty-v1.2.3.tgz")
 	if err := os.WriteFile(target, archive, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := DownloadSrc("v1.2.3", dir); err != nil {
+	if err := version.DownloadTo(dir); err != nil {
 		t.Fatalf("DownloadSrc: %v", err)
 	}
 	if requests != 0 {
@@ -262,7 +249,7 @@ func TestConcurrentDownloadsLeaveOneCompleteArchive(t *testing.T) {
 		_, _ = w.Write(archive)
 	}))
 	defer server.Close()
-	restoreDownloadVersions(t, VersionInfo{Version: "v1.2.3", DownloadURL: server.URL})
+	version := VersionInfo{Version: "v1.2.3", DownloadURL: server.URL}
 
 	dir := t.TempDir()
 	start := make(chan struct{})
@@ -270,7 +257,7 @@ func TestConcurrentDownloadsLeaveOneCompleteArchive(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		go func() {
 			<-start
-			done <- DownloadSrc("v1.2.3", dir)
+			done <- version.DownloadTo(dir)
 		}()
 	}
 	close(start)
@@ -284,13 +271,6 @@ func TestConcurrentDownloadsLeaveOneCompleteArchive(t *testing.T) {
 		t.Fatalf("final concurrent archive is incomplete: bytes=%d err=%v", len(got), err)
 	}
 	assertNoDownloadParts(t, dir)
-}
-
-func restoreDownloadVersions(t *testing.T, versions ...VersionInfo) {
-	t.Helper()
-	original := AllVersions
-	AllVersions = versions
-	t.Cleanup(func() { AllVersions = original })
 }
 
 func testSourceArchive(t *testing.T, content string) []byte {

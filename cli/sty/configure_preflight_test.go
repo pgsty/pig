@@ -187,23 +187,23 @@ func TestDetectRegionFromNetworkConditionUsesSource(t *testing.T) {
 	restore := savePreflightHooks()
 	defer restore()
 
-	networkConditionFn = func() string { return get.ViaCC }
-	internetAccessFn = func() bool { return true }
-	networkSourceFn = func() string { return get.ViaCC }
-	networkRegionFn = func() string { return "" }
+	networkProbe = func(get.ProbeOptions) get.Network {
+		return get.Network{Source: get.ViaCC, InternetAccess: true}
+	}
 	if region := detectRegionFromNetworkCondition(); region != "china" {
 		t.Fatalf("expected china region from ViaCC, got %q", region)
 	}
 
-	networkConditionFn = func() string { return get.ViaIO }
-	networkSourceFn = func() string { return get.ViaIO }
-	networkRegionFn = func() string { return "" }
+	networkProbe = func(get.ProbeOptions) get.Network {
+		return get.Network{Source: get.ViaIO, InternetAccess: true}
+	}
 	if region := detectRegionFromNetworkCondition(); region != "default" {
 		t.Fatalf("expected default region from ViaIO, got %q", region)
 	}
 
-	networkConditionFn = func() string { return get.ViaNA }
-	internetAccessFn = func() bool { return false }
+	networkProbe = func(get.ProbeOptions) get.Network {
+		return get.Network{Source: get.ViaNA, InternetAccess: false}
+	}
 	if region := detectRegionFromNetworkCondition(); region != "default" {
 		t.Fatalf("expected default region with no internet, got %q", region)
 	}
@@ -520,10 +520,9 @@ func TestDetectRegionFromNetworkConditionPrefersReportedRegion(t *testing.T) {
 	restore := savePreflightHooks()
 	defer restore()
 
-	networkConditionFn = func() string { return get.ViaCC }
-	networkRegionFn = func() string { return "europe" }
-	networkSourceFn = func() string { return get.ViaCC }
-	internetAccessFn = func() bool { return true }
+	networkProbe = func(get.ProbeOptions) get.Network {
+		return get.Network{Source: get.ViaCC, InternetAccess: true, Region: "europe"}
+	}
 
 	if region := detectRegionFromNetworkCondition(); region != "europe" {
 		t.Fatalf("expected explicit reported region precedence, got %q", region)
@@ -723,10 +722,7 @@ func savePreflightHooks() func() {
 	origNetworkInterfaces := networkInterfacesFn
 	origInterfaceAddrs := interfaceAddrsFn
 	origLocalIPv4Candidates := localIPv4CandidatesFn
-	origNetworkCondition := networkConditionFn
-	origInternetAccess := internetAccessFn
-	origNetworkSource := networkSourceFn
-	origNetworkRegion := networkRegionFn
+	origNetworkProbe := networkProbe
 	origOSType := config.OSType
 	origOSVendor := config.OSVendor
 	origOSVersion := config.OSVersion
@@ -751,10 +747,7 @@ func savePreflightHooks() func() {
 		networkInterfacesFn = origNetworkInterfaces
 		interfaceAddrsFn = origInterfaceAddrs
 		localIPv4CandidatesFn = origLocalIPv4Candidates
-		networkConditionFn = origNetworkCondition
-		internetAccessFn = origInternetAccess
-		networkSourceFn = origNetworkSource
-		networkRegionFn = origNetworkRegion
+		networkProbe = origNetworkProbe
 		config.OSType = origOSType
 		config.OSVendor = origOSVendor
 		config.OSVersion = origOSVersion

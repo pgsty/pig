@@ -1,8 +1,16 @@
 package get
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"pig/internal/config"
 )
 
 func TestGetVerFromName(t *testing.T) {
@@ -114,14 +122,7 @@ e62f9ce9f89a58958609da7b234bf2f2  pigsty-v3.1.0.tgz
 }
 
 func TestCompleteVersion(t *testing.T) {
-	origAllVersions := AllVersions
-	origLatest := LatestVersion
-	defer func() {
-		AllVersions = origAllVersions
-		LatestVersion = origLatest
-	}()
-
-	AllVersions = []VersionInfo{
+	network := Network{Versions: []VersionInfo{
 		{Version: "v4.0.0"},
 		{Version: "v2.7.0"},
 		{Version: "v2.0.2"},
@@ -129,8 +130,7 @@ func TestCompleteVersion(t *testing.T) {
 		{Version: "v2.0.0"},
 		{Version: "v1.5.1"},
 		{Version: "v1.0.0"},
-	}
-	LatestVersion = "v4.0.0"
+	}}
 
 	tests := []struct {
 		input    string
@@ -159,9 +159,119 @@ func TestCompleteVersion(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		result := CompleteVersion(tt.input)
+		result := network.CompleteVersion(tt.input)
 		if result != tt.expected {
 			t.Errorf("CompleteVersion(%s) = %s, expected %s", tt.input, result, tt.expected)
 		}
 	}
+}
+
+type probeTransport func(*http.Request) (*http.Response, error)
+
+func (f probeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Different commands may probe concurrently and choose different mirrors. A
+// list containing only prereleases must fall back to the built-in stable version.
+func TestNetworkSnapshotsAreIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		name, ioList, ccList   string
+		google, mirror         bool
+		source, region, latest string
+	}{
+		{"io-first", "abc pigsty-v9.2.0.tgz", "def pigsty-v9.9.0.tgz", true, false, ViaIO, "default", "v9.2.0"},
+		{"mirror-keeps-metadata", "abc pigsty-v9.2.0.tgz", "", true, true, ViaCC, "china", "v9.2.0"},
+		{"cc-only", "", "def pigsty-v9.9.0.tgz", false, false, ViaCC, "china", "v9.9.0"},
+		{"prerelease-only", "abc pigsty-v9.9.0-rc1.tgz", "", true, false, ViaIO, "default", config.PigstyVersion},
+		{"offline", "", "", false, false, ViaNA, "default", config.PigstyVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+				code, body := http.StatusOK, ""
+				switch r.URL.Host {
+				case "repo.pigsty.io":
+					body = tc.ioList
+				case "repo.pigsty.cc":
+					body = tc.ccList
+				case "www.google.com":
+					if !tc.google {
+						code = http.StatusServiceUnavailable
+					}
+				}
+				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			network := probeNetwork(t.Context(), client, ProbeOptions{ChinaMirror: tc.mirror})
+			if network.Source != tc.source || network.Region != tc.region ||
+				network.CompleteVersion("latest") != tc.latest || network.InternetAccess != (tc.google || tc.ioList != "" || tc.ccList != "") {
+				t.Fatalf("unexpected network snapshot: %+v", network)
+			}
+			if tc.mirror {
+				v := network.LookupVersion("9.2.0")
+				if v == nil || v.DownloadURL != config.RepoPigstyCC+"/src/pigsty-v9.2.0.tgz" || v.Checksum != "abc" {
+					t.Fatalf("mirrored release = %+v", v)
+				}
+			}
+		})
+	}
+}
+
+func TestCancelledProbeReturnsBeforeSlowEndpoints(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{}, 3)
+	release := make(chan struct{})
+	defer close(release)
+	client := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-r.Context().Done()
+		<-release
+		return nil, r.Context().Err()
+	})}
+	var details bytes.Buffer
+	done := make(chan Network, 1)
+	go func() { done <- probeNetwork(ctx, client, ProbeOptions{Details: &details}) }()
+	for range 3 {
+		<-started
+	}
+	cancel()
+	select {
+	case n := <-done:
+		if n.Source != ViaNA || n.InternetAccess || !strings.Contains(details.String(), "Inferred Region") {
+			t.Fatalf("cancelled probe = %+v, details %q", n, &details)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe waited for endpoints after cancellation")
+	}
+}
+
+type slowProbeDetails struct {
+	bytes.Buffer
+}
+
+func (w *slowProbeDetails) Write(data []byte) (int, error) {
+	time.Sleep(time.Second)
+	return w.Buffer.Write(data)
+}
+
+func TestSlowDiagnosticsDoNotChangeNetworkSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		client := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host != "www.google.com" {
+				time.Sleep(20 * time.Millisecond)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("abc pigsty-v9.2.0.tgz"))}, nil
+		})}
+		var details slowProbeDetails
+		n := probeNetwork(ctx, client, ProbeOptions{Details: &details})
+		if n.Source != ViaIO || n.Region != "default" || !n.InternetAccess {
+			t.Fatalf("slow diagnostic writer changed snapshot: %+v", n)
+		}
+		for _, tag := range []string{googleProbe, ViaIO, ViaCC} {
+			if !strings.Contains(details.String(), tag) {
+				t.Fatalf("missing %s observation: %s", tag, &details)
+			}
+		}
+	})
 }

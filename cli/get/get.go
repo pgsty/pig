@@ -3,31 +3,35 @@ package get
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
-	"pig/internal/config"
 	"strings"
 	"time"
-)
 
-var DefaultTimeout = 1500 * time.Millisecond
+	"pig/internal/config"
+)
 
 const (
 	ViaIO = "pigsty.io"
 	ViaCC = "pigsty.cc"
 	ViaNA = "nowhere"
+
+	googleProbe = "google.com"
 )
 
-var (
-	Source         = ViaNA
-	Region         = "default"
-	InternetAccess = false
-	LatestVersion  = config.PigstyVersion
-	AllVersions    []VersionInfo
-	Details        = false
-)
+type ProbeOptions struct {
+	ChinaMirror bool      // Use the China mirror for release downloads after discovery.
+	Details     io.Writer // Optional human-readable probe diagnostics.
+}
 
-// VersionInfo represents version metadata including checksum and download URL
-// Used by network probing, checksum parsing, and source package download.
+// Network contains the observations and the release list from one probe.
+type Network struct {
+	Source         string
+	Region         string
+	InternetAccess bool
+	Versions       []VersionInfo
+}
+
 type VersionInfo struct {
 	Version     string
 	Checksum    string
@@ -38,200 +42,131 @@ type probeResult struct {
 	tag      string
 	ok       bool
 	versions []VersionInfo
+	detail   string
 }
 
-func probeChecksumsEndpoint(ctx context.Context, timeout time.Duration, baseURL, tag string, details bool, resultChan chan<- probeResult) {
-	url := baseURL + "/src/checksums"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		if details {
-			fmt.Printf("%-10s request error\n", tag)
-		}
-		resultChan <- probeResult{tag: tag}
-		return
+func probeEndpoint(ctx context.Context, client *http.Client, tag, url string) probeResult {
+	result := probeResult{tag: tag}
+	method := http.MethodGet
+	if tag == googleProbe {
+		method = http.MethodHead
 	}
-
-	client := &http.Client{Timeout: timeout}
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	if err != nil {
+		result.detail = fmt.Sprintf("%-10s request error", tag)
+		return result
+	}
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		if details {
-			fmt.Printf("%-10s unreachable\n", tag)
+		message := "unreachable"
+		if tag == googleProbe {
+			message = "request error"
 		}
-		resultChan <- probeResult{tag: tag}
-		return
+		result.detail = fmt.Sprintf("%-10s %s", tag, message)
+		return result
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		resultChan <- probeResult{tag: tag}
-		return
-	}
-
-	versions, err := ParseChecksums(resp.Body, tag)
-	if err != nil {
-		if details {
-			fmt.Printf("%-10s parse error: %v\n", tag, err)
+		if tag == googleProbe {
+			result.detail = fmt.Sprintf("%-10s ping fail: %d ms", tag, time.Since(start).Milliseconds())
 		}
-		resultChan <- probeResult{tag: tag}
-		return
+		return result
 	}
-
-	if details {
-		fmt.Printf("%s  ping ok: %d ms\n", tag, time.Since(start).Milliseconds())
+	if tag == googleProbe {
+		result.ok = true
+		result.detail = fmt.Sprintf("%-10s ping ok: %d ms", tag, time.Since(start).Milliseconds())
+		return result
 	}
-
-	resultChan <- probeResult{
-		tag:      tag,
-		ok:       len(versions) > 0,
-		versions: versions,
+	result.versions, err = ParseChecksums(resp.Body, tag)
+	if err != nil {
+		result.detail = fmt.Sprintf("%-10s parse error: %v", tag, err)
+		return result
 	}
+	result.ok = len(result.versions) > 0
+	result.detail = fmt.Sprintf("%s  ping ok: %d ms", tag, time.Since(start).Milliseconds())
+	return result
 }
 
-func probeGoogle(ctx context.Context, timeout time.Duration, details bool, resultChan chan<- probeResult) {
-	printTag := "google.com"
-	url := "https://www.google.com"
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-	if err != nil {
-		if details {
-			fmt.Printf("%-10s request error\n", printTag)
-		}
-		resultChan <- probeResult{tag: "google"}
-		return
-	}
-
-	client := &http.Client{Timeout: timeout}
-	start := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		if details {
-			fmt.Printf("%-10s request error\n", printTag)
-		}
-		resultChan <- probeResult{tag: "google"}
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusOK {
-		if details {
-			fmt.Printf("%-10s ping ok: %d ms\n", printTag, time.Since(start).Milliseconds())
-		}
-		resultChan <- probeResult{tag: "google", ok: true}
-		return
-	}
-
-	if details {
-		fmt.Printf("%-10s ping fail: %d ms\n", printTag, time.Since(start).Milliseconds())
-	}
-	resultChan <- probeResult{tag: "google"}
-}
-
-// NetworkCondition probes repository endpoints and returns the fastest responding one.
-func NetworkCondition() string {
-	return NetworkConditionWithTimeout(DefaultTimeout)
-}
-
-// NetworkConditionWithTimeout probes repository endpoints with a specified timeout.
-func NetworkConditionWithTimeout(timeout time.Duration) string {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// ProbeNetwork checks the three endpoints within a single deadline. A usable
+// IO checksum list takes precedence over CC regardless of response order.
+func ProbeNetwork(opts ProbeOptions) Network {
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
+	return probeNetwork(ctx, &http.Client{Transport: http.DefaultTransport}, opts)
+}
 
-	resultChan := make(chan probeResult, 3)
-
-	go probeGoogle(ctx, timeout, Details, resultChan)
-	go probeChecksumsEndpoint(ctx, timeout, config.RepoPigstyIO, ViaIO, Details, resultChan)
-	go probeChecksumsEndpoint(ctx, timeout, config.RepoPigstyCC, ViaCC, Details, resultChan)
-
-	var ioData, ccData []VersionInfo
-	ioSuccess := false
-	ccSuccess := false
-	googleSuccess := false
-	receivedCount := 0
-
-LOOP:
-	for receivedCount < 3 {
+func probeNetwork(ctx context.Context, client *http.Client, opts ProbeOptions) Network {
+	endpoints := map[string]string{
+		googleProbe: "https://www.google.com",
+		ViaIO:       config.RepoPigstyIO + "/src/checksums",
+		ViaCC:       config.RepoPigstyCC + "/src/checksums",
+	}
+	results := make(chan probeResult, len(endpoints))
+	for tag, url := range endpoints {
+		go func() { results <- probeEndpoint(ctx, client, tag, url) }()
+	}
+	seen := make(map[string]probeResult, len(endpoints))
+collect:
+	for range endpoints {
 		select {
-		case res := <-resultChan:
-			receivedCount++
-			switch res.tag {
-			case ViaIO:
-				if res.ok {
-					ioSuccess = true
-					ioData = res.versions
-				}
-			case ViaCC:
-				if res.ok {
-					ccSuccess = true
-					ccData = res.versions
-				}
-			case "google":
-				googleSuccess = res.ok
-			}
+		case res := <-results:
+			seen[res.tag] = res
 		case <-ctx.Done():
-			break LOOP
+			// Include observations already queued when the deadline was observed.
+			for range len(results) {
+				res := <-results
+				seen[res.tag] = res
+			}
+			break collect
 		}
 	}
-	if ioSuccess {
-		Source = ViaIO
-		AllVersions = ioData
-	} else if ccSuccess {
-		Source = ViaCC
-		AllVersions = ccData
-	} else {
-		Source = ViaNA
-		AllVersions = nil
-	}
 
-	InternetAccess = ioSuccess || ccSuccess || googleSuccess
-	if InternetAccess && !googleSuccess {
-		Region = "china"
-	} else {
-		Region = "default"
-	}
-
-	for _, v := range AllVersions {
-		if !strings.Contains(v.Version, "-") {
-			LatestVersion = v.Version
+	network := Network{Source: ViaNA, Region: "default"}
+	for _, tag := range []string{ViaIO, ViaCC} {
+		if result := seen[tag]; result.ok {
+			network.Source, network.Versions = tag, result.versions
 			break
 		}
 	}
-
-	if Details {
-		fmt.Println("Internet Access   : ", InternetAccess)
-		fmt.Println("Pigsty Repo       : ", Source)
-		fmt.Println("Inferred Region   : ", Region)
-		fmt.Println("Latest Pigsty Ver : ", LatestVersion)
+	network.InternetAccess = network.Source != ViaNA || seen[googleProbe].ok
+	if network.InternetAccess && !seen[googleProbe].ok {
+		network.Region = "china"
 	}
-
-	return Source
-}
-
-// UseChinaMirror forces the Pigsty release source to the China mirror
-// (pigsty.cc) and rewrites cached version download URLs accordingly.
-func UseChinaMirror() {
-	Source = ViaCC
-	Region = "china"
-	for i := range AllVersions {
-		filename := fmt.Sprintf("pigsty-%s.tgz", AllVersions[i].Version)
-		AllVersions[i].DownloadURL = fmt.Sprintf("%s/src/%s", config.RepoPigstyCC, filename)
+	if opts.Details != nil {
+		for _, tag := range []string{googleProbe, ViaIO, ViaCC} {
+			if detail := seen[tag].detail; detail != "" {
+				fmt.Fprintln(opts.Details, detail)
+			}
+		}
+		fmt.Fprintln(opts.Details, "Internet Access   : ", network.InternetAccess)
+		fmt.Fprintln(opts.Details, "Pigsty Repo       : ", network.Source)
+		fmt.Fprintln(opts.Details, "Inferred Region   : ", network.Region)
+		fmt.Fprintln(opts.Details, "Latest Pigsty Ver : ", network.latestVersion())
 	}
-}
-
-func PrintAllVersions(since string) {
-	if since == "" {
-		since = "v3.0.0"
-	}
-	if AllVersions == nil {
-		NetworkCondition()
-		if AllVersions == nil {
-			return
+	if opts.ChinaMirror {
+		network.Source, network.Region = ViaCC, "china"
+		for i, v := range network.Versions {
+			network.Versions[i].DownloadURL = releaseURL(config.RepoPigstyCC, v.Version)
 		}
 	}
+	return network
+}
+
+func (n Network) latestVersion() string {
+	for _, v := range n.Versions {
+		if !strings.Contains(v.Version, "-") {
+			return v.Version
+		}
+	}
+	return config.PigstyVersion
+}
+
+func (n Network) PrintVersions(since string) {
 	const format = "%-10s\t%-36s\t%s\n"
 	fmt.Printf(format, "VERSION", "CHECKSUM", "DOWNLOAD URL")
 	fmt.Println(strings.Repeat("-", 90))
-	for _, v := range AllVersions {
+	for _, v := range n.Versions {
 		if CompareVersions(v.Version, since) >= 0 {
 			fmt.Printf(format, v.Version, v.Checksum, v.DownloadURL)
 		}

@@ -145,7 +145,8 @@ func TestStyDownloadLegacyWrapperStreams(t *testing.T) {
 				if scenario.format == config.OUTPUT_JSON {
 					config.OutputFormat = config.OUTPUT_TEXT
 					stdout, stderr, err := captureStyDownloadStreams(t, func() error {
-						return get.DownloadSrc("v4.6.0", t.TempDir())
+						release := get.VersionInfo{Version: "v4.6.0", DownloadURL: config.RepoPigstyIO + "/src/pigsty-v4.6.0.tgz"}
+						return release.DownloadTo(t.TempDir())
 					})
 					if err != nil || stdout != "" || !strings.Contains(stderr, "download pigsty-v4.6.0.tgz [") {
 						t.Fatalf("wrapper did not restore progress writer: error=%v stdout=%q stderr=%q", err, stdout, stderr)
@@ -159,8 +160,6 @@ func TestStyDownloadLegacyWrapperStreams(t *testing.T) {
 func setupStyDownloadFixture(t *testing.T, server *httptest.Server) {
 	t.Helper()
 	originalTransport, originalDownloadTransport := http.DefaultTransport, utils.DefaultClient().Transport
-	originalVersions, originalLatest := get.AllVersions, get.LatestVersion
-	originalSource, originalRegion, originalAccess, originalDetails := get.Source, get.Region, get.InternetAccess, get.Details
 	originalFormat, originalManager := config.OutputFormat, license.Manager
 	originalInit, originalGet := pigstyInitExec, pigstyGetExec
 	originalVersion, originalDir, originalPath := pigstyVersion, pigstyDownloadDir, pigstyInitPath
@@ -168,8 +167,6 @@ func setupStyDownloadFixture(t *testing.T, server *httptest.Server) {
 	originalInitMirror, originalGetMirror := pigstyInitMirror, pigstyGetMirror
 	t.Cleanup(func() {
 		http.DefaultTransport, utils.DefaultClient().Transport = originalTransport, originalDownloadTransport
-		get.AllVersions, get.LatestVersion = originalVersions, originalLatest
-		get.Source, get.Region, get.InternetAccess, get.Details = originalSource, originalRegion, originalAccess, originalDetails
 		config.OutputFormat, license.Manager = originalFormat, originalManager
 		pigstyInitExec, pigstyGetExec = originalInit, originalGet
 		pigstyVersion, pigstyDownloadDir, pigstyInitPath = originalVersion, originalDir, originalPath
@@ -184,7 +181,6 @@ func setupStyDownloadFixture(t *testing.T, server *httptest.Server) {
 	}
 	transport := styDownloadFixtureTransport{base: base, transport: server.Client().Transport}
 	http.DefaultTransport, utils.DefaultClient().Transport = transport, transport
-	get.AllVersions, get.Details = nil, false
 	license.Manager = &license.LicenseManager{}
 	pigstyInitExec, pigstyGetExec = stycli.Init, stycli.Download
 	pigstyVersion = ""

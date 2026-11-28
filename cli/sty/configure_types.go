@@ -44,10 +44,7 @@ var (
 	interfaceAddrsFn                = func(iface net.Interface) ([]net.Addr, error) { return iface.Addrs() }
 	localIPv4CandidatesFn           = localIPv4Candidates
 
-	networkConditionFn = get.NetworkCondition
-	internetAccessFn   = func() bool { return get.InternetAccess }
-	networkSourceFn    = func() string { return get.Source }
-	networkRegionFn    = func() string { return get.Region }
+	networkProbe = get.ProbeNetwork
 )
 
 // ConfigureOptions contains native configure options.

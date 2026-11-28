@@ -28,16 +28,14 @@ func ParseChecksums(r io.Reader, source string) ([]VersionInfo, error) {
 			continue
 		}
 
-		var downloadURL string
+		baseURL := config.RepoPigstyCC
 		if source == ViaIO {
-			downloadURL = fmt.Sprintf("%s/src/%s", config.RepoPigstyIO, filename)
-		} else {
-			downloadURL = fmt.Sprintf("%s/src/%s", config.RepoPigstyCC, filename)
+			baseURL = config.RepoPigstyIO
 		}
 		versions = append(versions, VersionInfo{
 			Version:     version,
 			Checksum:    checksum,
-			DownloadURL: downloadURL,
+			DownloadURL: releaseURL(baseURL, version),
 		})
 	}
 
@@ -53,16 +51,25 @@ func ParseChecksums(r io.Reader, source string) ([]VersionInfo, error) {
 	return versions, nil
 }
 
-var pigstyTarballVersionPattern = regexp.MustCompile(`^pigsty-(v\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?)\.tgz$`)
+var releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
 
-// GetVerFromName extracts semantic version from filename
-// Format: pigsty-vX.Y.Z[-{a|b|c|alpha|beta|rc}N].tgz
+// ValidVersion accepts release operands with or without a leading v.
+func ValidVersion(version string) bool {
+	return releaseVersion.MatchString("v" + strings.TrimPrefix(version, "v"))
+}
+
+func releaseURL(baseURL, version string) string {
+	return fmt.Sprintf("%s/src/pigsty-%s.tgz", baseURL, version)
+}
+
+// GetVerFromName accepts only the canonical pigsty-vX.Y.Z[-prerelease].tgz filename.
 func GetVerFromName(filename string) (string, error) {
-	matches := pigstyTarballVersionPattern.FindStringSubmatch(filename)
-	if len(matches) != 2 {
+	name, prefix := strings.CutPrefix(filename, "pigsty-")
+	version, suffix := strings.CutSuffix(name, ".tgz")
+	if !prefix || !suffix || !releaseVersion.MatchString(version) {
 		return "", fmt.Errorf("invalid filename format: %s", filename)
 	}
-	return matches[1], nil
+	return version, nil
 }
 
 // CompareVersions compares two semantic versions
@@ -101,16 +108,16 @@ func compareMainVersion(v1, v2 string) int {
 }
 
 // CompleteVersion will complete half-baked version string into latest match stable version
-func CompleteVersion(version string) string {
+func (n Network) CompleteVersion(version string) string {
 	if version == "latest" {
-		return LatestVersion
+		return n.latestVersion()
 	}
 	if !strings.HasPrefix(version, "v") {
 		version = "v" + version
 	}
 
 	// If it's already a valid version, return as-is
-	if IsValidVersion(version) != nil {
+	if releaseVersion.MatchString(version) {
 		return version
 	}
 
@@ -119,7 +126,7 @@ func CompleteVersion(version string) string {
 
 	// Find highest matching stable version
 	var highest string
-	for _, v := range AllVersions {
+	for _, v := range n.Versions {
 		if strings.Contains(v.Version, "-") {
 			continue // Skip pre-release versions
 		}
