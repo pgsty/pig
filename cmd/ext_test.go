@@ -3,6 +3,7 @@ package cmd
 import (
 	"testing"
 
+	"pig/cli/ext"
 	"pig/internal/output"
 )
 
@@ -90,7 +91,7 @@ func TestExtUpdateMirrorFlagReloadsCatalogFromMirror(t *testing.T) {
 	var loaded bool
 	var gotPgVer int
 	var gotNames []string
-	extUpdateProbeVersionExec = func() (int, error) {
+	extUpdateProbeVersionExec = func(ext.MajorProbeOptions, []string) (int, error) {
 		return 17, nil
 	}
 	extUpdateReloadCatalogResultExec = func(mirror bool) *output.Result {

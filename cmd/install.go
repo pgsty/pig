@@ -56,18 +56,19 @@ Examples:
 		if err := ext.ReloadCatalog(); err != nil {
 			return err
 		}
+		target := ext.MajorProbeOptions{Version: installPgVer, PGConfig: installPgConfig, DefaultVersion: pgver.DefaultMajor}
 		// Plan mode: show plan without executing install.
 		if installPlan {
 			var pgVer int
 			if !installNoTranslation {
-				probed, err := ext.ProbePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
+				probed, err := target.ProbePackageVersion(args)
 				if err != nil {
 					return handleExtProbeError(err)
 				}
 				pgVer = probed
 			}
 
-			plan := install.BuildInstallPlan(pgVer, args, installYes, installNoTranslation)
+			plan := install.BuildInstallPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
 			return handlePlanOutput(plan)
 		}
 
@@ -79,7 +80,7 @@ Examples:
 		}, func() error {
 			var pgVer int
 			if !installNoTranslation {
-				probed, err := ext.ProbePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
+				probed, err := target.ProbePackageVersion(args)
 				if err != nil {
 					return err
 				}
@@ -92,15 +93,6 @@ Examples:
 			return nil
 		})
 	},
-}
-
-// installProbeVersion returns the PostgreSQL version to use
-func installProbeVersion() (int, error) {
-	return ext.ProbePostgresMajorVersion(ext.MajorProbeOptions{
-		Version:        installPgVer,
-		PGConfig:       installPgConfig,
-		DefaultVersion: pgver.DefaultMajor,
-	})
 }
 
 func init() {

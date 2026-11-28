@@ -121,7 +121,7 @@ func removalAliasTarget(alias string, pgVer int) (string, int) {
 	}
 	switch alias {
 	case "openhalo", "openhalodb", "openhalo-19", "openhalo19":
-		return alias, 19
+		return alias, openHaloMajor
 	case "pgtde", "percona-core", "percona-main", "ivorysql5", "ivorysql-5":
 		return alias, 18 // These existing aliases explicitly pin PG 18.
 	default:

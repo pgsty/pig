@@ -73,7 +73,7 @@ not filter records out. --pkg lists leading package records.`,
 	Annotations: ancsAnn("pig ext list", "query", "stable", "safe", true, "safe", "none", "current", 100),
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := extProbeVersion()
+		pgVer, err := ext.ProbePostgresMajorVersion(extTarget())
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -100,7 +100,7 @@ var extStatusCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Annotations: ancsAnn("pig ext status", "query", "volatile", "safe", true, "safe", "none", "current", 200),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if _, err := extProbeVersion(); err != nil {
+		if _, err := ext.ProbePostgresMajorVersion(extTarget()); err != nil {
 			return handleExtProbeError(err)
 		}
 		result := ext.GetExtStatus(extShowContrib)
@@ -115,7 +115,7 @@ var extScanCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Annotations: ancsAnn("pig ext scan", "query", "volatile", "safe", true, "safe", "none", "current", 500),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if _, err := extProbeVersion(); err != nil {
+		if _, err := ext.ProbePostgresMajorVersion(extTarget()); err != nil {
 			return handleExtProbeError(err)
 		}
 		result := ext.ScanExtensionsResult()
@@ -147,14 +147,15 @@ Description:
   pig ext add postgis -o json --plan         # plan output in JSON format
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
+		target := extTarget()
+		pgVer, err := target.ProbePackageVersion(args)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
 
 		// Plan mode: show plan without executing
 		if extAddPlan {
-			plan := ext.BuildAddPlan(pgVer, args, extYes)
+			plan := ext.BuildAddPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
 			return handlePlanOutput(plan)
 		}
 
@@ -195,14 +196,15 @@ the plan does not predict all package-manager dependency removals.`,
   pig ext rm orioledb-server -v 17 --plan     # preview explicit OrioleDB kernel removal
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
+		target := extTarget()
+		pgVer, err := target.ProbePackageVersion(args)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
 
 		// Plan mode: show plan without executing
 		if extRmPlan {
-			plan, err := ext.BuildRmPlan(pgVer, args, extYes)
+			plan, err := ext.BuildRmPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
 			if outputErr := handlePlanOutput(plan); outputErr != nil {
 				return outputErr
 			}
@@ -238,7 +240,7 @@ Description:
 			return handleAuxResult(result)
 		}
 
-		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extUpdateProbeVersionExec)
+		pgVer, err := extUpdateProbeVersionExec(extTarget(), args)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -259,7 +261,7 @@ Description:
 }
 
 var (
-	extUpdateProbeVersionExec        = extProbeVersion
+	extUpdateProbeVersionExec        = ext.MajorProbeOptions.ProbePackageVersion
 	extUpdateReloadCatalogResultExec = func(mirror bool) *output.Result { return ext.ReloadCatalogResult(mirror) }
 	extUpdateLoadCatalogExec         = ext.ReloadCatalog
 	extUpdateExec                    = ext.UpgradeExtensions
@@ -280,7 +282,7 @@ var extImportCmd = &cobra.Command{
   pig ext import -d /www/pigsty postgis # import to specific path
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		pgVer, err := ext.ProbePackageVersion(args, extPgVer != 0 || extPgConfig != "", extProbeVersion)
+		pgVer, err := extTarget().ProbePackageVersion(args)
 		if err != nil {
 			return handleExtProbeError(err)
 		}
@@ -342,13 +344,8 @@ var extAvailCmd = &cobra.Command{
 	},
 }
 
-// extProbeVersion returns the PostgreSQL version to use.
-func extProbeVersion() (int, error) {
-	return ext.ProbePostgresMajorVersion(ext.MajorProbeOptions{
-		Version:     extPgVer,
-		PGConfig:    extPgConfig,
-		CodedErrors: true,
-	})
+func extTarget() ext.MajorProbeOptions {
+	return ext.MajorProbeOptions{Version: extPgVer, PGConfig: extPgConfig, CodedErrors: true}
 }
 
 func init() {

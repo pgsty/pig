@@ -10,9 +10,9 @@ import (
 
 // BuildInstallPlan constructs a structured execution plan for pig install.
 // It previews package resolution and command execution without running install.
-func BuildInstallPlan(pgVer int, names []string, yes bool, noTranslation bool) *output.Plan {
-	command := buildInstallCommand(names, yes, noTranslation)
-	tx, err := prepareInstall(pgVer, names, PackageOptions{Yes: yes, NoTranslation: noTranslation})
+func BuildInstallPlan(pgVer int, names []string, opts ext.PackagePlanOptions) *output.Plan {
+	command := opts.Command("pig install", names)
+	tx, err := prepareInstall(pgVer, names, PackageOptions{Yes: opts.Yes, NoTranslation: opts.NoTranslation})
 	if err != nil {
 		risk := "No compatible package manager available for current OS"
 		if len(names) == 0 {
@@ -31,7 +31,7 @@ func BuildInstallPlan(pgVer int, names []string, yes bool, noTranslation bool) *
 		Actions:  buildInstallActions(tx),
 		Affects:  buildInstallAffects(tx.resolved),
 		Expected: buildInstallExpected(tx.resolved),
-		Risks:    buildInstallRisks(tx.resolved, noTranslation),
+		Risks:    buildInstallRisks(tx.resolved, opts.NoTranslation),
 	}
 }
 
@@ -130,18 +130,4 @@ func buildInstallRisks(resolved *ext.PackageResolveResult, noTranslation bool) [
 		return nil
 	}
 	return risks
-}
-
-func buildInstallCommand(names []string, yes bool, noTranslation bool) string {
-	parts := []string{"pig", "install"}
-	if yes {
-		parts = append(parts, "-y")
-	}
-	if noTranslation {
-		parts = append(parts, "-n")
-	}
-	if len(names) > 0 {
-		parts = append(parts, names...)
-	}
-	return utils.ShellQuoteArgs(parts)
 }

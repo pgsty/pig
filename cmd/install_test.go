@@ -59,6 +59,10 @@ func TestInstallPlanUsesConfiguredCatalog(t *testing.T) {
 	if ext.Catalog.DataPath != path || !strings.Contains(raw, "review-pg18") {
 		t.Fatalf("install ignored configured catalog: path=%q, result=%s", ext.Catalog.DataPath, raw)
 	}
+	var plan struct{ Command string }
+	if err := json.Unmarshal([]byte(raw), &plan); err != nil || !strings.Contains(plan.Command, "-v 18") {
+		t.Fatalf("plan lost the explicit PostgreSQL target: %q, %v", plan.Command, err)
+	}
 }
 
 func TestInstallOpenHaloVersionSelection(t *testing.T) {

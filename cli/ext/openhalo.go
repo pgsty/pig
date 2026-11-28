@@ -12,6 +12,8 @@ import (
 // OpenHaloPackage is both the native package name and the build recipe.
 const OpenHaloPackage = "openhalodb-19"
 
+const openHaloMajor = 19
+
 var numberedOpenHalo = regexp.MustCompile("^openhalo(db)?-?[0-9]+$")
 
 // OpenHaloTarget recognizes kernel operands without treating source filenames as aliases.
@@ -28,7 +30,7 @@ func OpenHaloTarget(name string) (string, error) {
 }
 
 func openHaloAvailableOn(osCode string) bool {
-	return validOSCodes[osCode] && pgver.SupportsOS(osCode, 19)
+	return validOSCodes[osCode] && pgver.SupportsOS(osCode, openHaloMajor)
 }
 
 // ValidateOpenHaloPackages checks translated operands. Zero means the caller did not select a major.
@@ -47,8 +49,8 @@ func validateOpenHaloPackage(name string, explicitPG int) error {
 	if err != nil || target == "" {
 		return err
 	}
-	if explicitPG != 0 && explicitPG != 19 {
-		return fmt.Errorf("%s requires PostgreSQL 19, got %d", base, explicitPG)
+	if explicitPG != 0 && explicitPG != openHaloMajor {
+		return fmt.Errorf("%s requires PostgreSQL %d, got %d", base, openHaloMajor, explicitPG)
 	}
 	if (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) || !openHaloAvailableOn(config.OSCode) {
 		return fmt.Errorf("%s is unavailable on %s", target, config.OSCode)

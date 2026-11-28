@@ -85,10 +85,10 @@ func removalSafetyCalls(t *testing.T, path string, want []string) {
 	}
 }
 
-func removalSafetyBlocked(t *testing.T, major int, names []string, yes bool, fragments ...string) {
+func removalSafetyBlocked(t *testing.T, major int, names []string, yes bool, fragments ...string) *output.Plan {
 	t.Helper()
 	calls := removalSafetyRecorder(t)
-	plan, err := BuildRmPlan(major, names, yes)
+	plan, err := BuildRmPlan(major, names, PackagePlanOptions{Yes: yes})
 	removalSafetyCalls(t, calls, nil)
 	result := RmExtensions(major, names, yes)
 	removalSafetyCalls(t, calls, nil)
@@ -119,12 +119,13 @@ func removalSafetyBlocked(t *testing.T, major int, names []string, yes bool, fra
 	if !ok || len(data.Removed) != 0 || !slices.Equal(data.Requested, names) {
 		t.Fatalf("blocked removal data = %#v; want original requests and zero removed packages", result.Data)
 	}
+	return plan
 }
 
 func removalSafetyAllowed(t *testing.T, major int, names, want []string, yes bool) *output.Plan {
 	t.Helper()
 	calls := removalSafetyRecorder(t)
-	plan, err := BuildRmPlan(major, names, yes)
+	plan, err := BuildRmPlan(major, names, PackagePlanOptions{Yes: yes})
 	removalSafetyCalls(t, calls, nil)
 	if err != nil || plan == nil {
 		t.Fatalf("allowed plan = %#v, error = %v", plan, err)
@@ -307,6 +308,12 @@ func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 		t.Run("openhalo_alias_with_bundled_extension", func(t *testing.T) {
 			removalSafetyBlocked(t, 19, []string{"openhalo-19", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
 		})
+		t.Run("blocked_mixed_major_plan", func(t *testing.T) {
+			plan := removalSafetyBlocked(t, 18, []string{"openhalo", "pg_trgm"}, false, "pg_trgm")
+			if !strings.Contains(strings.Join(plan.Risks, " "), "separately") {
+				t.Errorf("mixed-major plan risks = %v, want separate previews", plan.Risks)
+			}
+		})
 		t.Run("alias_does_not_authorize_other_major", func(t *testing.T) {
 			removalSafetyBlocked(t, 17, []string{"pg18-server", "plpgsql"}, true, "plpgsql", Catalog.ExtNameMap["plpgsql"].PackageName(17), "pg17-server")
 		})
@@ -384,7 +391,7 @@ func TestRemovalSafetyDoesNotProtectInstallOrUpdate(t *testing.T) {
 				command := []string{config.PackageManagerCmd(), operation}
 				var result *output.Result
 				if operation == "install" {
-					plan := BuildAddPlan(18, names, true)
+					plan := BuildAddPlan(18, names, PackagePlanOptions{Yes: true})
 					if plan == nil || len(plan.Actions) == 0 {
 						t.Fatalf("install plan lost protected packages: %#v", plan)
 					}

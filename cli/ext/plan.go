@@ -12,8 +12,41 @@ import (
 	"pig/internal/utils"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
+
+// PackagePlanOptions captures the user's selectors separately from the resolved
+// major used to translate names. Only pig install accepts NoTranslation.
+type PackagePlanOptions struct {
+	Target        MajorProbeOptions
+	Yes           bool
+	NoTranslation bool
+}
+
+// Command renders a package command with its original operand boundaries.
+func (o PackagePlanOptions) Command(prefix string, names []string) string {
+	args := strings.Fields(prefix)
+	if o.Target.Version != 0 {
+		args = append(args, "-v", strconv.Itoa(o.Target.Version))
+	}
+	if o.Target.PGConfig != "" {
+		args = append(args, "-p", o.Target.PGConfig)
+	}
+	if o.Yes {
+		args = append(args, "-y")
+	}
+	if o.NoTranslation {
+		args = append(args, "-n")
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "-") {
+			args = append(args, "--")
+			break
+		}
+	}
+	return utils.ShellQuoteArgs(append(args, names...))
+}
 
 // ============================================================================
 // BuildAddPlan
@@ -21,10 +54,11 @@ import (
 
 // BuildAddPlan constructs a structured execution plan for ext add.
 // It shows what will happen without actually executing the installation.
-func BuildAddPlan(pgVer int, names []string, yes bool) *output.Plan {
+func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) *output.Plan {
+	command := opts.Command("pig ext add", names)
 	if Catalog == nil {
 		return &output.Plan{
-			Command:  buildAddCommand(names),
+			Command:  command,
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "error: extension catalog not initialized",
@@ -33,7 +67,7 @@ func BuildAddPlan(pgVer int, names []string, yes bool) *output.Plan {
 	}
 	if len(names) == 0 {
 		return &output.Plan{
-			Command:  buildAddCommand(names),
+			Command:  command,
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "error: no extensions specified",
@@ -47,19 +81,13 @@ func BuildAddPlan(pgVer int, names []string, yes bool) *output.Plan {
 
 	resolution := ResolveExtensionPackages(pgVer, names, true)
 	resolved, notFound := resolution.resolved, resolution.unresolved
-	return buildAddPlanFromState(names, resolved, notFound, pgVer, yes)
-}
-
-// buildAddPlanFromState constructs an add plan from given state.
-// This is separated for easier testing.
-func buildAddPlanFromState(names []string, resolved []resolvedExt, notFound []string, pgVer int, yes bool) *output.Plan {
-	actions := buildPackageActions(resolved, notFound, pkgOpInstall, yes)
+	actions := buildPackageActions(resolution, pkgOpInstall, opts.Yes)
 	affects := buildAddAffects(resolved, pgVer)
 	expected := buildAddExpected(resolved)
 	risks := buildAddRisks(resolved, notFound)
 
 	return &output.Plan{
-		Command:  buildAddCommand(names),
+		Command:  command,
 		Actions:  actions,
 		Affects:  affects,
 		Expected: expected,
@@ -67,7 +95,8 @@ func buildAddPlanFromState(names []string, resolved []resolvedExt, notFound []st
 	}
 }
 
-func buildPackageActions(resolved []resolvedExt, notFound []string, operation pkgOp, yes bool) []output.Action {
+func buildPackageActions(resolution *PackageResolveResult, operation pkgOp, yes bool) []output.Action {
+	resolved, notFound := resolution.resolved, resolution.unresolved
 	actions := []output.Action{}
 	step := 1
 
@@ -88,14 +117,10 @@ func buildPackageActions(resolved []resolvedExt, notFound []string, operation pk
 		step++
 
 		// Step: execute package manager
-		var allPkgs []string
-		for _, r := range resolved {
-			allPkgs = append(allPkgs, r.packages...)
-		}
-		command := buildPackageManagerCommand(operation, yes, allPkgs)
+		command := buildPackageManagerCommand(operation, yes, resolution.Packages)
 		actions = append(actions, output.Action{
 			Step:        step,
-			Description: fmt.Sprintf("Execute: sudo %s", strings.Join(command, " ")),
+			Description: "Execute: sudo " + utils.ShellQuoteArgs(command),
 		})
 		step++
 	}
@@ -128,17 +153,25 @@ func buildAddAffects(resolved []resolvedExt, pgVer int) []output.Resource {
 		}
 	}
 
-	// Check if any extension needs shared_preload_libraries
+	seenService := make(map[int]bool)
 	for _, r := range resolved {
-		if r.ext != nil && r.ext.NeedLoad {
-			affects = append(affects, output.Resource{
-				Type:   "service",
-				Name:   fmt.Sprintf("postgresql-%d", pgVer),
-				Impact: "may require restart",
-				Detail: fmt.Sprintf("extension %s needs shared_preload_libraries", r.name),
-			})
-			break // Only add service entry once
+		if r.ext == nil || !r.ext.NeedLoad {
+			continue
 		}
+		major := pgVer
+		if kernel, _ := OpenHaloTarget(r.ext.Name); kernel != "" {
+			major = openHaloMajor
+		}
+		if seenService[major] {
+			continue
+		}
+		seenService[major] = true
+		affects = append(affects, output.Resource{
+			Type:   "service",
+			Name:   fmt.Sprintf("postgresql-%d", major),
+			Impact: "may require restart",
+			Detail: fmt.Sprintf("extension %s needs shared_preload_libraries", r.name),
+		})
 	}
 
 	return affects
@@ -173,20 +206,33 @@ func buildAddRisks(resolved []resolvedExt, notFound []string) []string {
 	return risks
 }
 
-func buildAddCommand(names []string) string {
-	return fmt.Sprintf("pig ext add %s", strings.Join(names, " "))
-}
-
 // ============================================================================
 // BuildRmPlan
 // ============================================================================
 
 // BuildRmPlan constructs a structured execution plan for ext rm.
 // It shows what will happen without actually executing the removal.
-func BuildRmPlan(pgVer int, names []string, yes bool) (*output.Plan, error) {
+func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Plan, error) {
+	if pgVer == 0 {
+		pgVer = pgver.DefaultMajor
+	}
+	// Freeze a destructive replay to a major even if pg_config later moves.
+	fixed := 0
+	for _, name := range names {
+		base, _, _ := strings.Cut(name, "=")
+		if kernel, _ := OpenHaloTarget(base); kernel != "" {
+			fixed++
+		}
+	}
+	replayMajor := pgVer
+	if fixed > 0 && fixed == len(names) {
+		replayMajor = openHaloMajor
+	}
+	opts.Target = MajorProbeOptions{Version: replayMajor}
+	command := opts.Command("pig ext rm", names)
 	if Catalog == nil {
 		return &output.Plan{
-			Command:  buildRmCommand(names),
+			Command:  command,
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "error: extension catalog not initialized",
@@ -195,7 +241,7 @@ func BuildRmPlan(pgVer int, names []string, yes bool) (*output.Plan, error) {
 	}
 	if len(names) == 0 {
 		return &output.Plan{
-			Command:  buildRmCommand(names),
+			Command:  command,
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "error: no extensions specified",
@@ -203,14 +249,10 @@ func BuildRmPlan(pgVer int, names []string, yes bool) (*output.Plan, error) {
 		}, nil
 	}
 
-	if pgVer == 0 {
-		pgVer = pgver.DefaultMajor
-	}
-
 	resolution := ResolveExtensionPackages(pgVer, names, false)
-	command := fmt.Sprintf("%s -v %d", buildRmCommand(names), pgVer)
-	if yes {
-		command += " --yes"
+	var replayRisks []string
+	if fixed > 0 && fixed < len(names) && pgVer != openHaloMajor {
+		replayRisks = []string{fmt.Sprintf("The pinned replay selects PostgreSQL %d, but OpenHalo requires %d. Preview the two major versions separately before removal.", pgVer, openHaloMajor)}
 	}
 	if blocked := checkRemovalSafety(pgVer, resolution); len(blocked) > 0 {
 		message := removalSafetyMessage(blocked)
@@ -225,14 +267,13 @@ func BuildRmPlan(pgVer int, names []string, yes bool) (*output.Plan, error) {
 			Affects:       []output.Resource{},
 			Expected:      message,
 			Preconditions: checks,
+			Risks:         replayRisks,
 		}, fmt.Errorf("%s", message)
 	}
-	resolved, notFound := resolution.resolved, resolution.unresolved
-
-	plan := buildRmPlanFromState(names, resolved, notFound, yes)
-	plan.Command = command
+	plan := buildRmPlanFromState(command, resolution, opts.Yes)
 	plan.Boundary = "OS packages, including all extensions they provide; package-manager dependency removals are not simulated"
 	addRemovalPackageDetails(plan, pgVer, resolution)
+	plan.Risks = append(plan.Risks, replayRisks...)
 	return plan, nil
 }
 
@@ -265,10 +306,11 @@ func addRemovalPackageDetails(plan *output.Plan, pgVer int, resolution *PackageR
 
 // buildRmPlanFromState constructs a remove plan from given state.
 // This is separated for easier testing.
-func buildRmPlanFromState(names []string, resolved []resolvedExt, notFound []string, yes bool) *output.Plan {
+func buildRmPlanFromState(command string, resolution *PackageResolveResult, yes bool) *output.Plan {
+	resolved, notFound := resolution.resolved, resolution.unresolved
 	if len(resolved) == 0 {
 		return &output.Plan{
-			Command:  buildRmCommand(names),
+			Command:  command,
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "No packages to remove",
@@ -276,13 +318,13 @@ func buildRmPlanFromState(names []string, resolved []resolvedExt, notFound []str
 		}
 	}
 
-	actions := buildPackageActions(resolved, notFound, pkgOpRemove, yes)
+	actions := buildPackageActions(resolution, pkgOpRemove, yes)
 	affects := buildRmAffects(resolved)
 	expected := buildRmExpected(resolved)
 	risks := buildRmRisks(resolved, notFound)
 
 	return &output.Plan{
-		Command:  buildRmCommand(names),
+		Command:  command,
 		Actions:  actions,
 		Affects:  affects,
 		Expected: expected,
@@ -351,8 +393,4 @@ func buildRmRisks(resolved []resolvedExt, notFound []string) []string {
 	}
 
 	return risks
-}
-
-func buildRmCommand(names []string) string {
-	return utils.ShellQuoteArgs(append([]string{"pig", "ext", "rm"}, names...))
 }

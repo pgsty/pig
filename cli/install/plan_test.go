@@ -70,7 +70,7 @@ func containsInstallRisk(risks []string, expected string) bool {
 }
 
 func TestBuildInstallPlanEmptyNames(t *testing.T) {
-	plan := BuildInstallPlan(17, nil, false, false)
+	plan := BuildInstallPlan(17, nil, ext.PackagePlanOptions{})
 	if plan == nil {
 		t.Fatal("BuildInstallPlan returned nil")
 	}
@@ -91,7 +91,7 @@ func TestBuildInstallPlanResolveAndExecute(t *testing.T) {
 	}))
 	defer cleanup()
 
-	plan := BuildInstallPlan(17, []string{"postgis", "nginx"}, true, false)
+	plan := BuildInstallPlan(17, []string{"postgis", "nginx"}, ext.PackagePlanOptions{Yes: true})
 	if plan == nil {
 		t.Fatal("BuildInstallPlan returned nil")
 	}
@@ -129,7 +129,7 @@ func TestBuildInstallPlanUsesDNFForEL(t *testing.T) {
 			}))
 			defer cleanup()
 
-			plan := BuildInstallPlan(17, []string{"postgis"}, true, false)
+			plan := BuildInstallPlan(17, []string{"postgis"}, ext.PackagePlanOptions{Yes: true})
 			if !containsInstallAction(plan.Actions, "sudo dnf install -y postgis_17") {
 				t.Fatalf("EL%s plan does not use dnf: %#v", version, plan.Actions)
 			}
@@ -146,7 +146,7 @@ func TestBuildInstallPlanNoTranslationRisk(t *testing.T) {
 	}))
 	defer cleanup()
 
-	plan := BuildInstallPlan(17, []string{"nginx"}, false, true)
+	plan := BuildInstallPlan(17, []string{"nginx"}, ext.PackagePlanOptions{NoTranslation: true})
 	if plan == nil {
 		t.Fatal("BuildInstallPlan returned nil")
 	}
@@ -159,7 +159,7 @@ func TestBuildInstallPlanNoTranslationRisk(t *testing.T) {
 }
 
 func TestBuildInstallPlanQuotesReplayCommand(t *testing.T) {
-	got := buildInstallCommand([]string{"ordinary", "name with spaces", "quote'value"}, true, true)
+	got := (ext.PackagePlanOptions{Yes: true, NoTranslation: true}).Command("pig install", []string{"ordinary", "name with spaces", "quote'value"})
 	want := "pig install -y -n ordinary 'name with spaces' 'quote'\\''value'"
 	if got != want {
 		t.Fatalf("quoted install command = %q, want %q", got, want)
@@ -174,7 +174,7 @@ func TestBuildInstallPlanNoPackageAvailable(t *testing.T) {
 	}))
 	defer cleanup()
 
-	plan := BuildInstallPlan(17, []string{"no_pkg"}, false, false)
+	plan := BuildInstallPlan(17, []string{"no_pkg"}, ext.PackagePlanOptions{})
 	if plan == nil {
 		t.Fatal("BuildInstallPlan returned nil")
 	}
@@ -193,7 +193,7 @@ func TestBuildInstallPlanUnsupportedOS(t *testing.T) {
 	cleanup := withInstallPlanTestEnv(t, config.DistroMAC, "14", nil)
 	defer cleanup()
 
-	plan := BuildInstallPlan(17, []string{"nginx"}, false, false)
+	plan := BuildInstallPlan(17, []string{"nginx"}, ext.PackagePlanOptions{})
 	if plan == nil {
 		t.Fatal("BuildInstallPlan returned nil")
 	}
@@ -219,7 +219,7 @@ func TestInstallPlanUsesExecutedArguments(t *testing.T) {
 				return nil
 			}
 			names := []string{"widget=2.1"}
-			plan := BuildInstallPlan(17, names, true, true)
+			plan := BuildInstallPlan(17, names, ext.PackagePlanOptions{Yes: true, NoTranslation: true})
 			if executed != nil {
 				t.Fatal("plan ran package manager")
 			}
