@@ -143,3 +143,24 @@ func TestPrintPlanTo(t *testing.T) {
 		t.Errorf("PrintPlanTo() output missing header: %q", buf.String())
 	}
 }
+
+func TestRenderUsesSchemaVersionWithoutChangingThePlan(t *testing.T) {
+	for _, version := range []int{0, 5} {
+		plan := &Plan{API: version}
+		raw, err := plan.Render(config.OUTPUT_JSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire Plan
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		want := version
+		if want == 0 {
+			want = APIVersion
+		}
+		if wire.API != want || plan.API != version {
+			t.Errorf("schema on wire = %d, input = %d, want %d / %d", wire.API, plan.API, want, version)
+		}
+	}
+}

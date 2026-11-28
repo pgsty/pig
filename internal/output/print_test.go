@@ -2,6 +2,8 @@ package output
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"pig/internal/config"
 	"strings"
@@ -309,5 +311,22 @@ func TestPrintToNil(t *testing.T) {
 	err := PrintTo(&buf, nil)
 	if err == nil {
 		t.Error("PrintTo(nil) should return error")
+	}
+}
+
+func TestPrintReturnsDestinationError(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oldFormat := config.OutputFormat
+	t.Cleanup(func() { config.OutputFormat = oldFormat })
+	config.OutputFormat = config.OUTPUT_JSON
+	if err := PrintTo(writer, OK("ok", nil)); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("result write = %v", err)
+	}
+	if err := PrintPlanTo(writer, &Plan{}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("plan write = %v", err)
 	}
 }

@@ -205,9 +205,10 @@ func (p *Plan) Render(format string) ([]byte, error) {
 		return nil, fmt.Errorf("cannot render nil Plan")
 	}
 	if p.API == 0 {
-		// Plans are built as literals across cli/*; stamp the envelope schema
-		// version at render time so every constructor gets it for free.
-		p.API = APIVersion
+		// Apply the wire default without modifying the caller's plan.
+		versioned := *p
+		versioned.API = APIVersion
+		p = &versioned
 	}
 	switch format {
 	case config.OUTPUT_YAML:
