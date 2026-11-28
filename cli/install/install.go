@@ -8,6 +8,7 @@ import (
 	"pig/internal/config"
 	"pig/internal/pgver"
 	"pig/internal/utils"
+	"slices"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -42,87 +43,88 @@ func InstallPackages(pgVer int, names []string, yes bool, noTranslation bool) er
 // InstallPackagesWithOptions installs packages with an optional strict local
 // repository scope.
 func InstallPackagesWithOptions(pgVer int, names []string, opts PackageOptions) error {
-	yes, noTranslation := opts.Yes, opts.NoTranslation
-	logrus.Debugf("installing packages: pgVer=%d, names=%s, yes=%v, noTranslation=%v", pgVer, strings.Join(names, ", "), yes, noTranslation)
-	if len(names) == 0 {
-		return fmt.Errorf("no package names provided")
+	logrus.Debugf("installing packages: pgVer=%d, names=%s, yes=%v, noTranslation=%v", pgVer, strings.Join(names, ", "), opts.Yes, opts.NoTranslation)
+	tx, err := prepareInstall(pgVer, names, opts)
+	if err != nil {
+		return err
 	}
-	if pgVer == 0 {
-		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", pgver.DefaultMajor)
-		pgVer = pgver.DefaultMajor
+	if len(tx.resolved.Packages) == 0 {
+		return fmt.Errorf("no packages to be installed")
 	}
 
-	if config.OSType == config.DistroMAC {
-		logrus.Warnf("macOS brew installation is not supported yet")
-		return fmt.Errorf("macOS brew installation is not supported yet")
-	}
-	manager := config.PackageManagerCmd()
-	if manager == "" {
-		return fmt.Errorf("unsupported OS type: %s", config.OSType)
-	}
-	scopeArgs := []string(nil)
-	runInstall := runPackageInstall
+	run := runPackageInstall
 	if opts.Quiet {
-		runInstall = runPackageInstallSummary
+		run = runPackageInstallSummary
 	}
-	if config.OSType == config.DistroDEB {
-		scopeArgs = append(scopeArgs, "-o", "Acquire::Retries=3")
-	}
-	if opts.LocalOnly {
-		switch config.OSType {
-		case config.DistroEL:
-			scopeArgs = append(scopeArgs, "--disablerepo=*", "--enablerepo=pigsty-local")
-		case config.DistroDEB:
-			if opts.APTSourceList == "" {
-				opts.APTSourceList = "/etc/apt/sources.list.d/local.list"
-			}
-			scopeArgs = append(scopeArgs,
-				"-o", "Dir::Etc::sourcelist="+opts.APTSourceList,
-				"-o", "Dir::Etc::sourceparts=-")
-		}
-		cacheCmd := append([]string{manager}, scopeArgs...)
-		if config.OSType == config.DistroEL {
-			cacheCmd = append(cacheCmd, "makecache")
-		} else {
-			cacheCmd = append(cacheCmd, "update")
-		}
-		if err := runInstall(cacheCmd); err != nil {
+	if len(tx.refresh) > 0 {
+		if err := run(tx.refresh); err != nil {
 			return fmt.Errorf("failed to refresh local repository: %w", err)
 		}
 	}
-	installCmds := append([]string{manager}, scopeArgs...)
-	switch config.OSType {
-	case config.DistroEL, config.DistroDEB:
-		installCmds = append(installCmds, "install")
-		if yes {
-			installCmds = append(installCmds, "-y")
-		}
-	default:
-		return fmt.Errorf("unsupported OS type: %s", config.OSType)
-	}
-
-	resolved := ext.ResolveInstallPackages(pgVer, names, noTranslation)
-	pkgNames := resolved.Packages
-
-	if len(pkgNames) == 0 {
-		return fmt.Errorf("no packages to be installed")
-	}
-	installCmds = append(installCmds, pkgNames...)
 	if opts.Quiet {
-		logrus.Debugf("installing packages quietly: %s", strings.Join(installCmds, " "))
+		logrus.Debugf("installing packages quietly: %s", strings.Join(tx.install, " "))
 	} else {
-		logrus.Infof("installing packages: %s", strings.Join(installCmds, " "))
+		logrus.Infof("installing packages: %s", strings.Join(tx.install, " "))
 	}
-
-	if err := runInstall(installCmds); err != nil {
+	if err := run(tx.install); err != nil {
 		return err
 	}
 	if opts.LocalOnly {
-		if err := verifyLocalPackagesAvailable(manager, pkgNames, opts); err != nil {
-			return err
-		}
+		return verifyLocalPackagesAvailable(tx.install[0], tx.resolved.Packages, opts)
 	}
 	return nil
+}
+
+type installTransaction struct {
+	resolved *ext.PackageResolveResult
+	refresh  []string
+	install  []string
+}
+
+// prepareInstall resolves the full request and constructs the exact native argv
+// used by both execution and plan rendering. It does not run the package manager.
+func prepareInstall(pgVer int, names []string, opts PackageOptions) (*installTransaction, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no package names provided")
+	}
+	manager := config.PackageManagerCmd()
+	if manager == "" {
+		if config.OSType == config.DistroMAC {
+			return nil, fmt.Errorf("macOS brew installation is not supported yet")
+		}
+		return nil, fmt.Errorf("unsupported OS type: %s", config.OSType)
+	}
+	if pgVer == 0 {
+		pgVer = pgver.DefaultMajor
+	}
+	tx := &installTransaction{resolved: ext.ResolveInstallPackages(pgVer, names, opts.NoTranslation)}
+	base := []string{manager}
+	refresh := "makecache"
+	if manager == "apt-get" {
+		base = append(base, "-o", "Acquire::Retries=3")
+		refresh = "update"
+	}
+	if opts.LocalOnly {
+		base = append(base, opts.localRepositoryArgs(manager)...)
+		tx.refresh = append(slices.Clone(base), refresh)
+	}
+	tx.install = append(base, "install")
+	if opts.Yes {
+		tx.install = append(tx.install, "-y")
+	}
+	tx.install = append(tx.install, tx.resolved.Packages...)
+	return tx, nil
+}
+
+func (opts PackageOptions) localRepositoryArgs(manager string) []string {
+	if manager == "apt-get" {
+		source := opts.APTSourceList
+		if source == "" {
+			source = "/etc/apt/sources.list.d/local.list"
+		}
+		return []string{"-o", "Dir::Etc::sourcelist=" + source, "-o", "Dir::Etc::sourceparts=-"}
+	}
+	return []string{"--disablerepo=*", "--enablerepo=pigsty-local"}
 }
 
 // verifyLocalPackagesAvailable distinguishes an installed package from one the
@@ -130,27 +132,12 @@ func InstallPackagesWithOptions(pgVer int, names []string, opts PackageOptions) 
 // its transaction so dnf/yum query tooling requested in the same package set is
 // available even on a minimal host.
 func verifyLocalPackagesAvailable(manager string, packages []string, opts PackageOptions) error {
-	if config.OSType == config.DistroEL {
-		return verifyELLocalPackagesAvailable(manager, packages)
+	if manager != "apt-get" {
+		return verifyELLocalPackagesAvailable(manager, packages, opts.localRepositoryArgs(manager))
 	}
-	var name string
-	var args []string
-	switch config.OSType {
-	case config.DistroDEB:
-		if opts.APTSourceList == "" {
-			opts.APTSourceList = "/etc/apt/sources.list.d/local.list"
-		}
-		name = "apt-cache"
-		args = []string{
-			"-o", "Dir::Etc::sourcelist=" + opts.APTSourceList,
-			"-o", "Dir::Etc::sourceparts=-",
-			"madison",
-		}
-	default:
-		return fmt.Errorf("unsupported OS type: %s", config.OSType)
-	}
+	args := append(opts.localRepositoryArgs(manager), "madison")
 	args = append(args, packages...)
-	output, err := runPackageQuery(name, args...)
+	output, err := runPackageQuery("apt-cache", args...)
 	if err != nil {
 		detail := strings.TrimSpace(string(output))
 		if detail == "" {
@@ -177,11 +164,12 @@ func verifyLocalPackagesAvailable(manager string, packages []string, opts Packag
 	return nil
 }
 
-func verifyELLocalPackagesAvailable(manager string, packages []string) error {
+func verifyELLocalPackagesAvailable(manager string, packages, repoArgs []string) error {
 	missing := make([]string, 0)
 	for _, pkg := range packages {
 		name := manager
-		args := []string{"-q", "--disablerepo=*", "--enablerepo=pigsty-local", "repoquery", "--available", "--whatprovides", pkg, "--qf=%{name}"}
+		args := append([]string{"-q"}, repoArgs...)
+		args = append(args, "repoquery", "--available", "--whatprovides", pkg, "--qf=%{name}")
 		if manager == "yum" {
 			name = "repoquery"
 			args = []string{"--repoid=pigsty-local", "--whatprovides", pkg, "--qf=%{name}"}

@@ -7,6 +7,7 @@ import (
 	"pig/cli/ext"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 func withInstallPlanTestEnv(t *testing.T, osType, osVersion string, catalog *ext.ExtensionCatalog) func() {
@@ -103,7 +104,7 @@ func TestBuildInstallPlanResolveAndExecute(t *testing.T) {
 	if !containsInstallAction(plan.Actions, "Resolve package names") {
 		t.Fatalf("missing resolve action: %#v", plan.Actions)
 	}
-	if !containsInstallAction(plan.Actions, "sudo apt-get install -y") {
+	if !containsInstallAction(plan.Actions, "sudo apt-get -o Acquire::Retries=3 install -y") {
 		t.Fatalf("missing execute action: %#v", plan.Actions)
 	}
 	if !containsInstallResource(plan.Affects, "postgresql-17-postgis-3") {
@@ -201,5 +202,34 @@ func TestBuildInstallPlanUnsupportedOS(t *testing.T) {
 	}
 	if len(plan.Actions) != 0 {
 		t.Fatalf("expected no actions on unsupported platform, got %d", len(plan.Actions))
+	}
+}
+
+func TestInstallPlanUsesExecutedArguments(t *testing.T) {
+	for _, tc := range []struct{ distro, version string }{
+		{config.DistroDEB, "12"}, {config.DistroEL, "7"}, {config.DistroEL, "9"},
+	} {
+		t.Run(tc.distro+tc.version, func(t *testing.T) {
+			t.Cleanup(withInstallPlanTestEnv(t, tc.distro, tc.version, nil))
+			previous := runPackageInstall
+			t.Cleanup(func() { runPackageInstall = previous })
+			var executed []string
+			runPackageInstall = func(args []string) error {
+				executed = append([]string(nil), args...)
+				return nil
+			}
+			names := []string{"widget=2.1"}
+			plan := BuildInstallPlan(17, names, true, true)
+			if executed != nil {
+				t.Fatal("plan ran package manager")
+			}
+			if err := InstallPackages(17, names, true, true); err != nil {
+				t.Fatal(err)
+			}
+			want := "Execute: sudo " + utils.ShellQuoteArgs(executed)
+			if len(plan.Actions) < 2 || plan.Actions[1].Description != want {
+				t.Fatalf("plan actions = %#v, want %q", plan.Actions, want)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"pig/cli/ext"
 	"pig/internal/config"
 )
 
@@ -157,5 +158,23 @@ func TestVerifyLocalPackagesAvailableRejectsMissingAPTArchive(t *testing.T) {
 	err := verifyLocalPackagesAvailable("apt-get", []string{"ansible", "sow"}, PackageOptions{LocalOnly: true})
 	if err == nil || !strings.Contains(err.Error(), "sow") {
 		t.Fatalf("missing local package result = %v", err)
+	}
+}
+
+func TestLocalInstallWithoutPackagesSkipsRefresh(t *testing.T) {
+	t.Cleanup(withInstallPlanTestEnv(t, config.DistroDEB, "12", newInstallPlanCatalog(&ext.Extension{Name: "no_pkg", Pkg: "no_pkg", Lead: true})))
+	oldRun, oldQuery := runPackageInstall, runPackageQuery
+	t.Cleanup(func() { runPackageInstall, runPackageQuery = oldRun, oldQuery })
+	runPackageInstall = func(argv []string) error {
+		t.Fatalf("empty transaction invoked %q", argv)
+		return nil
+	}
+	runPackageQuery = func(name string, args ...string) ([]byte, error) {
+		t.Fatalf("empty transaction queried %s %q", name, args)
+		return nil, nil
+	}
+	err := InstallPackagesWithOptions(17, []string{"no_pkg"}, PackageOptions{LocalOnly: true})
+	if err == nil || err.Error() != "no packages to be installed" {
+		t.Fatalf("empty transaction error = %v", err)
 	}
 }

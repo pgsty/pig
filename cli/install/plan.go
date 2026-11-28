@@ -3,9 +3,7 @@ package install
 import (
 	"fmt"
 	"pig/cli/ext"
-	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 )
@@ -14,66 +12,31 @@ import (
 // It previews package resolution and command execution without running install.
 func BuildInstallPlan(pgVer int, names []string, yes bool, noTranslation bool) *output.Plan {
 	command := buildInstallCommand(names, yes, noTranslation)
-	if len(names) == 0 {
-		return &output.Plan{
-			Command:  command,
-			Actions:  []output.Action{},
-			Affects:  []output.Resource{},
-			Expected: "error: no package names provided",
-			Risks:    []string{"No package names were provided"},
-		}
-	}
-
-	if pgVer == 0 {
-		pgVer = pgver.DefaultMajor
-	}
-
-	pkgMgr, err := detectInstallPackageManager()
+	tx, err := prepareInstall(pgVer, names, PackageOptions{Yes: yes, NoTranslation: noTranslation})
 	if err != nil {
+		risk := "No compatible package manager available for current OS"
+		if len(names) == 0 {
+			risk = "No package names were provided"
+		}
 		return &output.Plan{
 			Command:  command,
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: fmt.Sprintf("error: %v", err),
-			Risks:    []string{"No compatible package manager available for current OS"},
+			Risks:    []string{risk},
 		}
 	}
-
-	resolved := ext.ResolveInstallPackages(pgVer, names, noTranslation)
-	return buildInstallPlanFromState(command, resolved, pkgMgr, yes, noTranslation)
-}
-
-func detectInstallPackageManager() (string, error) {
-	switch config.OSType {
-	case config.DistroEL, config.DistroDEB:
-		return config.PackageManagerCmd(), nil
-	case config.DistroMAC:
-		return "", fmt.Errorf("macOS brew installation is not supported yet")
-	default:
-		return "", fmt.Errorf("unsupported OS type: %s", config.OSType)
-	}
-}
-
-func buildInstallPlanFromState(command string, resolved *ext.PackageResolveResult, pkgMgr string, yes bool, noTranslation bool) *output.Plan {
-	actions := buildInstallActions(resolved, pkgMgr, yes)
-	affects := buildInstallAffects(resolved)
-	expected := buildInstallExpected(resolved)
-	risks := buildInstallRisks(resolved, noTranslation)
-
 	return &output.Plan{
 		Command:  command,
-		Actions:  actions,
-		Affects:  affects,
-		Expected: expected,
-		Risks:    risks,
+		Actions:  buildInstallActions(tx),
+		Affects:  buildInstallAffects(tx.resolved),
+		Expected: buildInstallExpected(tx.resolved),
+		Risks:    buildInstallRisks(tx.resolved, noTranslation),
 	}
 }
 
-func buildInstallActions(resolved *ext.PackageResolveResult, pkgMgr string, yes bool) []output.Action {
-	if resolved == nil {
-		return []output.Action{}
-	}
-
+func buildInstallActions(tx *installTransaction) []output.Action {
+	resolved := tx.resolved
 	actions := []output.Action{}
 	step := 1
 
@@ -84,13 +47,9 @@ func buildInstallActions(resolved *ext.PackageResolveResult, pkgMgr string, yes 
 		})
 		step++
 
-		yesArg := ""
-		if yes {
-			yesArg = " -y"
-		}
 		actions = append(actions, output.Action{
 			Step:        step,
-			Description: fmt.Sprintf("Execute: sudo %s install%s %s", pkgMgr, yesArg, strings.Join(resolved.Packages, " ")),
+			Description: "Execute: sudo " + utils.ShellQuoteArgs(tx.install),
 		})
 		step++
 	}
