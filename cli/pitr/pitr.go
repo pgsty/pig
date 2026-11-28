@@ -8,7 +8,6 @@ package pitr
 
 import (
 	"io"
-	"os"
 	"time"
 
 	"pig/cli/pgbackrest"
@@ -130,11 +129,17 @@ type workflowOutcome struct {
 	err               error
 }
 
-func pitrOutputWriter(opts *Options) io.Writer {
+// childOutput leaves native streams attached in text mode and scopes all
+// nested process output to the discard writer for quiet recovery.
+func (opts *Options) childOutput() io.Writer {
 	if opts != nil && opts.Quiet {
 		return io.Discard
 	}
-	return os.Stderr
+	return nil
+}
+
+func pitrOutputWriter(opts *Options) io.Writer {
+	return utils.DiagnosticWriter(opts.childOutput())
 }
 
 // runWorkflow executes the shared PITR pipeline for both text (Execute) and
@@ -162,7 +167,7 @@ func runWorkflow(opts *Options, showPlan bool, out io.Writer) workflowOutcome {
 	}
 
 	if shouldManagePatroni(state.PatroniActive, state.SideRestore) {
-		if pitrErr := stopPatroniTo(out); pitrErr != nil {
+		if pitrErr := stopPatroniTo(out, opts.childOutput()); pitrErr != nil {
 			outcome.err = pitrErr
 			return outcome
 		}

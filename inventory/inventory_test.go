@@ -977,6 +977,96 @@ func TestCommentIndexEdgeCases(t *testing.T) {
 	}
 }
 
+func TestStyledScalarPropertiesPreserveCommentEdits(t *testing.T) {
+	for _, tc := range []struct{ name, header, body string }{
+		{"literal", "&a\n      |-", "      first\n      # example: value"},
+		{"folded", "!!str # property\n      >2-", "      first\n      # example: value"},
+		{"single quoted", "&a # property\n      'first", "      # example: value' # trailing"},
+		{"double quoted", "!!str # property\n      &a # property\n      \"first", "      # example: value\" # trailing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "all:\n  vars:\n    note: " + tc.header + "\n" + tc.body + "\n    # enabled: true\n"
+			source = strings.ReplaceAll(source, "\n", "\r\n")
+			doc, err := Parse("test.yml", []byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc.CommentedKeyCount("example") != 0 || doc.CommentedKeyCount("enabled") != 1 {
+				t.Fatal("block or quoted body was indexed as a comment")
+			}
+			note, ok := doc.Lookup(Keys("all", "vars", "note"))
+			wantRaw, _, quoted := strings.Cut(tc.header+"\n"+tc.body, " # trailing")
+			if !quoted {
+				wantRaw += "\n"
+			}
+			if !ok || note.Scalar == nil || note.Scalar.Raw != strings.ReplaceAll(wantRaw, "\n", "\r\n") {
+				t.Fatalf("incorrect scalar source range: %+v", note)
+			}
+			editor := doc.Edit()
+			if _, err := editor.UncommentKey("example"); err != nil {
+				t.Fatal(err)
+			}
+			if count, err := editor.ReplaceAll("example", "changed", WithLiteralTargets(LiteralComments)); err != nil || count != 0 {
+				t.Fatalf("comment-only replacement: count=%d err=%v", count, err)
+			}
+			if _, err := editor.UncommentKey("enabled"); err != nil {
+				t.Fatal(err)
+			}
+			if count, err := editor.ReplaceAll("property", "changed", WithLiteralTargets(LiteralScalars)); count != 0 || err != nil {
+				t.Fatalf("scalar-only edit reached a property comment: count=%d err=%v", count, err)
+			}
+			count, err := editor.ReplaceAll("property", "annotation")
+			if err != nil || count != strings.Count(tc.header, "property") {
+				t.Fatalf("property comment was not editable: count=%d err=%v", count, err)
+			}
+			next, _, err := editor.Commit()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.ReplaceAll(strings.Replace(source, "# enabled:", "enabled:", 1), "# property", "# annotation")
+			if string(next.Bytes()) != want {
+				t.Fatalf("candidate differs outside requested edit: %q", next.Bytes())
+			}
+		})
+	}
+}
+
+func TestDeleteBlockScalarPreservesFollowingEntry(t *testing.T) {
+	const prefix = "all:\n  vars:\n"
+	const suffix = "    # keep comment\n    neighbor: true\n"
+	for _, entry := range []string{
+		"    note: !!str # header\n      |2-\n      text\n      # in scalar\n",
+		"    ? note\n    : >2-\n      text\n      # in scalar\n",
+	} {
+		doc, err := Parse("inventory.yml", []byte(prefix+entry+suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		editor := doc.Edit()
+		if err := editor.Delete(Keys("all", "vars", "note")); err != nil {
+			t.Fatal(err)
+		}
+		next, _, err := editor.Commit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(next.Bytes()); got != prefix+suffix {
+			t.Fatalf("adjacent entry changed: %q", got)
+		}
+	}
+}
+
+func TestEmptyBlockScalarLeavesDedentedCommentEditable(t *testing.T) {
+	const source = "all:\n  vars:\n    note: |\n        \n      # outside: true\n    neighbor: true\n"
+	doc, err := Parse("inventory.yml", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.CommentedKeyCount("outside") != 1 {
+		t.Fatal("dedented comment after an empty scalar is missing")
+	}
+}
+
 func TestPigstyConfCorpusReversibleStyledInsertion(t *testing.T) {
 	root := pigstyConfCorpus(t)
 	files := yamlCorpusFiles(t, root)

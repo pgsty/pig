@@ -194,7 +194,6 @@ var pgInitCmd = &cobra.Command{
 			Locale:          pgInitLocale,
 			Checksum:        pgInitChecksum,
 			NoDataChecksums: pgInitNoChecks,
-			Force:           pgInitForce,
 			ExtraArgs:       args,
 		}
 		if err := postgres.ValidateInitOptions(opts); err != nil {
@@ -216,6 +215,8 @@ var pgInitCmd = &cobra.Command{
 		// The T2 gate fires only when --force would actually destroy something:
 		// an initialized data directory (B21). Wiping nothing needs no consent.
 		destructive := pgInitForce && pgInitTargetInitialized(pgConfig)
+		// A target initialized after this gate has no overwrite consent.
+		opts.Force = destructive
 
 		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {

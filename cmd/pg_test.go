@@ -893,7 +893,10 @@ func TestPgInitForceUninitializedDirNeedsNoConfirmation(t *testing.T) {
 		return nil
 	}
 	executed := false
-	pgInitCommandExec = func(*postgrescli.Config, *postgrescli.InitOptions) error {
+	pgInitCommandExec = func(_ *postgrescli.Config, opts *postgrescli.InitOptions) error {
+		if opts.Force {
+			t.Fatal("an unconfirmed target must not acquire overwrite permission after the gate")
+		}
 		executed = true
 		return nil
 	}

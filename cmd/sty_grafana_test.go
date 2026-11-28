@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	grafanacli "pig/cli/grafana"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 
 	"github.com/spf13/cobra"
 )
@@ -85,6 +89,49 @@ func TestStyGrafanaDumpDirectoryOptionMapping(t *testing.T) {
 	})
 	if got.DumpDir != pigstyGrafanaDumpDir || got.Path != "" {
 		t.Fatalf("Grafana dump options = %+v", got)
+	}
+}
+
+func TestStyGrafanaLoadSourceExitCodes(t *testing.T) {
+	t.Cleanup(saveStyGrafanaState())
+	config.PigstyHome = ""
+	root := filepath.Join(t.TempDir(), "grafana")
+	if err := os.MkdirAll(filepath.Join(root, "folder", "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, content string
+		code, exit          int
+	}{
+		{"syntax error", "dashboard.json", `{"title":!}`, output.CodeStyGrafanaInvalidArgs, 2},
+		{"truncated JSON", "dashboard.json", `{"title":`, output.CodeStyGrafanaConfigInvalid, 8},
+		{"multiple values", "dashboard.json", "{} {}", output.CodeStyGrafanaConfigInvalid, 8},
+		{"non-dashboard below folder", "folder/note", "", output.CodeStyGrafanaConfigInvalid, 8},
+		{"nested dashboard", "folder/nested/dashboard.json", "", output.CodeStyGrafanaConfigInvalid, 8},
+		{"nested corpus", "folder", "", output.CodeStyGrafanaConfigInvalid, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(root, tc.path)
+			if tc.content != "" {
+				if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, format := range []string{config.OUTPUT_TEXT, config.OUTPUT_JSON} {
+				config.OutputFormat = format
+				var err error
+				raw := captureStdout(t, func() { err = pigstyGrafanaLoadCmd.RunE(pigstyGrafanaLoadCmd, []string{path}) })
+				if got := utils.ExitCode(err); got != tc.exit {
+					t.Fatalf("%s exit = %d, want %d: %v", format, got, tc.exit, err)
+				}
+				if format == config.OUTPUT_JSON {
+					var result output.Result
+					if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Success || result.Code != tc.code {
+						t.Fatalf("unexpected JSON result: %q, err=%v", raw, err)
+					}
+				}
+			}
+		})
 	}
 }
 

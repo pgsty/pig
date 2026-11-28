@@ -92,6 +92,28 @@ func DBSUCommand(dbsu string, args []string) error {
 	return runDBSUCommand(dbsu, args, false)
 }
 
+// DBSUCommandTo directs both child streams to a scoped writer. A nil writer
+// preserves the standalone command's terminal and stdout/stderr routing.
+func DBSUCommandTo(dbsu string, args []string, w io.Writer) error {
+	if w == nil {
+		return DBSUCommand(dbsu, args)
+	}
+	cmd, err := BuildDBSUCommand(dbsu, args)
+	if err != nil {
+		return err
+	}
+	configureCmdIO(cmd)
+	// A shared writer gives os/exec a single pipe. In particular, callers can
+	// supply an ordinary buffer without concurrent writes from two goroutines.
+	tail := NewTailBuffer(dbsuDiagnosticLimit)
+	stream := io.MultiWriter(w, tail)
+	cmd.Stdout, cmd.Stderr = stream, stream
+	if err := cmd.Run(); err != nil {
+		return dbsuCommandError(DBSUCommandResult{Stderr: tail.String()}, err)
+	}
+	return nil
+}
+
 // DBSUCommandPreserveStdout executes a command as DBSU while keeping stdout
 // on stdout even in structured output mode. Use this for raw passthrough flows.
 func DBSUCommandPreserveStdout(dbsu string, args []string) error {

@@ -1,6 +1,7 @@
 package grafana
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -139,7 +140,7 @@ func classifyGrafanaScope(root, selected string) (*grafanaScope, error) {
 		}
 	case 2:
 		if !strings.EqualFold(filepath.Ext(parts[1]), ".json") {
-			return nil, grafanaInvalidArgsErr(errors.New("only JSON dashboards may appear below a Grafana folder"))
+			return nil, grafanaConfigErr(errors.New("only JSON dashboards may appear below a Grafana folder"))
 		}
 		scope.Kind = grafanaScopeFile
 		scope.FolderUID = parts[0]
@@ -151,7 +152,7 @@ func classifyGrafanaScope(root, selected string) (*grafanaScope, error) {
 			return nil, err
 		}
 	default:
-		return nil, grafanaInvalidArgsErr(errors.New("grafana paths may contain only one folder layer"))
+		return nil, grafanaConfigErr(errors.New("grafana paths may contain only one folder layer"))
 	}
 
 	return scope, nil
@@ -177,7 +178,7 @@ func resolveGrafanaDumpScope(options GrafanaOptions) (*grafanaScope, error) {
 }
 
 func absoluteGrafanaPath(value string) (string, error) {
-	expanded, err := config.ExpandHomePathE(value)
+	expanded, err := config.ExpandHomePathE(strings.TrimSpace(value))
 	if err != nil {
 		return "", err
 	}
@@ -394,7 +395,7 @@ func readGrafanaDirectory(directory, folderUID string) ([]grafanaAsset, error) {
 			return nil, grafanaInvalidArgsErr(fmt.Errorf("grafana corpus must not contain symlinks: %s", path))
 		}
 		if entry.IsDir() {
-			return nil, grafanaInvalidArgsErr(fmt.Errorf("grafana corpus may contain only one folder layer: %s", path))
+			return nil, grafanaConfigErr(fmt.Errorf("grafana corpus may contain only one folder layer: %s", path))
 		}
 		if !strings.EqualFold(filepath.Ext(name), ".json") {
 			continue
@@ -425,7 +426,12 @@ func readGrafanaAsset(path, folderUID string) (grafanaAsset, error) {
 	}
 	dashboard, err := decodeGrafanaDashboard(raw)
 	if err != nil {
-		return grafanaAsset{}, grafanaConfigErr(fmt.Errorf("parse dashboard %s: %w", path, err))
+		detail := fmt.Errorf("parse dashboard %s: %w", path, err)
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			return grafanaAsset{}, grafanaInvalidArgsErr(detail)
+		}
+		return grafanaAsset{}, grafanaConfigErr(detail)
 	}
 	format, uid, namespace, err := grafanaDashboardIdentity(dashboard)
 	if err != nil {

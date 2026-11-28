@@ -115,6 +115,8 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 func resolveInstallTarget(targetDir string) (string, error) {
 	if targetDir == "" {
 		targetDir = DefaultDir
+	} else if strings.TrimSpace(targetDir) == "" {
+		return "", commandFailedf(output.CodeStyInitInvalidArgs, "install target must not consist entirely of whitespace")
 	}
 	expanded, err := config.ExpandHomePathE(targetDir)
 	if err != nil {

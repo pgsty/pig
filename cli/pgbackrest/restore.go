@@ -2,6 +2,7 @@ package pgbackrest
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -36,7 +37,8 @@ type RestoreOptions struct {
 	ExtraArgs      []string
 	Yes            bool // Skip confirmation and countdown
 
-	SuppressHints bool // Suppress post-restore hints when restore is orchestrated by another command
+	Output        io.Writer `json:"-" yaml:"-"` // Optional destination for progress, hints, and child output
+	SuppressHints bool      // Suppress post-restore hints when restore is orchestrated by another command
 }
 
 // Pre-compiled regex patterns for validation
@@ -65,7 +67,7 @@ func Restore(cfg *Config, opts *RestoreOptions) error {
 	}
 
 	// Check PostgreSQL is stopped
-	if err := checkPostgresStopped(effCfg, opts.DataDir); err != nil {
+	if err := checkPostgresStopped(effCfg, opts.DataDir, opts.Output); err != nil {
 		return err
 	}
 
@@ -82,7 +84,7 @@ func Restore(cfg *Config, opts *RestoreOptions) error {
 		}
 	}
 
-	if err := RunPgBackRest(effCfg, "restore", args, true); err != nil {
+	if err := runPgBackRestTo(opts.Output, effCfg, "restore", args, true); err != nil {
 		return err
 	}
 
@@ -461,11 +463,12 @@ func probePostgresRunning(cfg *Config, dataDir string) (running bool, pid int, d
 
 // checkPostgresStopped verifies PostgreSQL is not running.
 // Prints a WARNING and returns error if PostgreSQL is running.
-func checkPostgresStopped(cfg *Config, dataDir string) error {
+func checkPostgresStopped(cfg *Config, dataDir string, w io.Writer) error {
+	w = utils.DiagnosticWriter(w)
 	running, pid, dir := probePostgresRunning(cfg, dataDir)
 	if running {
-		fmt.Fprintf(os.Stderr, "\n%sWARNING: PostgreSQL is running (PID: %d) in %s%s\n", utils.ColorYellow, pid, dir, utils.ColorReset)
-		fmt.Fprintf(os.Stderr, "%sPlease stop PostgreSQL first: pig pg stop%s\n\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Fprintf(w, "\n%sWARNING: PostgreSQL is running (PID: %d) in %s%s\n", utils.ColorYellow, pid, dir, utils.ColorReset)
+		fmt.Fprintf(w, "%sPlease stop PostgreSQL first: pig pg stop%s\n\n", utils.ColorYellow, utils.ColorReset)
 		return fmt.Errorf("cannot restore while PostgreSQL is running")
 	}
 	return nil
@@ -495,9 +498,10 @@ func ResolveDataDir(cfg *Config, optDataDir string) string {
 
 // printRestorePlan displays the restore plan to stderr.
 func printRestorePlan(cfg *Config, opts *RestoreOptions, normalizedTime string) {
-	utils.PrintSection("Restore Plan")
-	fmt.Fprintf(os.Stderr, "Stanza:     %s\n", cfg.Stanza)
-	fmt.Fprintf(os.Stderr, "Data Dir:   %s\n", getDataDir(cfg, opts.DataDir))
+	w := utils.DiagnosticWriter(opts.Output)
+	fmt.Fprintf(w, "\n%s=== Restore Plan ===%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(w, "Stanza:     %s\n", cfg.Stanza)
+	fmt.Fprintf(w, "Data Dir:   %s\n", getDataDir(cfg, opts.DataDir))
 
 	target := "latest (end of WAL stream)"
 	if opts.Immediate {
@@ -511,31 +515,32 @@ func printRestorePlan(cfg *Config, opts *RestoreOptions, normalizedTime string) 
 	} else if opts.XID != "" {
 		target = fmt.Sprintf("XID: %s", opts.XID)
 	}
-	fmt.Fprintf(os.Stderr, "Target:     %s\n", target)
+	fmt.Fprintf(w, "Target:     %s\n", target)
 
 	if opts.Set != "" {
-		fmt.Fprintf(os.Stderr, "Backup Set: %s\n", opts.Set)
+		fmt.Fprintf(w, "Backup Set: %s\n", opts.Set)
 	}
 	if opts.Exclusive {
-		fmt.Fprintf(os.Stderr, "Exclusive:  yes (stop before target)\n")
+		fmt.Fprintf(w, "Exclusive:  yes (stop before target)\n")
 	}
 	if action, _ := restoreTargetAction(opts); action != "" {
-		fmt.Fprintf(os.Stderr, "Action:     %s\n", action)
+		fmt.Fprintf(w, "Action:     %s\n", action)
 	}
 	if opts.TargetTimeline != "" {
-		fmt.Fprintf(os.Stderr, "Timeline:   %s\n", opts.TargetTimeline)
+		fmt.Fprintf(w, "Timeline:   %s\n", opts.TargetTimeline)
 	}
 }
 
 // printPostRestoreHints displays post-restore instructions to stderr.
 func printPostRestoreHints(cfg *Config, opts *RestoreOptions) {
-	fmt.Fprintf(os.Stderr, "\n%s=== Next Steps ===%s\n", utils.ColorGreen, utils.ColorReset)
+	w := utils.DiagnosticWriter(opts.Output)
+	fmt.Fprintf(w, "\n%s=== Next Steps ===%s\n", utils.ColorGreen, utils.ColorReset)
 	steps := buildPostRestoreSteps(cfg, opts)
 	for i, step := range steps {
-		fmt.Fprintf(os.Stderr, "%d. %s:\n", i+1, step.heading)
-		fmt.Fprintf(os.Stderr, "   %s\n", step.command)
+		fmt.Fprintf(w, "%d. %s:\n", i+1, step.heading)
+		fmt.Fprintf(w, "   %s\n", step.command)
 		if i < len(steps)-1 || !step.isSide {
-			fmt.Fprintln(os.Stderr)
+			fmt.Fprintln(w)
 		}
 	}
 }

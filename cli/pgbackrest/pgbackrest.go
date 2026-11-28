@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -263,14 +264,18 @@ func buildPgBackRestArgs(cfg *Config, command string, extraArgs []string) ([]str
 // RunPgBackRest executes a pgbackrest command as DBSU.
 // If hint is true, prints the command before execution.
 func RunPgBackRest(cfg *Config, command string, extraArgs []string, hint bool) error {
+	return runPgBackRestTo(nil, cfg, command, extraArgs, hint)
+}
+
+func runPgBackRestTo(w io.Writer, cfg *Config, command string, extraArgs []string, hint bool) error {
 	args, err := buildPgBackRestArgs(cfg, command, extraArgs)
 	if err != nil {
 		return err
 	}
 	if hint {
-		utils.PrintHint(args)
+		utils.PrintHintTo(w, args)
 	}
-	return utils.DBSUCommand(cfg.DbSU, args)
+	return utils.DBSUCommandTo(cfg.DbSU, args, w)
 }
 
 // RunPgBackRestRaw executes a pgbackrest command as DBSU while preserving stdout.

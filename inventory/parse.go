@@ -60,6 +60,7 @@ func Parse(name string, source []byte) (*Document, error) {
 		newline:    detectNewline(source),
 		root:       root,
 		scalarFlow: make(map[*yaml.Node]bool),
+		styled:     make(map[*yaml.Node]byteSpan),
 		refs:       make(map[string]*nodeRef),
 		values:     make(map[string]*Value),
 		keyPaths:   make(map[string][]Path),
@@ -147,7 +148,7 @@ func (d *Document) indexNode(node, parent, key *yaml.Node, entry int, path Path,
 	}
 	span := d.nodeSpan(node)
 	if node.Kind == yaml.ScalarNode {
-		if err := d.validateScalarSpan(node, span); err != nil {
+		if err := d.validateScalarSpan(node, parent, span); err != nil {
 			return fmt.Errorf("%s: %w", path.String(), err)
 		}
 	}
@@ -242,7 +243,12 @@ func (d *Document) indexMappingNode(node *yaml.Node, path Path, value *Value, de
 			childRef.entrySpan = d.flowEntrySpan(node, i/2)
 		} else {
 			start, _ := d.offsetAt(keyNode.Line, 1)
-			childRef.entrySpan = byteSpan{start: start, end: d.lineEnd(childRef.valueSpan.end, true)}
+			end := childRef.valueSpan.end
+			// A block scalar may already include its final line break.
+			if end == 0 || d.source[end-1] != '\n' {
+				end = d.lineEnd(end, true)
+			}
+			childRef.entrySpan = byteSpan{start: start, end: end}
 		}
 	}
 	return nil

@@ -337,18 +337,31 @@ func (e *Editor) ReplaceAll(old, replacement string, options ...ReplaceOption) (
 }
 
 func (d *Document) protectedLiteralOccurrence(needle []byte, targets LiteralTarget) (Path, bool) {
+	contains := func(node *yaml.Node, span byteSpan) bool {
+		span = d.literalSpan(node, span)
+		return span.valid(len(d.source)) && bytes.Contains(d.source[span.start:span.end], needle)
+	}
 	for _, ref := range d.refs {
 		if ref == nil {
 			continue
 		}
-		if targets&LiteralKeys != 0 && ref.key != nil && !isEditableLiteralNode(ref.key) && ref.keySpan.valid(len(d.source)) && bytes.Contains(d.source[ref.keySpan.start:ref.keySpan.end], needle) {
+		if targets&LiteralKeys != 0 && ref.key != nil && !isEditableLiteralNode(ref.key) && contains(ref.key, ref.keySpan) {
 			return ref.path, true
 		}
-		if targets&LiteralScalars != 0 && ref.node != nil && (ref.node.Kind == yaml.ScalarNode || ref.node.Kind == yaml.AliasNode) && !isEditableLiteralNode(ref.node) && ref.valueSpan.valid(len(d.source)) && bytes.Contains(d.source[ref.valueSpan.start:ref.valueSpan.end], needle) {
+		if targets&LiteralScalars != 0 && ref.node != nil && (ref.node.Kind == yaml.ScalarNode || ref.node.Kind == yaml.AliasNode) && !isEditableLiteralNode(ref.node) && contains(ref.node, ref.valueSpan) {
 			return ref.path, true
 		}
 	}
 	return nil, false
+}
+
+// Property and block-header comments have their own editable spans, even when
+// the scalar's complete source range encloses them.
+func (d *Document) literalSpan(node *yaml.Node, full byteSpan) byteSpan {
+	if content, ok := d.styled[node]; ok {
+		return content
+	}
+	return full
 }
 
 func (d *Document) literalContainers(targets LiteralTarget) []byteSpan {
@@ -363,10 +376,10 @@ func (d *Document) literalContainers(targets LiteralTarget) []byteSpan {
 			continue
 		}
 		if targets&LiteralKeys != 0 && ref.key != nil && isEditableLiteralNode(ref.key) {
-			appendSpan(ref.keySpan)
+			appendSpan(d.literalSpan(ref.key, ref.keySpan))
 		}
 		if targets&LiteralScalars != 0 && ref.node != nil && (ref.node.Kind == yaml.ScalarNode || ref.node.Kind == yaml.AliasNode) && isEditableLiteralNode(ref.node) {
-			appendSpan(ref.valueSpan)
+			appendSpan(d.literalSpan(ref.node, ref.valueSpan))
 		}
 	}
 	if targets&LiteralComments != 0 {

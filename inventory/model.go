@@ -224,7 +224,6 @@ type Inventory struct {
 }
 
 // Document retains the original bytes plus private source and semantic indexes.
-// goccy lexer tokens are transient; the private yaml.Node is never exposed.
 type Document struct {
 	name       string
 	source     []byte
@@ -232,6 +231,7 @@ type Document struct {
 	newline    string
 	root       *yaml.Node
 	scalarFlow map[*yaml.Node]bool
+	styled     map[*yaml.Node]byteSpan // quoted token or block body, excluding properties and header comments
 	comments   []byteSpan
 	refs       map[string]*nodeRef
 	values     map[string]*Value

@@ -6,12 +6,12 @@ pg start/stop/restart/reload structured output DTOs and result constructors.
 package postgres
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/utils"
 
@@ -477,12 +477,7 @@ func InitResult(cfg *Config, opts *InitOptions) *output.Result {
 		}
 	}
 
-	// Find PostgreSQL to get version
-	pgVer := 0
-	if cfg != nil {
-		pgVer = cfg.PgVersion
-	}
-	pg, err := ext.FindPostgres(pgVer)
+	pg, err := findInitPostgres(cfg)
 	if err != nil {
 		return output.Fail(output.CodePgNotFound,
 			"PostgreSQL not found").
@@ -490,12 +485,14 @@ func InitResult(cfg *Config, opts *InitOptions) *output.Result {
 			WithDetail(err.Error())
 	}
 	version := pg.MajorVersion
-	_, settings := buildInitDBArgs(pg.Initdb(), dataDir, version, opts, detectInitDBLocaleAvailable())
+	args, settings := buildInitDBArgs(pg.Initdb(), dataDir, version, opts, detectInitDBLocaleAvailable())
 
-	// Execute the init operation without re-running prechecks
-	err = initDBAfterCheck(cfg, opts, dataDir, dbsu, exists, initialized)
+	err = executeInitDB(dbsu, dataDir, exists, initialized, args)
 	if err != nil {
 		code := classifyCtlError(err, output.CodePgInitFailed)
+		if errors.Is(err, errInitRunning) {
+			code = output.CodePgInitRunningConflict
+		}
 		return output.Fail(code, "Failed to initialize PostgreSQL cluster").
 			WithData(&PgInitResultData{
 				DataDir:        dataDir,
@@ -510,7 +507,7 @@ func InitResult(cfg *Config, opts *InitOptions) *output.Result {
 	}
 
 	// Success
-	if force && exists {
+	if initialized {
 		return InitOKForce(dataDir, version, settings)
 	}
 	return InitOK(dataDir, version, settings)

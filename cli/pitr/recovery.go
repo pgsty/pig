@@ -1,13 +1,14 @@
 package pitr
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
-	"pig/cli/patroni"
 	"pig/cli/pgbackrest"
 	"pig/cli/postgres"
 	"pig/internal/output"
@@ -16,10 +17,10 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-func stopPatroniTo(w io.Writer) *PITRError {
+func stopPatroniTo(w, childOutput io.Writer) *PITRError {
 	fmt.Fprintf(w, "\n%s=== Stopping Patroni Service ===%s\n", utils.ColorBold, utils.ColorReset)
 
-	if err := patroni.Systemctl("stop"); err != nil {
+	if err := utils.RunSystemctlTo("stop", "patroni", childOutput); err != nil {
 		return &PITRError{Code: output.CodePITRStopFailed, Err: fmt.Errorf("failed to stop patroni service: %w", err)}
 	}
 
@@ -67,6 +68,7 @@ func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, pat
 	retryDelay := initialRetryDelay
 	for attempt := 1; attempt <= maxStopRetries; attempt++ {
 		stopOpts := &postgres.StopOptions{
+			Output:  opts.childOutput(),
 			Mode:    "fast",
 			Timeout: 30,
 		}
@@ -94,6 +96,7 @@ func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, pat
 	// All retries failed, try immediate mode
 	fmt.Fprintf(w, "%sGraceful stop failed, trying immediate mode...%s\n", utils.ColorYellow, utils.ColorReset)
 	stopOpts := &postgres.StopOptions{
+		Output:  opts.childOutput(),
 		Mode:    "immediate",
 		Timeout: 30,
 	}
@@ -109,8 +112,8 @@ func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, pat
 	fmt.Fprintf(w, "%sImmediate mode failed, using kill -9...%s\n", utils.ColorRed, utils.ColorReset)
 	running, pid = pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 	if running && pid > 0 {
-		if err := killProcess(state.DbSU, pid); err != nil {
-			return &PITRError{Code: output.CodePITRStopFailed, Err: fmt.Errorf("failed to kill PostgreSQL process (PID: %d): %w", pid, err)}
+		if err := killProcess(state.DbSU, pid, opts.childOutput()); err != nil {
+			return &PITRError{Code: output.CodePITRStopFailed, Err: fmt.Errorf("failed to kill PostgreSQL process (PID: %d): %w", pid, opts.commandError(err))}
 		}
 
 		// Wait a moment and verify
@@ -132,10 +135,10 @@ func shouldEscalateStop(opts *Options) bool {
 }
 
 // killProcess sends SIGKILL to a process as DBSU.
-func killProcess(dbsu string, pid int) error {
+func killProcess(dbsu string, pid int, w io.Writer) error {
 	args := []string{"kill", "-9", strconv.Itoa(pid)}
-	utils.PrintHint(args)
-	return utils.DBSUCommand(dbsu, args)
+	utils.PrintHintTo(w, args)
+	return utils.DBSUCommandTo(dbsu, args, w)
 }
 
 func executeRestoreTo(w io.Writer, state *SystemState, opts *Options) *PITRError {
@@ -148,6 +151,7 @@ func executeRestoreTo(w io.Writer, state *SystemState, opts *Options) *PITRError
 	}
 
 	restoreOpts := restoreOptionsFromPITR(opts)
+	restoreOpts.Output = opts.childOutput()
 	restoreOpts.DataDir = state.DataDir
 	restoreOpts.Yes = true // Skip confirmation (already confirmed in PITR)
 
@@ -157,6 +161,7 @@ func executeRestoreTo(w io.Writer, state *SystemState, opts *Options) *PITRError
 		fmt.Fprintf(w, "  pig pb log show\n")
 		fmt.Fprintf(w, "  tail -100 /pg/log/pgbackrest/*.log\n")
 		code := classifyRestoreError(err)
+		err = opts.commandError(err)
 		if code == output.CodePITRNoBackup {
 			return &PITRError{Code: code, Err: fmt.Errorf("backup not found: %w", err)}
 		}
@@ -195,6 +200,16 @@ func classifyRestoreError(err error) int {
 	return output.CodePITRRestoreFailed
 }
 
+// Native diagnostics can distinguish a missing backup, but their contents must
+// not be copied into a structured result after that classification.
+func (opts *Options) commandError(err error) error {
+	var exit *exec.ExitError
+	if opts != nil && opts.Quiet && errors.As(err, &exit) {
+		return exit
+	}
+	return err
+}
+
 func startPostgresTo(w io.Writer, state *SystemState, opts *Options) *PITRError {
 	fmt.Fprintf(w, "\n%s=== Starting PostgreSQL ===%s\n", utils.ColorBold, utils.ColorReset)
 
@@ -205,6 +220,7 @@ func startPostgresTo(w io.Writer, state *SystemState, opts *Options) *PITRError 
 	timeout := recoveryWaitTimeout(opts)
 
 	startOpts := &postgres.StartOptions{
+		Output:  opts.childOutput(),
 		Timeout: int(timeout.Seconds()), // Recovery may take time
 	}
 
@@ -215,7 +231,7 @@ func startPostgresTo(w io.Writer, state *SystemState, opts *Options) *PITRError 
 		if !state.SideRestore && isDefaultManagedDataDir(state.DataDir) {
 			fmt.Fprintf(w, "  tail -100 /pg/log/postgres/*.csv\n")
 		}
-		return &PITRError{Code: output.CodePITRStartFailed, Err: fmt.Errorf("failed to start postgresql: %w", err)}
+		return &PITRError{Code: output.CodePITRStartFailed, Err: fmt.Errorf("failed to start postgresql: %w", opts.commandError(err))}
 	}
 
 	// Verify running

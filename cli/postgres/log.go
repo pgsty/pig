@@ -287,36 +287,34 @@ func (e csvLogEntry) toMap() interface{} {
 type csvLogRing struct {
 	buf   []csvLogEntry
 	next  int
-	count int
+	limit int
 }
 
 func (r *csvLogRing) push(entry csvLogEntry) {
-	if len(r.buf) == 0 {
+	if len(r.buf) < r.limit {
+		r.buf = append(r.buf, entry)
 		return
 	}
 	r.buf[r.next] = entry
-	r.next = (r.next + 1) % len(r.buf)
-	if r.count < len(r.buf) {
-		r.count++
-	}
+	r.next = (r.next + 1) % r.limit
 }
 
 func (r *csvLogRing) items() []csvLogEntry {
-	if r.count == 0 {
-		return nil
+	if r.next == 0 {
+		return r.buf
 	}
-	out := make([]csvLogEntry, 0, r.count)
-	if r.count < len(r.buf) {
-		return append(out, r.buf[:r.count]...)
-	}
+	out := make([]csvLogEntry, 0, len(r.buf))
 	out = append(out, r.buf[r.next:]...)
 	out = append(out, r.buf[:r.next]...)
 	return out
 }
 
 func readCSVLogEntries(r io.Reader, lines int) ([]csvLogEntry, error) {
+	if lines <= 0 {
+		return nil, fmt.Errorf("lines must be positive")
+	}
 	reader := bufio.NewReader(r)
-	ring := csvLogRing{buf: make([]csvLogEntry, lines)}
+	ring := csvLogRing{limit: lines}
 	pending := ""
 	for {
 		raw, readErr := reader.ReadString('\n')

@@ -16,6 +16,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v4"
 )
 
 var (
@@ -363,17 +364,17 @@ func validatePigstyHome(pigstyHomePath string) bool {
 // ExpandHomePath expands a leading "~" or "~/" using HomeDir (falling back to
 // os.UserHomeDir if HomeDir is unset). Errors resolving home leave value unchanged.
 func ExpandHomePath(value string) string {
+	value = strings.TrimSpace(value)
 	expanded, err := ExpandHomePathE(value)
 	if err != nil {
-		return strings.TrimSpace(value)
+		return value
 	}
 	return expanded
 }
 
 // ExpandHomePathE expands a leading "~" or "~/" using HomeDir (falling back to
-// os.UserHomeDir if HomeDir is unset), returning any error from home resolution.
+// os.UserHomeDir if HomeDir is unset), preserving whitespace in filesystem names.
 func ExpandHomePathE(value string) (string, error) {
-	value = strings.TrimSpace(value)
 	sepPrefix := "~" + string(os.PathSeparator)
 	if value != "~" && !strings.HasPrefix(value, "~/") && !strings.HasPrefix(value, sepPrefix) {
 		return value, nil
@@ -412,18 +413,80 @@ func GetLicense() string {
 	return viper.GetString("license")
 }
 
-// SaveLicense persists the license token to the active pig config file with mode 0600.
+// SaveLicense changes the primary file only. The active Viper instance also
+// contains environment and supplementary settings that must never be persisted.
 func SaveLicense(lic string) error {
-	viper.Set("license", lic)
-	if err := viper.WriteConfig(); err != nil {
+	if err := prepareConfigFile(); err != nil {
 		return err
 	}
-	if path := viper.ConfigFileUsed(); path != "" {
-		if err := os.Chmod(path, 0600); err != nil {
-			return fmt.Errorf("failed to protect config file: %w", err)
+	raw, err := os.ReadFile(ConfigFile)
+	if err != nil {
+		return err
+	}
+	raw, err = configWithLicense(raw, lic)
+	if err != nil {
+		return fmt.Errorf("update primary config %s: %w", ConfigFile, err)
+	}
+	// A private sibling keeps the old configuration intact on a failed write.
+	tmp, err := os.CreateTemp(ConfigDir, ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), ConfigFile); err != nil {
+		return err
+	}
+	viper.Set("license", lic)
+	return nil
+}
+
+func configWithLicense(raw []byte, lic string) ([]byte, error) {
+	var docs []yaml.Node
+	if err := yaml.Load(raw, &docs, yaml.WithV3Defaults(), yaml.WithAllDocuments()); err != nil {
+		return nil, errors.New("invalid YAML")
+	}
+	// Empty and comment-only configurations have no document node.
+	if len(docs) == 0 {
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			raw = append(raw, '\n')
+		}
+		entry, err := yaml.Marshal(map[string]string{"license": lic})
+		return append(raw, entry...), err
+	}
+	root := docs[0].Content[0]
+	if root.Kind == yaml.ScalarNode && root.ShortTag() == "!!null" {
+		root.Kind, root.Tag, root.Value, root.Style = yaml.MappingNode, "!!map", "", 0
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, errors.New("expected a mapping")
+	}
+	token := new(yaml.Node)
+	for i := 0; i < len(root.Content); i += 2 {
+		if strings.EqualFold(root.Content[i].Value, "license") {
+			token = root.Content[i+1]
+			break
 		}
 	}
-	return nil
+	if token.Kind == 0 {
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "license"}, token)
+	}
+	token.SetString(lic)
+	stream := make([]*yaml.Node, len(docs))
+	for i := range docs {
+		stream[i] = &docs[i]
+	}
+	return yaml.Dump(stream, yaml.WithV3Defaults(), yaml.WithAllDocuments(), yaml.WithLineWidth(-1))
 }
 
 // loadExtraConfigFile merges an explicit supplementary .yml config file into

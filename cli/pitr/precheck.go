@@ -54,7 +54,7 @@ func preCheck(opts *Options) (*SystemState, error) {
 
 	infos, err := pitrLoadPgBackRestInfo(pbConfig, opts.Set)
 	if err != nil {
-		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: err}
+		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: fmt.Errorf("check available backups: %w", opts.commandError(err))}
 	}
 	if err := validatePgBackRestPreflight(infos, opts); err != nil {
 		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: err}

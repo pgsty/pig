@@ -7,7 +7,9 @@ package postgres
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -52,68 +54,94 @@ func InitDB(cfg *Config, opts *InitOptions) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
-	// Check data directory state as dbsu (handles permission issues for non-dbsu users)
-	exists, initialized := CheckDataDirAsDBSU(dbsu, dataDir)
+	exists, initialized, err := ctlCheckDataDirState(dbsu, dataDir)
+	if err != nil {
+		return fmt.Errorf("cannot inspect data directory %s: %w", dataDir, err)
+	}
 	if initialized {
-		// Data directory already initialized - this is a dangerous operation
 		if opts == nil || !opts.Force {
 			return fmt.Errorf("data directory %s already initialized, use --force to overwrite (DANGEROUS)", dataDir)
 		}
-
-		// Force mode: check if PostgreSQL is running (NEVER allow overwrite if running)
-		running, pid, _, err := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-		if err != nil {
-			return fmt.Errorf("cannot safely overwrite %s: %w", dataDir, err)
-		}
-		if running {
-			return fmt.Errorf("postgresql is running (PID %d) in %s, cannot overwrite running database", pid, dataDir)
+		if err := checkStoppedInitTarget(dbsu, dataDir); err != nil {
+			return err
 		}
 	}
-	return initDBAfterCheck(cfg, opts, dataDir, dbsu, exists, initialized)
-}
-
-func initDBAfterCheck(cfg *Config, opts *InitOptions, dataDir, dbsu string, exists, initialized bool) error {
-	if initialized {
-		// Safe to remove: not running, caller verified --force
-		logrus.Warnf("removing existing data directory: %s", dataDir)
-		rmArgs := []string{"rm", "-rf", dataDir}
-		utils.PrintHint(rmArgs)
-		if err := utils.DBSUCommand(dbsu, rmArgs); err != nil {
-			return fmt.Errorf("failed to remove existing data directory: %w", err)
-		}
-		exists = false // directory removed, treat as non-existent
-	}
-
-	// Find PostgreSQL (handle nil cfg)
-	pgVer := 0
-	if cfg != nil {
-		pgVer = cfg.PgVersion
-	}
-	pg, err := ext.FindPostgres(pgVer)
+	pg, err := findInitPostgres(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
-
-	cmdArgs, settings := buildInitDBArgs(pg.Initdb(), dataDir, pg.MajorVersion, opts, detectInitDBLocaleAvailable())
+	args, settings := buildInitDBArgs(pg.Initdb(), dataDir, pg.MajorVersion, opts, detectInitDBLocaleAvailable())
 	if !config.IsStructuredOutput() {
 		for _, warning := range settings.Warnings {
 			utils.PrintWarn("%s", warning)
 		}
 	}
+	return executeInitDB(dbsu, dataDir, exists, initialized, args)
+}
 
-	// Create data directory if needed
+func findInitPostgres(cfg *Config) (*ext.PostgresInstall, error) {
+	if cfg == nil {
+		return ext.FindPostgres(0)
+	}
+	return ext.FindPostgres(cfg.PgVersion)
+}
+
+var errInitRunning = errors.New("postgresql is running")
+
+func checkStoppedInitTarget(dbsu, dataDir string) error {
+	running, pid, _, err := ctlCheckRunningState(dbsu, dataDir)
+	if err != nil {
+		return fmt.Errorf("cannot safely overwrite %s: %w", dataDir, err)
+	}
+	if running {
+		return fmt.Errorf("%w (PID %d) in %s, cannot overwrite running database", errInitRunning, pid, dataDir)
+	}
+	return nil
+}
+
+// The earlier check determines whether replacement was authorized. Recheck as
+// DBSU immediately before removal because a supervisor can restart the instance.
+func removeStoppedInitTarget(dbsu, dataDir string) error {
+	exists, initialized, err := ctlCheckDataDirState(dbsu, dataDir)
+	if err != nil {
+		return fmt.Errorf("cannot safely overwrite %s: %w", dataDir, err)
+	}
+	if !exists || !initialized {
+		return fmt.Errorf("data directory %s changed before overwrite", dataDir)
+	}
+	if err := checkStoppedInitTarget(dbsu, dataDir); err != nil {
+		return err
+	}
+	logrus.Warnf("removing existing data directory: %s", dataDir)
+	args := []string{"rm", "-rf", "--", dataDir}
+	utils.PrintHint(args)
+	if err := utils.DBSUCommand(dbsu, args); err != nil {
+		return fmt.Errorf("failed to remove existing data directory: %w", err)
+	}
+	return nil
+}
+
+func executeInitDB(dbsu, dataDir string, exists, replace bool, args []string) error {
+	if replace {
+		if _, err := utils.DBSUCommandStdout(dbsu, []string{args[0], "--version"}); err != nil {
+			return fmt.Errorf("cannot run initdb before overwrite: %w", err)
+		}
+		if err := removeStoppedInitTarget(dbsu, dataDir); err != nil {
+			return err
+		}
+		exists = false
+	}
 	if !exists {
 		logrus.Infof("creating directory: %s", dataDir)
-		mkdirArgs := []string{"mkdir", "-p", dataDir}
+		mkdirArgs := []string{"mkdir", "-p", "--", dataDir}
 		utils.PrintHint(mkdirArgs)
 		if err := utils.DBSUCommand(dbsu, mkdirArgs); err != nil {
 			return fmt.Errorf("failed to create directory: %w", err)
 		}
 	}
-
-	logrus.Infof("initializing PostgreSQL %d: %s", pg.MajorVersion, dataDir)
-	utils.PrintHint(cmdArgs)
-	return utils.DBSUCommand(dbsu, cmdArgs)
+	logrus.Infof("initializing PostgreSQL: %s", dataDir)
+	utils.PrintHint(args)
+	return utils.DBSUCommand(dbsu, args)
 }
 
 // ValidateInitOptions rejects initdb options that would override pig pg init policy.
@@ -224,6 +252,7 @@ func detectInitDBLocaleAvailable() bool {
 
 // StartOptions contains options for Start
 type StartOptions struct {
+	Output  io.Writer `json:"-" yaml:"-"` // Optional destination for progress, hints, and child output
 	LogFile string
 	Timeout int
 	NoWait  bool
@@ -262,6 +291,9 @@ func buildStartArgs(pgCtl, dataDir string, timeout int, opts *StartOptions) []st
 
 // Start starts PostgreSQL server using pg_ctl
 func Start(cfg *Config, opts *StartOptions) error {
+	if opts == nil {
+		opts = &StartOptions{}
+	}
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
@@ -277,7 +309,9 @@ func Start(cfg *Config, opts *StartOptions) error {
 		return fmt.Errorf("cannot determine PostgreSQL running state in %s", dataDir)
 	}
 	if running {
-		if config.IsStructuredOutput() {
+		if opts.Output != nil {
+			fmt.Fprintf(opts.Output, "PostgreSQL is already running (pid %d)\n", pid)
+		} else if config.IsStructuredOutput() {
 			utils.PrintInfo("PostgreSQL is already running (pid %d)", pid)
 		} else {
 			fmt.Printf("PostgreSQL is already running (pid %d)\n", pid)
@@ -289,11 +323,10 @@ func Start(cfg *Config, opts *StartOptions) error {
 }
 
 func startAfterCheck(cfg *Config, opts *StartOptions, dataDir, dbsu string) error {
-	optTimeout := 0
-	if opts != nil {
-		optTimeout = opts.Timeout
+	if opts == nil {
+		opts = &StartOptions{}
 	}
-	timeout := GetTimeout(optTimeout)
+	timeout := GetTimeout(opts.Timeout)
 
 	// Find PostgreSQL
 	pg, err := GetPgInstall(cfg)
@@ -301,19 +334,21 @@ func startAfterCheck(cfg *Config, opts *StartOptions, dataDir, dbsu string) erro
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
 
-	if opts != nil && opts.LogFile != "" {
+	if opts.LogFile != "" {
 		if idx := strings.LastIndex(opts.LogFile, "/"); idx > 0 {
 			logDir := opts.LogFile[:idx]
-			if err := utils.DBSUCommand(dbsu, []string{"mkdir", "-p", logDir}); err != nil {
+			if err := utils.DBSUCommandTo(dbsu, []string{"mkdir", "-p", logDir}, opts.Output); err != nil && opts.Output == nil {
 				logrus.Warnf("failed to create log directory %s: %v", logDir, err)
 			}
 		}
 	}
 
 	cmdArgs := buildStartArgs(pg.PgCtl(), dataDir, timeout, opts)
-	logrus.Infof("starting PostgreSQL %d: %s", pg.MajorVersion, dataDir)
-	utils.PrintHint(cmdArgs)
-	return utils.DBSUCommand(dbsu, cmdArgs)
+	if opts.Output == nil {
+		logrus.Infof("starting PostgreSQL %d: %s", pg.MajorVersion, dataDir)
+	}
+	utils.PrintHintTo(opts.Output, cmdArgs)
+	return utils.DBSUCommandTo(dbsu, cmdArgs, opts.Output)
 }
 
 // ============================================================================
@@ -322,6 +357,7 @@ func startAfterCheck(cfg *Config, opts *StartOptions, dataDir, dbsu string) erro
 
 // StopOptions contains options for Stop
 type StopOptions struct {
+	Output  io.Writer `json:"-" yaml:"-"` // Optional destination for progress, hints, and child output
 	Mode    string
 	Timeout int
 	NoWait  bool
@@ -329,19 +365,18 @@ type StopOptions struct {
 
 // Stop stops PostgreSQL server using pg_ctl
 func Stop(cfg *Config, opts *StopOptions) error {
+	if opts == nil {
+		opts = &StopOptions{}
+	}
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
 	// Get timeout: opts.Timeout > $PGCTLTIMEOUT > DefaultTimeout
-	optTimeout := 0
-	if opts != nil {
-		optTimeout = opts.Timeout
-	}
-	timeout := GetTimeout(optTimeout)
+	timeout := GetTimeout(opts.Timeout)
 
 	// Validate stop mode
 	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
+	if opts.Mode != "" {
 		mode = strings.ToLower(opts.Mode)
 	}
 	if mode != "smart" && mode != "fast" && mode != "immediate" {
@@ -354,7 +389,9 @@ func Stop(cfg *Config, opts *StopOptions) error {
 		return fmt.Errorf("cannot determine PostgreSQL running state in %s", dataDir)
 	}
 	if !running {
-		if config.IsStructuredOutput() {
+		if opts.Output != nil {
+			fmt.Fprintln(opts.Output, "PostgreSQL is already stopped")
+		} else if config.IsStructuredOutput() {
 			utils.PrintInfo("PostgreSQL is already stopped")
 		} else {
 			fmt.Println("PostgreSQL is already stopped")
@@ -366,6 +403,9 @@ func Stop(cfg *Config, opts *StopOptions) error {
 }
 
 func stopAfterCheck(cfg *Config, opts *StopOptions, dataDir, dbsu, mode string, timeout int) error {
+	if opts == nil {
+		opts = &StopOptions{}
+	}
 	if mode != "smart" && mode != "fast" && mode != "immediate" {
 		return fmt.Errorf("invalid stop mode: %s (use smart/fast/immediate)", mode)
 	}
@@ -380,16 +420,18 @@ func stopAfterCheck(cfg *Config, opts *StopOptions, dataDir, dbsu, mode string, 
 	cmdArgs := []string{pg.PgCtl(), "stop", "-D", dataDir, "-m", mode}
 
 	// Wait options
-	if opts != nil && opts.NoWait {
+	if opts.NoWait {
 		cmdArgs = append(cmdArgs, "-W")
 	} else {
 		cmdArgs = append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
 	}
 
-	logrus.Infof("stopping PostgreSQL %d (%s): %s", pg.MajorVersion, mode, dataDir)
-	warnPatroniLifecycleRisk("stop", dataDir)
-	utils.PrintHint(cmdArgs)
-	return utils.DBSUCommand(dbsu, cmdArgs)
+	if opts.Output == nil {
+		logrus.Infof("stopping PostgreSQL %d (%s): %s", pg.MajorVersion, mode, dataDir)
+		warnPatroniLifecycleRisk("stop", dataDir)
+	}
+	utils.PrintHintTo(opts.Output, cmdArgs)
+	return utils.DBSUCommandTo(dbsu, cmdArgs, opts.Output)
 }
 
 // ============================================================================

@@ -7,6 +7,7 @@ package utils
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 )
@@ -15,11 +16,16 @@ import (
 // The read-only status action runs unprivileged so it works without sudo rights.
 // Returns ExitCodeError if the command exits with non-zero status.
 func RunSystemctl(action, service string) error {
+	return RunSystemctlTo(action, service, nil)
+}
+
+// RunSystemctlTo directs hints and both native streams to w when supplied.
+func RunSystemctlTo(action, service string, w io.Writer) error {
 	cmdArgs := []string{"systemctl", action, service}
 	if action == "status" {
 		cmdArgs = append(cmdArgs, "--no-pager", "-l")
 	}
-	PrintHint(cmdArgs)
+	PrintHintTo(w, cmdArgs)
 
 	var cmd *exec.Cmd
 	if os.Geteuid() == 0 || action == "status" {
@@ -30,6 +36,9 @@ func RunSystemctl(action, service string) error {
 	}
 
 	configureCmdIO(cmd)
+	if w != nil {
+		cmd.Stdout, cmd.Stderr = w, w
+	}
 
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {

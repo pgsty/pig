@@ -1,6 +1,7 @@
 package pitr
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1804,6 +1805,116 @@ func TestQuietOutputWriterSuppressesHumanOutput(t *testing.T) {
 	}
 	if pitrOutputWriter(&Options{Quiet: false}) != os.Stderr {
 		t.Fatalf("pitrOutputWriter(Quiet=false) did not return os.Stderr")
+	}
+}
+
+func TestPITRQuietScopesNativeOutput(t *testing.T) {
+	oldUser, oldFormat, oldSleep := config.CurrentUser, config.OutputFormat, pitrSleep
+	t.Cleanup(func() { config.CurrentUser, config.OutputFormat, pitrSleep = oldUser, oldFormat, oldSleep })
+	config.CurrentUser = "pitr-fixture"
+	pitrSleep = func(time.Duration) {}
+	bin := t.TempDir()
+	oldInited, oldInstalls, oldPostgres := ext.Inited, ext.Installs, ext.Postgres
+	ext.Inited, ext.Installs = true, map[int]*ext.PostgresInstall{18: {MajorVersion: 18, BinPath: bin}}
+	t.Cleanup(func() { ext.Inited, ext.Installs, ext.Postgres = oldInited, oldInstalls, oldPostgres })
+	for name, script := range map[string]string{
+		"pgbackrest": `for action in "$@"; do :; done
+case "$action" in
+info)
+  if [ "$PIG_TEST_BACKUP" = info-failed ]; then echo native-info-stderr >&2; exit 41; fi
+  echo '[{"name":"review","status":{"code":0},"backup":[{"label":"20260101-010101F"}]}]' ;;
+restore)
+  echo "$@" > "$PIG_TEST_RESTORE"
+  echo native-restore-stdout
+  echo native-restore-stderr >&2
+  if [ "$PIG_TEST_BACKUP" = missing ]; then echo 'unable to find backup' >&2; exit 42; fi ;;
+*) exit 1 ;;
+esac`,
+		"pg_ctl": `echo native-start-stdout
+echo native-start-stderr >&2
+exit 43`,
+		"systemctl": `case "$1" in
+is-active) test ! -f "$PIG_TEST_STOPPED" ;;
+stop) echo stopped > "$PIG_TEST_STOPPED"; echo service-stdout; echo service-stderr >&2 ;;
+*) exit 1 ;;
+esac`,
+		"sudo": `if [ "$1" = -n ]; then shift; fi
+exec "$@"`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "PG_VERSION"), []byte("18\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	conf := writePITRTestConfig(t, "[review]\npg1-path="+dir+"\n")
+	for _, tc := range []struct {
+		format, outcome string
+		code            int
+		exit            string
+	}{
+		{config.OUTPUT_TEXT, "available", 0, ""}, {config.OUTPUT_JSON, "available", 0, ""},
+		{config.OUTPUT_JSON, "missing", output.CodePITRNoBackup, "exit status 42"},
+		{config.OUTPUT_YAML, "missing", output.CodePITRNoBackup, "exit status 42"},
+		{config.OUTPUT_JSON, "start-failed", output.CodePITRStartFailed, "exit status 43"},
+		{config.OUTPUT_JSON, "info-failed", output.CodePITRPrecheckFailed, "exit status 41"},
+	} {
+		t.Run(tc.format+"/"+tc.outcome, func(t *testing.T) {
+			config.OutputFormat = tc.format
+			restoreLog := filepath.Join(t.TempDir(), "restore")
+			t.Setenv("PIG_TEST_RESTORE", restoreLog)
+			t.Setenv("PIG_TEST_STOPPED", filepath.Join(t.TempDir(), "stopped"))
+			t.Setenv("PIG_TEST_BACKUP", tc.outcome)
+			opts := &Options{Default: true, Stanza: "review", ConfigPath: conf, DbSU: config.CurrentUser,
+				NoRestart: tc.outcome != "start-failed", Yes: true, Quiet: tc.format != config.OUTPUT_TEXT, ExtraArgs: []string{"--process-max=2"}}
+			var stdout string
+			var result *output.Result
+			var execErr error
+			stderr := capturePITRStderr(t, func() {
+				stdout = capturePITRStdout(t, func() {
+					if opts.Quiet {
+						result = ExecuteResult(opts)
+					} else {
+						execErr = Execute(opts)
+					}
+				})
+			})
+			if execErr != nil {
+				t.Fatal(execErr)
+			}
+			if tc.outcome != "info-failed" {
+				if raw, err := os.ReadFile(restoreLog); err != nil || !strings.Contains(string(raw), "--process-max=2") {
+					t.Fatalf("restore did not receive the native option: %q %v (result=%+v)", raw, err, result)
+				}
+				if _, err := os.Stat(os.Getenv("PIG_TEST_STOPPED")); err != nil {
+					t.Fatal("Patroni stop was not exercised", err)
+				}
+			}
+			if !opts.Quiet {
+				for _, want := range []string{"Restore Plan", "--process-max=2", "native-restore-stderr", "service-stderr"} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("text stderr missing %q", want)
+					}
+				}
+				if !strings.Contains(stdout, "native-restore-stdout") || !strings.Contains(stdout, "service-stdout") {
+					t.Errorf("unexpected text stdout %q", stdout)
+				}
+				return
+			}
+			if stdout != "" || stderr != "" {
+				t.Errorf("quiet workflow leaked stdout=%q stderr=%q", stdout, stderr)
+			}
+			if result.Success != (tc.code == 0) || result.Code != tc.code || !strings.Contains(result.Message, tc.exit) {
+				t.Fatalf("unexpected structured result: %+v", result)
+			}
+			raw, err := json.Marshal(result)
+			if err != nil || strings.Contains(string(raw), "native-") {
+				t.Fatalf("unexpected structured result: %s %v", raw, err)
+			}
+		})
 	}
 }
 
