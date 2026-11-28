@@ -40,7 +40,7 @@ func TestLogTextUsesLocalFileDirectlyWhenAlreadyDBSU(t *testing.T) {
 
 	var out bytes.Buffer
 	withPatroniStdout(t, &out, func() {
-		if err := LogCat(logDir, "postgres", 2); err != nil {
+		if err := (CommandOptions{}).LogCat(logDir, "postgres", 2); err != nil {
 			t.Fatalf("LogCat returned error: %v", err)
 		}
 	})
@@ -69,7 +69,7 @@ func TestLogCatRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(logDir, DefaultLogFile)); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if err := LogCat(logDir, "postgres", 1); err == nil {
+	if err := (CommandOptions{}).LogCat(logDir, "postgres", 1); err == nil {
 		t.Fatal("Patroni log symlink was accepted")
 	}
 }

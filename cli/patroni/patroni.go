@@ -32,9 +32,7 @@ type CommandOptions struct {
 }
 
 var (
-	commandOptions         CommandOptions
-	commandOptionsResolved bool
-	patroniConfigReadable  = func(path string) bool {
+	patroniConfigReadable = func(path string) bool {
 		file, err := os.Open(path)
 		if err != nil {
 			return false
@@ -45,26 +43,15 @@ var (
 	}
 )
 
-// SetCommandOptions stores root options without touching the filesystem. This
-// keeps pure systemd helpers independent from Patronictl configuration.
-func SetCommandOptions(options CommandOptions) {
-	commandOptions = options
-	commandOptionsResolved = false
-}
-
-// ResolveCommandOptions selects exactly one config file for a config-aware
-// invocation. Repeated consumers in the same process reuse the decision.
-func ResolveCommandOptions(dbsu string) error {
-	if commandOptionsResolved {
-		return nil
-	}
-	path, err := ResolveConfigFile(commandOptions.ConfigFile, dbsu)
+// Resolved returns the options for one config-aware invocation. Native help
+// and systemd helpers can use their own paths without probing configuration.
+func (o CommandOptions) Resolved(dbsu string) (CommandOptions, error) {
+	path, err := ResolveConfigFile(o.ConfigFile, dbsu)
 	if err != nil {
-		return &codedPatroniError{code: output.CodePtConfigResolveFailed, err: err}
+		return CommandOptions{}, &codedPatroniError{code: output.CodePtConfigResolveFailed, err: err}
 	}
-	commandOptions.ConfigFile = path
-	commandOptionsResolved = true
-	return nil
+	o.ConfigFile = path
+	return o, nil
 }
 
 // ResolveConfigFile implements the normative explicit, environment, /etc,
@@ -139,21 +126,21 @@ func absolutePath(path string) (string, error) {
 	return absolute, nil
 }
 
-// ConfigFile returns the already-selected config. Callers must resolve command
+// configPath returns the already-selected config. Callers must resolve command
 // options before entering a config-aware workflow.
-func ConfigFile() string {
-	if commandOptions.ConfigFile != "" {
-		return commandOptions.ConfigFile
+func (o CommandOptions) configPath() string {
+	if o.ConfigFile != "" {
+		return o.ConfigFile
 	}
 	return DefaultConfigPath
 }
 
-func patronictlArgs(binPath string, args ...string) []string {
-	result := []string{binPath, "-c", ConfigFile()}
-	if commandOptions.DCSURL != "" {
-		result = append(result, "--dcs-url", commandOptions.DCSURL)
+func (o CommandOptions) patronictlArgs(binPath string, args ...string) []string {
+	result := []string{binPath, "-c", o.configPath()}
+	if o.DCSURL != "" {
+		result = append(result, "--dcs-url", o.DCSURL)
 	}
-	if commandOptions.Insecure {
+	if o.Insecure {
 		result = append(result, "--insecure")
 	}
 	return append(result, args...)
@@ -176,7 +163,7 @@ func patronictlHelpRequested(args []string) bool {
 // Passthrough launches Patronictl with direct terminal file descriptors. For
 // config-aware commands it prepends only Pig's selected root options. It never
 // inspects native output.
-func Passthrough(dbsu string, args []string) error {
+func (o CommandOptions) Passthrough(dbsu string, args []string) error {
 	binPath, err := patroniLookPath("patronictl")
 	if err != nil {
 		return &codedPatroniError{
@@ -199,11 +186,12 @@ func Passthrough(dbsu string, args []string) error {
 	}
 	// Resolve the binary in the caller's PATH before a conventional config
 	// probe or the native command changes OS identity.
-	if err := ResolveCommandOptions(dbsu); err != nil {
+	o, err = o.Resolved(dbsu)
+	if err != nil {
 		return err
 	}
 	logrus.Debug("starting patronictl passthrough")
-	return patroniPassthroughDBSUCommand(dbsu, patronictlArgs(binPath, args...))
+	return patroniPassthroughDBSUCommand(dbsu, o.patronictlArgs(binPath, args...))
 }
 
 // SetRoute identifies the one native edit-config flag for a set pair.
@@ -304,16 +292,16 @@ func PostgreSQLSetTokens(pairs []SetPair) []string {
 
 // ApplySet executes exactly one Patronictl edit-config call. Patronictl owns
 // the diff, prompt, concurrency check, parsing, and DCS update.
-func ApplySet(dbsu string, pairs []SetPair, force bool) error {
+func (o CommandOptions) ApplySet(dbsu string, pairs []SetPair, force bool) error {
 	if len(pairs) == 0 {
 		return fmt.Errorf("at least one key=value pair is required")
 	}
-	return Passthrough(dbsu, BuildSetArgs(pairs, force))
+	return o.Passthrough(dbsu, BuildSetArgs(pairs, force))
 }
 
 // GetClusterName reads the configured Patroni scope for local status output.
-func GetClusterName(dbsu string) (string, error) {
-	path := ConfigFile()
+func (o CommandOptions) GetClusterName(dbsu string) (string, error) {
+	path := o.configPath()
 	content, err := patroniReadFile(path)
 	if err != nil {
 		if dbsu == "" {
@@ -325,7 +313,7 @@ func GetClusterName(dbsu string) (string, error) {
 		}
 		content = []byte(text)
 	}
-	cluster, err := parseClusterNameFromConfig(string(content))
+	cluster, err := parseClusterNameFromConfig(path, string(content))
 	if err != nil {
 		return "", patroniConfigError(err)
 	}
@@ -339,7 +327,7 @@ func Systemctl(action string) error {
 }
 
 // Status preserves the combined v1.5.1 local status view.
-func Status(dbsu string) error {
+func (o CommandOptions) Status(dbsu string) error {
 	fmt.Println("=== Patroni Service Status ===")
 	service := exec.Command("systemctl", "status", "patroni", "--no-pager", "-l")
 	service.Stdout = os.Stdout
@@ -360,25 +348,17 @@ func Status(dbsu string) error {
 		fmt.Println("patronictl not found, skipping cluster status")
 		return nil
 	}
-	return patroniDBSUCommand(dbsu, patronictlArgs(binPath, "list", "-e", "-t"))
+	return patroniDBSUCommand(dbsu, o.patronictlArgs(binPath, "list", "-e", "-t"))
 }
 
 // LogDir returns the explicit, configured, or Pigsty-default log directory.
-func LogDir(override, dbsu string) string {
-	logDir, _ := ResolveLogDir(override, dbsu, false)
-	return logDir
-}
-
-func ResolveLogDir(override, dbsu string, requireConfig bool) (string, error) {
+func (o CommandOptions) LogDir(override, dbsu string) string {
 	if override != "" {
-		return override, nil
+		return override
 	}
-	content, err := readPatroniLogConfig(dbsu)
+	content, err := o.readPatroniLogConfig(dbsu)
 	if err != nil {
-		if requireConfig {
-			return "", err
-		}
-		return DefaultLogDir, nil
+		return DefaultLogDir
 	}
 	var cfg struct {
 		Log struct {
@@ -386,19 +366,16 @@ func ResolveLogDir(override, dbsu string, requireConfig bool) (string, error) {
 		} `yaml:"log"`
 	}
 	if err := yaml.Unmarshal(content, &cfg); err != nil {
-		if requireConfig {
-			return "", fmt.Errorf("cannot parse Patroni config %s: %w", ConfigFile(), err)
-		}
-		return DefaultLogDir, nil
+		return DefaultLogDir
 	}
 	if dir := strings.TrimSpace(cfg.Log.Dir); dir != "" {
-		return dir, nil
+		return dir
 	}
-	return DefaultLogDir, nil
+	return DefaultLogDir
 }
 
-func readPatroniLogConfig(dbsu string) ([]byte, error) {
-	path := ConfigFile()
+func (o CommandOptions) readPatroniLogConfig(dbsu string) ([]byte, error) {
+	path := o.configPath()
 	content, err := patroniReadFile(path)
 	if err == nil {
 		return content, nil
@@ -420,16 +397,16 @@ func resolveCurrentLogFile(logDir string) string {
 	return filepath.Join(filepath.Clean(logDir), DefaultLogFile)
 }
 
-func currentLogFile(logDirOverride, dbsu string) (string, error) {
-	path := resolveCurrentLogFile(LogDir(logDirOverride, dbsu))
+func (o CommandOptions) currentLogFile(logDirOverride, dbsu string) (string, error) {
+	path := resolveCurrentLogFile(o.LogDir(logDirOverride, dbsu))
 	if err := utils.RequireRegularFileAsDBSU(path, dbsu); err != nil {
 		return "", fmt.Errorf("invalid Patroni log file: %w", err)
 	}
 	return path, nil
 }
 
-func LogTail(logDirOverride, dbsu string, lines int) error {
-	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
+func (o CommandOptions) LogTail(logDirOverride, dbsu string, lines int) error {
+	logFile, dbsu, err := o.preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
 		return err
 	}
@@ -438,8 +415,8 @@ func LogTail(logDirOverride, dbsu string, lines int) error {
 	return patroniDBSUCommand(dbsu, args)
 }
 
-func LogCat(logDirOverride, dbsu string, lines int) error {
-	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
+func (o CommandOptions) LogCat(logDirOverride, dbsu string, lines int) error {
+	logFile, dbsu, err := o.preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
 		return err
 	}
@@ -448,8 +425,8 @@ func LogCat(logDirOverride, dbsu string, lines int) error {
 	return patroniDBSUCommand(dbsu, args)
 }
 
-func LogShowJSONL(logDirOverride, dbsu string, lines int) error {
-	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
+func (o CommandOptions) LogShowJSONL(logDirOverride, dbsu string, lines int) error {
+	logFile, dbsu, err := o.preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
 		return err
 	}
@@ -460,8 +437,8 @@ func LogShowJSONL(logDirOverride, dbsu string, lines int) error {
 	return utils.PrintLogMessagesJSONL("patroni", out)
 }
 
-func LogGrep(logDirOverride, dbsu, pattern string, lines int) error {
-	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, true)
+func (o CommandOptions) LogGrep(logDirOverride, dbsu, pattern string, lines int) error {
+	logFile, dbsu, err := o.preparePatroniLogFile(logDirOverride, dbsu, lines, true)
 	if err != nil {
 		return err
 	}
@@ -485,14 +462,14 @@ func LogGrep(logDirOverride, dbsu, pattern string, lines int) error {
 	return err
 }
 
-func preparePatroniLogFile(logDirOverride, dbsu string, lines int, allowZeroLines bool) (logFile, effDBSU string, err error) {
+func (o CommandOptions) preparePatroniLogFile(logDirOverride, dbsu string, lines int, allowZeroLines bool) (logFile, effDBSU string, err error) {
 	if lines < 0 || (!allowZeroLines && lines == 0) {
 		return "", "", fmt.Errorf("lines must be positive")
 	}
 	if dbsu == "" {
 		dbsu = utils.GetDBSU("")
 	}
-	logFile, err = currentLogFile(logDirOverride, dbsu)
+	logFile, err = o.currentLogFile(logDirOverride, dbsu)
 	if err != nil {
 		return "", "", err
 	}

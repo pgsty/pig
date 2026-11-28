@@ -3,6 +3,7 @@ package patroni
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -114,7 +115,6 @@ func TestResolveConfigFileUsesOneDBSUProbe(t *testing.T) {
 }
 
 func TestPassthroughPrependsOnlyRootOptionsAndDoesNotLogValues(t *testing.T) {
-	preservePatroniCommandOptions(t)
 	oldLookPath := patroniLookPath
 	oldExec := patroniPassthroughDBSUCommand
 	oldOut := logrus.StandardLogger().Out
@@ -138,12 +138,9 @@ func TestPassthroughPrependsOnlyRootOptionsAndDoesNotLogValues(t *testing.T) {
 		return nil
 	}
 
-	SetCommandOptions(CommandOptions{ConfigFile: "/secret/config.yml", DCSURL: "https://secret-dcs", Insecure: true})
-	if err := ResolveCommandOptions("alice"); err != nil {
-		t.Fatal(err)
-	}
+	opts := CommandOptions{ConfigFile: "/secret/config.yml", DCSURL: "https://secret-dcs", Insecure: true}
 	native := []string{"query", "-c", "select 'secret sql'", "ttl=secret=value"}
-	if err := Passthrough("alice", native); err != nil {
+	if err := opts.Passthrough("alice", native); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -168,7 +165,7 @@ func TestPassthroughNotFoundIsCoded(t *testing.T) {
 	oldLookPath := patroniLookPath
 	t.Cleanup(func() { patroniLookPath = oldLookPath })
 	patroniLookPath = func(string) (string, error) { return "", os.ErrNotExist }
-	err := Passthrough("postgres", []string{"list"})
+	err := (CommandOptions{}).Passthrough("postgres", []string{"list"})
 	var coded interface{ StatusCode() int }
 	if !errors.As(err, &coded) || coded.StatusCode() != output.CodePtNotFound {
 		t.Fatalf("error = %#v, want CodePtNotFound", err)
@@ -179,7 +176,6 @@ func TestPassthroughNotFoundIsCoded(t *testing.T) {
 }
 
 func TestPassthroughNativeHelpSkipsConfigResolutionAndRootInjection(t *testing.T) {
-	preservePatroniCommandOptions(t)
 	oldLookPath := patroniLookPath
 	oldProbe := patroniDBSUCommandStdout
 	oldExec := patroniPassthroughDBSUCommand
@@ -214,11 +210,11 @@ func TestPassthroughNativeHelpSkipsConfigResolutionAndRootInjection(t *testing.T
 		return nil
 	}
 	for _, native := range tests {
-		SetCommandOptions(CommandOptions{
+		opts := CommandOptions{
 			DCSURL:   "https://must-not-be-injected",
 			Insecure: true,
-		})
-		if err := Passthrough("postgres", native); err != nil {
+		}
+		if err := opts.Passthrough("postgres", native); err != nil {
 			t.Fatalf("Passthrough(%v): %v", native, err)
 		}
 	}
@@ -257,7 +253,6 @@ func TestPatronictlHelpRequestedRecognizesOnlyCanonicalHelpForms(t *testing.T) {
 }
 
 func TestPassthroughResolvesBinaryBeforeDBSUConfigProbe(t *testing.T) {
-	preservePatroniCommandOptions(t)
 	oldLookPath := patroniLookPath
 	oldProbe := patroniDBSUCommandStdout
 	oldExec := patroniPassthroughDBSUCommand
@@ -270,7 +265,7 @@ func TestPassthroughResolvesBinaryBeforeDBSUConfigProbe(t *testing.T) {
 	})
 	t.Setenv("PATRONICTL_CONFIG_FILE", "")
 	config.CurrentUser = "root"
-	SetCommandOptions(CommandOptions{})
+	opts := CommandOptions{}
 
 	var events []string
 	patroniLookPath = func(string) (string, error) {
@@ -285,7 +280,7 @@ func TestPassthroughResolvesBinaryBeforeDBSUConfigProbe(t *testing.T) {
 		events = append(events, "exec")
 		return nil
 	}
-	if err := Passthrough("postgres", []string{"list"}); err != nil {
+	if err := opts.Passthrough("postgres", []string{"list"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"lookup", "probe", "exec"}; !reflect.DeepEqual(events, want) {
@@ -372,7 +367,6 @@ func TestBuildSetArgsMixedOrderAndForce(t *testing.T) {
 }
 
 func TestApplySetUsesOnePassthroughInvocation(t *testing.T) {
-	preservePatroniCommandOptions(t)
 	oldLookPath := patroniLookPath
 	oldExec := patroniPassthroughDBSUCommand
 	t.Cleanup(func() {
@@ -380,10 +374,7 @@ func TestApplySetUsesOnePassthroughInvocation(t *testing.T) {
 		patroniPassthroughDBSUCommand = oldExec
 	})
 	patroniLookPath = func(string) (string, error) { return "bin/patronictl", nil }
-	SetCommandOptions(CommandOptions{ConfigFile: "/etc/test.yml"})
-	if err := ResolveCommandOptions("postgres"); err != nil {
-		t.Fatal(err)
-	}
+	opts := CommandOptions{ConfigFile: "/etc/test.yml"}
 	pairs, _ := ParseSetPairs([]string{"ttl=60", "max_connections=200"})
 	calls := 0
 	var got []string
@@ -392,7 +383,7 @@ func TestApplySetUsesOnePassthroughInvocation(t *testing.T) {
 		got = append([]string(nil), args...)
 		return nil
 	}
-	if err := ApplySet("postgres", pairs, false); err != nil {
+	if err := opts.ApplySet("postgres", pairs, false); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{filepath.Join(mustGetwd(t), "bin", "patronictl"), "-c", "/etc/test.yml", "edit-config", "--set", "ttl=60", "--pg", "max_connections=200"}
@@ -429,16 +420,6 @@ func mustGetwd(t *testing.T) string {
 	return wd
 }
 
-func preservePatroniCommandOptions(t *testing.T) {
-	t.Helper()
-	oldOptions := commandOptions
-	oldResolved := commandOptionsResolved
-	t.Cleanup(func() {
-		commandOptions = oldOptions
-		commandOptionsResolved = oldResolved
-	})
-}
-
 func TestDBSUSelectionPriority(t *testing.T) {
 	t.Setenv("PIG_DBSU", "env-user")
 	if got := utils.GetDBSU("explicit-user"); got != "explicit-user" {
@@ -450,5 +431,38 @@ func TestDBSUSelectionPriority(t *testing.T) {
 	t.Setenv("PIG_DBSU", "")
 	if got := utils.GetDBSU(""); got != "postgres" {
 		t.Fatalf("default DBSU = %q", got)
+	}
+}
+
+func TestPassthroughKeepsOptionsWithEachInvocation(t *testing.T) {
+	type invocation struct {
+		user string
+		opts CommandOptions
+		want []string
+	}
+	cases := []invocation{
+		{"first", CommandOptions{ConfigFile: "/fixture/one.yml", DCSURL: "dcs-one", Insecure: true},
+			[]string{"/fixture/bin/patronictl", "-c", "/fixture/one.yml", "--dcs-url", "dcs-one", "--insecure", "list"}},
+		{"second", CommandOptions{ConfigFile: "/fixture/two.yml"},
+			[]string{"/fixture/bin/patronictl", "-c", "/fixture/two.yml", "list"}},
+	}
+	oldLook, oldRun := patroniLookPath, patroniPassthroughDBSUCommand
+	t.Cleanup(func() { patroniLookPath, patroniPassthroughDBSUCommand = oldLook, oldRun })
+	patroniLookPath = func(string) (string, error) { return "/fixture/bin/patronictl", nil }
+	patroniPassthroughDBSUCommand = func(user string, argv []string) error {
+		for _, tc := range cases {
+			if tc.user == user && reflect.DeepEqual(argv, tc.want) {
+				return nil
+			}
+		}
+		return fmt.Errorf("unexpected arguments for %s: %q", user, argv)
+	}
+	for _, tc := range cases {
+		t.Run(tc.user, func(t *testing.T) {
+			t.Parallel()
+			if err := tc.opts.Passthrough(tc.user, []string{"list"}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

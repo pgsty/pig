@@ -94,7 +94,7 @@ func TestStatusResultClusterPrecedence(t *testing.T) {
 				return `[{"Cluster":"` + tt.listCluster + `","Member":"pg-test-1","Host":"10.0.0.1","Role":"Leader","State":"running","TL":7,"Lag in MB":null}]`, nil
 			}
 
-			result := StatusResult("postgres")
+			result := (CommandOptions{}).StatusResult("postgres")
 			if !result.Success {
 				t.Fatalf("StatusResult() = code %d, detail %q", result.Code, result.Detail)
 			}

@@ -81,13 +81,13 @@ type PatroniListEntry struct {
 
 // ListResult creates a structured result for pt list command.
 // It executes patronictl list -f json and returns parsed cluster member data.
-func ListResult(dbsu string, group *int, clusters ...string) *output.Result {
+func (o CommandOptions) ListResult(dbsu string, group *int, clusters ...string) *output.Result {
 	binPath, err := patroniLookPath("patronictl")
 	if err != nil {
 		return output.Fail(output.CodePtNotFound, "patronictl not found in PATH")
 	}
 	clusters = nonEmptyStrings(clusters)
-	args := buildListResultArgs(binPath, group, clusters...)
+	args := o.buildListResultArgs(binPath, group, clusters...)
 	jsonOutput, err := patroniDBSUCommandStdout(dbsu, args)
 	if err != nil {
 		if isPermissionDenied(err, jsonOutput) {
@@ -96,7 +96,7 @@ func ListResult(dbsu string, group *int, clusters ...string) *output.Result {
 		}
 		if isConfigNotFound(err, jsonOutput) {
 			return output.Fail(output.CodePtConfigNotFound,
-				fmt.Sprintf("Patroni config not found: %s", ConfigFile())).
+				fmt.Sprintf("Patroni config not found: %s", o.configPath())).
 				WithDetail(commandErrorDetail(jsonOutput, err))
 		}
 		return output.Fail(output.CodePtListFailed, "Failed to execute patronictl list").
@@ -114,14 +114,14 @@ func ListResult(dbsu string, group *int, clusters ...string) *output.Result {
 	if len(clusters) == 1 {
 		data.Cluster = clusters[0]
 	} else if len(clusters) == 0 && data.Cluster == "" {
-		data.Cluster = getClusterName(dbsu)
+		data.Cluster = o.getClusterName(dbsu)
 	}
 
 	return output.OK("Patroni cluster members retrieved", data)
 }
 
-func buildListResultArgs(binPath string, group *int, clusters ...string) []string {
-	args := patronictlArgs(binPath, "list")
+func (o CommandOptions) buildListResultArgs(binPath string, group *int, clusters ...string) []string {
+	args := o.patronictlArgs(binPath, "list")
 	args = append(args, nonEmptyStrings(clusters)...)
 	if group != nil {
 		args = append(args, "--group", fmt.Sprint(*group))
@@ -267,8 +267,8 @@ func parsePendingRestart(value interface{}) bool {
 
 // getClusterName reads the cluster name (scope) from the Patroni config file.
 // Returns empty string if the config file cannot be read or parsed.
-func getClusterName(dbsu string) string {
-	cluster, err := GetClusterName(dbsu)
+func (o CommandOptions) getClusterName(dbsu string) string {
+	cluster, err := o.GetClusterName(dbsu)
 	if err != nil {
 		return ""
 	}
@@ -276,29 +276,29 @@ func getClusterName(dbsu string) string {
 }
 
 // parseClusterNameFromConfig extracts and validates the top-level YAML scope.
-func parseClusterNameFromConfig(content string) (string, error) {
+func parseClusterNameFromConfig(path, content string) (string, error) {
 	if strings.TrimSpace(content) == "" {
-		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, path)
 	}
 	var config map[string]interface{}
 	if err := yaml.Unmarshal([]byte(content), &config); err != nil {
-		return "", fmt.Errorf("%w in %s: %v", errClusterScopeInvalid, ConfigFile(), err)
+		return "", fmt.Errorf("%w in %s: %v", errClusterScopeInvalid, path, err)
 	}
 	value, ok := config["scope"]
 	if !ok {
-		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, path)
 	}
 	cluster, ok := value.(string)
 	if !ok {
 		if value == nil {
-			return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, ConfigFile())
+			return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, path)
 		}
-		return "", fmt.Errorf("%w in %s", errClusterScopeInvalid, ConfigFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeInvalid, path)
 	}
 	if cluster == "" {
-		return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, ConfigFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, path)
 	}
-	if err := validateResolvedClusterName(cluster); err != nil {
+	if err := validateResolvedClusterName(path, cluster); err != nil {
 		return "", err
 	}
 	return cluster, nil

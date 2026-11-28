@@ -377,7 +377,7 @@ func TestListResultUsesOptionalCluster(t *testing.T) {
 	}
 
 	group := 2
-	result := ListResult("postgres", &group, "pg-meta")
+	result := (CommandOptions{}).ListResult("postgres", &group, "pg-meta")
 	if !result.Success {
 		t.Fatalf("ListResult should succeed with stubbed deps, got code=%d detail=%q", result.Code, result.Detail)
 	}
@@ -483,7 +483,7 @@ name: pg-test-1
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster, err := parseClusterNameFromConfig(tt.content)
+			cluster, err := parseClusterNameFromConfig(DefaultConfigPath, tt.content)
 			if tt.wantErr != nil {
 				if err == nil || !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)

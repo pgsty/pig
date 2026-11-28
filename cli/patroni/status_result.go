@@ -47,11 +47,11 @@ func (d *PtStatusResultData) Text() string {
 
 // StatusResult creates a structured result for pt status command.
 // It collects comprehensive cluster status: service state, cluster name, members, leader, timeline.
-func StatusResult(dbsu string) *output.Result {
+func (o CommandOptions) StatusResult(dbsu string) *output.Result {
 	statusData := &PtStatusResultData{ServiceRunning: utils.IsServiceActive("patroni")}
-	statusData.Cluster = getClusterName(dbsu)
+	statusData.Cluster = o.getClusterName(dbsu)
 
-	listResult := ListResult(dbsu, nil)
+	listResult := o.ListResult(dbsu, nil)
 	if !listResult.Success {
 		listResult.Data = statusData
 		if listResult.Code == output.CodePtListFailed {

@@ -28,7 +28,7 @@ func TestStatusTextModeDoesNotUseSudoWhenAlreadyDBSU(t *testing.T) {
 	config.CurrentUser = "postgres"
 	config.OutputFormat = config.OUTPUT_TEXT
 
-	if err := Status("postgres"); err != nil {
+	if err := (CommandOptions{}).Status("postgres"); err != nil {
 		t.Fatalf("Status returned error: %v", err)
 	}
 	if _, err := os.Stat(sudoMarker); err == nil {

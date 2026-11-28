@@ -230,7 +230,7 @@ func TestPatroniSetCommandValidationTranslationPlanAndConfirmation(t *testing.T)
 	var gotForce bool
 	oldSet := patroniSetExec
 	t.Cleanup(func() { patroniSetExec = oldSet })
-	patroniSetExec = func(_ string, pairs []patroni.SetPair, force bool) error {
+	patroniSetExec = func(_ patroni.CommandOptions, _ string, pairs []patroni.SetPair, force bool) error {
 		calls++
 		gotPairs = append([]patroni.SetPair(nil), pairs...)
 		gotForce = force
@@ -373,19 +373,18 @@ func TestPatroniServiceDoesNotResolveConfig(t *testing.T) {
 	oldSystemctl := patroniSystemctlExec
 	t.Cleanup(func() { patroniSystemctlExec = oldSystemctl })
 	patroniSystemctlExec = func(string) error { return nil }
-	t.Setenv("PATRONICTL_CONFIG_FILE", "relative-should-not-be-resolved.yml")
-	if err := executePtTestWithoutConfigEnv(t, "pt", "svc", "start"); err != nil {
+	// A conventional config probe under this DBSU would fail with no su/sudo.
+	t.Setenv("PATRONICTL_CONFIG_FILE", "")
+	t.Setenv("PATH", t.TempDir())
+	if err := executePtTestWithoutConfigEnv(t, "pt", "--dbsu", "pig-test-unavailable-dbsu", "svc", "start"); err != nil {
 		t.Fatal(err)
-	}
-	if got := patroni.ConfigFile(); got != patroni.DefaultConfigPath {
-		t.Fatalf("service resolved config to %q", got)
 	}
 }
 
 func withPatroniRunner(t *testing.T, runner func(string, []string) error) {
 	t.Helper()
 	old := patroniPassthroughExec
-	patroniPassthroughExec = runner
+	patroniPassthroughExec = func(_ patroni.CommandOptions, dbsu string, args []string) error { return runner(dbsu, args) }
 	t.Cleanup(func() { patroniPassthroughExec = old })
 }
 

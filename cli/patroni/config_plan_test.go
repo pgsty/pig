@@ -6,16 +6,12 @@ import (
 )
 
 func TestBuildSetPlanShowsSelectedConfigAndExactNativeCommand(t *testing.T) {
-	preservePatroniCommandOptions(t)
-	SetCommandOptions(CommandOptions{ConfigFile: "/tmp/patroni config.yml"})
-	if err := ResolveCommandOptions("postgres"); err != nil {
-		t.Fatal(err)
-	}
+	opts := CommandOptions{ConfigFile: "/tmp/patroni config.yml"}
 	pairs, err := ParseSetPairs([]string{"ttl=60", "work_mem=a=b", "empty="})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := BuildSetPlan(pairs)
+	plan := opts.BuildSetPlan(pairs)
 	for _, want := range []string{
 		"patronictl -c '/tmp/patroni config.yml' edit-config --set ttl=60 --pg work_mem=a=b --pg empty=",
 		"caller-supplied configuration values",

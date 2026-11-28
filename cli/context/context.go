@@ -731,11 +731,11 @@ func checkFileExistsAsDBSU(dbsu, path string) (bool, error) {
 func collectPatroniContext() *PatroniContext {
 	ctx := &PatroniContext{}
 	dbsu := utils.GetDBSU("")
-	patroni.SetCommandOptions(patroni.CommandOptions{})
-	if err := patroni.ResolveCommandOptions(dbsu); err != nil {
+	opts, err := (patroni.CommandOptions{}).Resolved(dbsu)
+	if err != nil {
 		return ctx
 	}
-	result := patroni.StatusResult(dbsu)
+	result := opts.StatusResult(dbsu)
 	if result == nil {
 		return ctx
 	}

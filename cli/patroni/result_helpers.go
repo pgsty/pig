@@ -106,13 +106,13 @@ func commandErrorDetail(output string, err error) string {
 	return errMsg + ": " + outMsg
 }
 
-func validateResolvedClusterName(cluster string) error {
+func validateResolvedClusterName(path, cluster string) error {
 	trimmed := strings.TrimSpace(cluster)
 	if trimmed == "" {
-		return fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
+		return fmt.Errorf("%w in %s", errClusterScopeMissing, path)
 	}
 	if trimmed != cluster || strings.HasPrefix(trimmed, "-") {
-		return fmt.Errorf("%w in %s: %q", errClusterScopeInvalid, ConfigFile(), cluster)
+		return fmt.Errorf("%w in %s: %q", errClusterScopeInvalid, path, cluster)
 	}
 	return nil
 }

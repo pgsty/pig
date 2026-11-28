@@ -9,8 +9,8 @@ import (
 
 // BuildSetPlan renders the exact logical Patronictl argv without executing it.
 // --yes deliberately has no representation here: a plan never mutates state.
-func BuildSetPlan(pairs []SetPair) *output.Plan {
-	nativeCommand := utils.ShellQuoteArgs(patronictlArgs("patronictl", BuildSetArgs(pairs, false)...))
+func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
+	nativeCommand := utils.ShellQuoteArgs(o.patronictlArgs("patronictl", BuildSetArgs(pairs, false)...))
 	pairTokens := make([]string, 0, len(pairs))
 	for _, pair := range pairs {
 		pairTokens = append(pairTokens, pair.Token)
@@ -46,7 +46,7 @@ func BuildSetPlan(pairs []SetPair) *output.Plan {
 			"This plan contains caller-supplied configuration values and may contain sensitive data.",
 		},
 		Preconditions: []output.Check{
-			{Name: "patroni config", Status: "selected", Detail: ConfigFile()},
+			{Name: "patroni config", Status: "selected", Detail: o.configPath()},
 			{Name: "patronictl command", Status: "planned", Detail: nativeCommand},
 		},
 		Verifications: []output.Check{{
