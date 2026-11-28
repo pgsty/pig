@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"strings"
 
 	"pig/cli/patroni"
@@ -126,11 +125,7 @@ func patroniCommandPreRun(cmd *cobra.Command, args []string) error {
 	}
 	if err := patroni.ResolveCommandOptions(utils.GetDBSU(patroniDBSU)); err != nil {
 		if config.IsStructuredOutput() {
-			code := output.CodePtConfigResolveFailed
-			var statusCoder interface{ StatusCode() int }
-			if errors.As(err, &statusCoder) {
-				code = statusCoder.StatusCode()
-			}
+			code := statusCodeOf(err, output.CodePtConfigResolveFailed)
 			return handleAuxResult(output.Fail(code, "failed to resolve Patroni configuration").WithDetail(err.Error()))
 		}
 		return err
@@ -194,16 +189,14 @@ var patroniSetCmd = &cobra.Command{
 			return handlePlanOutput(patroni.BuildSetPlan(pairs))
 		}
 		if config.IsStructuredOutput() && !patroniSetYes {
-			return requireStructuredConfirmation(
-				"pt",
-				output.CodePtConfirmationRequired,
-				"pig patroni set requires --yes (-y)",
-				"pig patroni set",
-				"pt:dcs-config",
-				"medium",
-				"",
-				"",
-			)
+			return requireStructuredConfirmation(structuredConfirmSpec{
+				Module:   "pt",
+				Code:     output.CodePtConfirmationRequired,
+				Message:  "pig patroni set requires --yes (-y)",
+				Command:  "pig patroni set",
+				Boundary: "pt:dcs-config",
+				Risk:     "medium",
+			})
 		}
 
 		dbsu := utils.GetDBSU(patroniDBSU)

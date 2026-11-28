@@ -58,7 +58,7 @@ func TestReviewReusedPIDDoesNotBlockStart(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("pg_ctl start was not called: %v", err)
 	}
-	if err := InitDB(cfg, &InitOptions{Force: true}); err != nil {
+	if err := InitDB(cfg, &InitOptions{Force: true, Yes: true}); err != nil {
 		t.Fatalf("independently proven stale PID blocked forced init: %v", err)
 	}
 	if calls, _ := os.ReadFile(marker); !strings.Contains(string(calls), "initdb") {
@@ -194,5 +194,35 @@ func TestReviewForkForcePreservesOrdinaryDirectory(t *testing.T) {
 	}
 	if data, err := os.ReadFile(marker); err != nil || !strings.Contains(string(data), "unrelated") {
 		t.Fatalf("forced fork removed an unrelated directory: result=%+v err=%v", result, err)
+	}
+}
+
+func TestInitChecksExecutableBeforeRemovingData(t *testing.T) {
+	dbsu, dataDir, bin := withCurrentUserAsDBSU(t), t.TempDir(), t.TempDir()
+	oldInit, oldActive, oldPG, oldInstalls := ext.Inited, ext.Active, ext.Postgres, ext.Installs
+	t.Cleanup(func() { ext.Inited, ext.Active, ext.Postgres, ext.Installs = oldInit, oldActive, oldPG, oldInstalls })
+	ext.Inited = true
+	ext.Installs = map[int]*ext.PostgresInstall{18: {MajorVersion: 18, BinPath: bin}}
+	versionFile := filepath.Join(dataDir, "PG_VERSION")
+	if err := os.WriteFile(versionFile, []byte("17\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{PgVersion: 18, PgData: dataDir, DbSU: dbsu}
+	opts := &InitOptions{Force: true, Yes: true}
+	if r := InitResult(cfg, opts); r.Code != output.CodePgNotFound || r.Success {
+		t.Fatalf("missing initdb returned %+v", r)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "initdb"), []byte("#!/bin/sh\nif [ \"$1\" = '--show' ]; then exit 1; fi\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if r := InitResult(cfg, opts); r.Code != output.CodePgInitFailed || r.Success {
+		t.Fatalf("failed native preflight returned %+v", r)
+	}
+	if version, err := os.ReadFile(versionFile); err != nil || string(version) != "17\n" {
+		t.Fatalf("failed preflight changed PGDATA: %q, %v", version, err)
+	}
+	cfg.PgData = t.TempDir()
+	if r := InitResult(cfg, opts); !r.Success || r.Data.(*PgInitResultData).Force {
+		t.Fatalf("empty directory reported an overwrite: %+v", r)
 	}
 }

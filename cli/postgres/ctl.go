@@ -7,8 +7,11 @@ package postgres
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -31,7 +34,23 @@ type InitOptions struct {
 	Checksum        bool
 	NoDataChecksums bool
 	Force           bool // Force init, remove existing data directory (DANGEROUS)
+	Yes             bool // Explicit permission to overwrite an initialized directory
 	ExtraArgs       []string
+}
+
+// These native switches and plain authentication methods carry no configuration
+// values. Absolute WAL and password-file paths are also safe to replay.
+var publicInitDBSwitch = regexp.MustCompile(`^(--[a-z][a-z0-9-]*|-[dgNnW]|--auth(-local|-host)?=[a-z][a-z0-9-]*)$`)
+
+func (o *InitOptions) hasPrivateArgs() bool {
+	if o != nil {
+		for _, arg := range o.ExtraArgs {
+			if !publicInitDBSwitch.MatchString(arg) && !strings.HasPrefix(arg, "--waldir=/") && !strings.HasPrefix(arg, "--pwfile=/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // InitDBSettings describes the effective initdb policy selected by pig pg init.
@@ -43,72 +62,120 @@ type InitDBSettings struct {
 	Warnings       []string
 }
 
-// InitDB initializes a PostgreSQL data directory
-func InitDB(cfg *Config, opts *InitOptions) error {
-	if err := ValidateInitOptions(opts); err != nil {
-		return err
+// ErrInitConfirmationRequired lets interactive callers collect consent and retry.
+var ErrInitConfirmationRequired = errors.New("pg init --force requires explicit confirmation")
+
+type initDBOperation struct {
+	dbsu, dataDir        string
+	createDir, overwrite bool
+	privateArgs          bool
+	args                 []string
+	version              int
+	settings             InitDBSettings
+}
+
+func prepareInitDB(cfg *Config, opts *InitOptions) (*initDBOperation, *output.Result) {
+	dataDir, dbsu := GetPgData(cfg), GetDbSU(cfg)
+	fail := func(code int, message, detail string) (*initDBOperation, *output.Result) {
+		return nil, output.Fail(code, message).WithData(&PgInitResultData{DataDir: dataDir}).WithDetail(detail)
 	}
-
-	dataDir := GetPgData(cfg)
-	dbsu := GetDbSU(cfg)
-
-	// Check data directory state as dbsu (handles permission issues for non-dbsu users)
-	exists, initialized := CheckDataDirAsDBSU(dbsu, dataDir)
+	if err := ValidateInitOptions(opts); err != nil {
+		return fail(output.GenericParamError(output.MODULE_PG), "invalid pg init parameters", err.Error())
+	}
+	exists, initialized, err := checkDataDirStateAsDBSU(dbsu, dataDir)
+	if err != nil {
+		return fail(classifyCtlError(err, output.CodePgInitFailed), "Unable to check PostgreSQL data directory", err.Error())
+	}
 	if initialized {
-		// Data directory already initialized - this is a dangerous operation
 		if opts == nil || !opts.Force {
-			return fmt.Errorf("data directory %s already initialized, use --force to overwrite (DANGEROUS)", dataDir)
+			return fail(output.CodePgInitDirExists, "Data directory already initialized", fmt.Sprintf("data_dir=%s exists with PG_VERSION; use --force to overwrite (DANGEROUS)", dataDir))
 		}
-
-		// Force mode: check if PostgreSQL is running (NEVER allow overwrite if running)
+		if !opts.Yes {
+			return fail(output.CodePgConfirmationRequired, ErrInitConfirmationRequired.Error(), "Rerun with --yes to overwrite")
+		}
 		running, pid, _, err := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
 		if err != nil {
-			return fmt.Errorf("cannot safely overwrite %s: %w", dataDir, err)
+			return fail(classifyCtlError(err, output.CodePgInitFailed), "Cannot determine PostgreSQL running state; initialization not attempted", err.Error())
 		}
 		if running {
-			return fmt.Errorf("postgresql is running (PID %d) in %s, cannot overwrite running database", pid, dataDir)
+			return fail(output.CodePgInitRunningConflict, "PostgreSQL is running, cannot overwrite", fmt.Sprintf("PID=%d; stop PostgreSQL before using --force", pid))
 		}
-
-		// Safe to remove: not running, user confirmed with --force
-		logrus.Warnf("removing existing data directory: %s", dataDir)
-		rmArgs := []string{"rm", "-rf", dataDir}
-		PrintHint(rmArgs)
-		if err := utils.DBSUCommand(dbsu, rmArgs); err != nil {
-			return fmt.Errorf("failed to remove existing data directory: %w", err)
-		}
-		exists = false // directory removed, treat as non-existent
 	}
-
-	// Find PostgreSQL (handle nil cfg)
-	pgVer := 0
+	version := 0
 	if cfg != nil {
-		pgVer = cfg.PgVersion
+		version = cfg.PgVersion
 	}
-	pg, err := ext.FindPostgres(pgVer)
+	pg, err := ext.FindPostgres(version)
 	if err != nil {
-		return fmt.Errorf("postgresql not found: %w", err)
+		return fail(output.CodePgNotFound, "PostgreSQL not found", err.Error())
 	}
+	args, settings := buildInitDBArgs(pg.Initdb(), dataDir, pg.MajorVersion, opts, detectInitDBLocaleAvailable())
+	if initialized {
+		// Native --show checks the selected installation and arguments before
+		// replacing PGDATA. Its output can include configuration values.
+		probe := append([]string{pg.Initdb(), "--show"}, args[1:]...)
+		if err := utils.DBSUCommandQuiet(dbsu, probe); err != nil {
+			code := classifyCtlError(err, output.CodePgInitFailed)
+			if exit, ok := errors.AsType[*exec.ExitError](err); errors.Is(err, os.ErrNotExist) || (ok && exit.ExitCode() == 127) {
+				code = output.CodePgNotFound
+			}
+			return fail(code, "initdb preflight failed; existing data directory preserved", err.Error())
+		}
+	}
+	return &initDBOperation{dbsu: dbsu, dataDir: dataDir, createDir: !exists || initialized,
+		overwrite: initialized, privateArgs: opts.hasPrivateArgs(), args: args, version: pg.MajorVersion, settings: settings}, nil
+}
 
-	cmdArgs, settings := buildInitDBArgs(pg.Initdb(), dataDir, pg.MajorVersion, opts, detectInitDBLocaleAvailable())
+func (op *initDBOperation) run() (removed bool, err error) {
 	if !config.IsStructuredOutput() {
-		for _, warning := range settings.Warnings {
+		for _, warning := range op.settings.Warnings {
 			utils.PrintWarn("%s", warning)
 		}
 	}
-
-	// Create data directory if needed
-	if !exists {
-		logrus.Infof("creating directory: %s", dataDir)
-		mkdirArgs := []string{"mkdir", "-p", dataDir}
-		PrintHint(mkdirArgs)
-		if err := utils.DBSUCommand(dbsu, mkdirArgs); err != nil {
-			return fmt.Errorf("failed to create directory: %w", err)
+	if op.overwrite {
+		logrus.Warnf("removing existing data directory: %s", op.dataDir)
+		args := []string{"rm", "-rf", "--", op.dataDir}
+		PrintHint(args)
+		if err := utils.DBSUCommand(op.dbsu, args); err != nil {
+			return false, fmt.Errorf("failed to remove existing data directory: %w", err)
+		}
+		removed = true
+	}
+	if op.createDir {
+		args := []string{"mkdir", "-p", "--", op.dataDir}
+		PrintHint(args)
+		if err := utils.DBSUCommand(op.dbsu, args); err != nil {
+			return removed, fmt.Errorf("failed to create directory: %w", err)
 		}
 	}
+	logrus.Infof("initializing PostgreSQL %d: %s", op.version, op.dataDir)
+	if op.privateArgs {
+		// initdb can echo server settings in its diagnostics. Keep the native
+		// input channel for interactive password prompts.
+		cmd, err := utils.BuildDBSUCommand(op.dbsu, op.args)
+		if err != nil {
+			return removed, err
+		}
+		if !config.IsStructuredOutput() && os.Getenv("PIG_NON_INTERACTIVE") == "" {
+			cmd.Stdin = os.Stdin
+		}
+		return removed, cmd.Run()
+	}
+	PrintHint(op.args)
+	return removed, utils.DBSUCommand(op.dbsu, op.args)
+}
 
-	logrus.Infof("initializing PostgreSQL %d: %s", pg.MajorVersion, dataDir)
-	PrintHint(cmdArgs)
-	return utils.DBSUCommand(dbsu, cmdArgs)
+// InitDB initializes a PostgreSQL data directory.
+func InitDB(cfg *Config, opts *InitOptions) error {
+	op, failure := prepareInitDB(cfg, opts)
+	if failure != nil {
+		if failure.Code == output.CodePgConfirmationRequired {
+			return ErrInitConfirmationRequired
+		}
+		return fmt.Errorf("%s: %s", failure.Message, failure.Detail)
+	}
+	_, err := op.run()
+	return err
 }
 
 // ValidateInitOptions rejects initdb options that would override pig pg init policy.
@@ -133,35 +200,37 @@ func ValidateInitOptions(opts *InitOptions) error {
 }
 
 func newInitPolicyError(option string) error {
-	return fmt.Errorf("pig pg init does not accept %s; use initdb directly for custom locale, encoding, or checksum settings", option)
+	return fmt.Errorf("pig pg init does not accept %s; use initdb directly to override the initialization policy", option)
 }
 
 func blockedInitDBPolicyArg(arg string) string {
-	if arg == "" {
-		return ""
-	}
-	lower := strings.ToLower(arg)
-	name := lower
-	if idx := strings.Index(name, "="); idx >= 0 {
-		name = name[:idx]
-	}
-	switch {
-	case lower == "-e" || strings.HasPrefix(lower, "-e"):
-		return arg
-	case lower == "-k":
-		return arg
-	case name == "--encoding",
-		name == "--locale",
-		name == "--locale-provider",
-		name == "--builtin-locale",
-		name == "--icu-locale",
-		name == "--icu-rules",
-		name == "--data-checksum",
-		name == "--data-checksums",
-		name == "--no-data-checksums":
-		return arg
-	case strings.HasPrefix(name, "--lc-"):
-		return arg
+	if strings.HasPrefix(arg, "--") {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "--" {
+			return ""
+		}
+		// initdb accepts unambiguous long-option abbreviations.
+		for _, owned := range []string{
+			"--pgdata", "--show", "--sync-only", "--version", "--help",
+			"--encoding", "--locale", "--no-locale", "--locale-provider", "--builtin-locale",
+			"--icu-locale", "--icu-rules", "--data-checksums", "--no-data-checksums",
+		} {
+			if strings.HasPrefix(owned, name) {
+				return name
+			}
+		}
+		if strings.HasPrefix(name, "--lc-") {
+			return name
+		}
+	} else if strings.HasPrefix(arg, "-") {
+		for _, flag := range arg[1:] {
+			switch flag {
+			case 'D', 'E', 'k', 's', 'S', 'V', '?':
+				return "-" + string(flag)
+			case 'A', 'c', 'L', 'T', 'U', 'X':
+				return "" // The rest of this word is the option's value.
+			}
+		}
 	}
 	return ""
 }
@@ -219,6 +288,7 @@ func detectInitDBLocaleAvailable() bool {
 
 // StartOptions contains options for Start
 type StartOptions struct {
+	Quiet   bool // Suppress command output during orchestrated recovery
 	LogFile string
 	Timeout int
 	NoWait  bool
@@ -233,6 +303,32 @@ var (
 
 const DefaultStartLogFile = "/tmp/pig-pg-start.log"
 
+func normalizeStopMode(mode string) (string, error) {
+	if mode == "" {
+		return DefaultStopMode, nil
+	}
+	mode = strings.ToLower(mode)
+	if mode != "smart" && mode != "fast" && mode != "immediate" {
+		return "", fmt.Errorf("invalid stop mode: %s (use smart/fast/immediate)", mode)
+	}
+	return mode, nil
+}
+
+func appendPgCtlWaitArgs(cmdArgs []string, noWait bool, timeout int) []string {
+	if noWait {
+		return append(cmdArgs, "-W")
+	}
+	return append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
+}
+
+func printIdempotentStatus(msg string) {
+	if config.IsStructuredOutput() {
+		utils.PrintInfo("%s", msg)
+	} else {
+		fmt.Println(msg)
+	}
+}
+
 func buildStartArgs(pgCtl, dataDir string, timeout int, opts *StartOptions) []string {
 	cmdArgs := []string{pgCtl, "start", "-D", dataDir}
 
@@ -241,12 +337,7 @@ func buildStartArgs(pgCtl, dataDir string, timeout int, opts *StartOptions) []st
 		logFile = opts.LogFile
 	}
 	cmdArgs = append(cmdArgs, "-l", logFile)
-
-	if opts != nil && opts.NoWait {
-		cmdArgs = append(cmdArgs, "-W")
-	} else {
-		cmdArgs = append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
-	}
+	cmdArgs = appendPgCtlWaitArgs(cmdArgs, opts != nil && opts.NoWait, timeout)
 
 	if opts != nil && opts.Options != "" {
 		cmdArgs = append(cmdArgs, "-o", opts.Options)
@@ -260,7 +351,6 @@ func Start(cfg *Config, opts *StartOptions) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
-	// Get timeout: opts.Timeout > $PGCTLTIMEOUT > DefaultTimeout
 	optTimeout := 0
 	if opts != nil {
 		optTimeout = opts.Timeout
@@ -273,31 +363,26 @@ func Start(cfg *Config, opts *StartOptions) error {
 		return fmt.Errorf("data directory %s not initialized (run 'pig pg init' first)", dataDir)
 	}
 
-	// Idempotent success (B06/B22): already running is not an error
+	// Idempotent success: already running is not an error
 	running, pid := ctlCheckRunning(dbsu, dataDir)
 	if running && pid <= 0 {
 		return fmt.Errorf("cannot determine PostgreSQL running state in %s", dataDir)
 	}
 	if running {
-		if config.IsStructuredOutput() {
-			utils.PrintInfo("PostgreSQL is already running (pid %d)", pid)
-		} else {
-			fmt.Printf("PostgreSQL is already running (pid %d)\n", pid)
+		if opts == nil || !opts.Quiet {
+			printIdempotentStatus(fmt.Sprintf("PostgreSQL is already running (pid %d)", pid))
 		}
 		return nil
 	}
 
-	// Find PostgreSQL
 	pg, err := GetPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
 
-	logFile := DefaultStartLogFile
 	if opts != nil && opts.LogFile != "" {
-		logFile = opts.LogFile
-		if idx := strings.LastIndex(logFile, "/"); idx > 0 {
-			logDir := logFile[:idx]
+		if idx := strings.LastIndex(opts.LogFile, "/"); idx > 0 {
+			logDir := opts.LogFile[:idx]
 			if err := utils.DBSUCommand(dbsu, []string{"mkdir", "-p", logDir}); err != nil {
 				logrus.Warnf("failed to create log directory %s: %v", logDir, err)
 			}
@@ -305,6 +390,9 @@ func Start(cfg *Config, opts *StartOptions) error {
 	}
 
 	cmdArgs := buildStartArgs(pg.PgCtl(), dataDir, timeout, opts)
+	if opts != nil && opts.Quiet {
+		return utils.DBSUCommandQuiet(dbsu, cmdArgs)
+	}
 	logrus.Infof("starting PostgreSQL %d: %s", pg.MajorVersion, dataDir)
 	PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
@@ -316,6 +404,7 @@ func Start(cfg *Config, opts *StartOptions) error {
 
 // StopOptions contains options for Stop
 type StopOptions struct {
+	Quiet   bool // Suppress command output during orchestrated recovery
 	Mode    string
 	Timeout int
 	NoWait  bool
@@ -326,52 +415,38 @@ func Stop(cfg *Config, opts *StopOptions) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
-	// Get timeout: opts.Timeout > $PGCTLTIMEOUT > DefaultTimeout
 	optTimeout := 0
+	rawMode := ""
 	if opts != nil {
-		optTimeout = opts.Timeout
+		optTimeout, rawMode = opts.Timeout, opts.Mode
 	}
 	timeout := GetTimeout(optTimeout)
-
-	// Validate stop mode
-	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
-		mode = strings.ToLower(opts.Mode)
-	}
-	if mode != "smart" && mode != "fast" && mode != "immediate" {
-		return fmt.Errorf("invalid stop mode: %s (use smart/fast/immediate)", mode)
+	mode, err := normalizeStopMode(rawMode)
+	if err != nil {
+		return err
 	}
 
-	// Idempotent success (B22): already stopped is not an error
+	// Idempotent success: already stopped is not an error
 	running, pid := ctlCheckRunning(dbsu, dataDir)
 	if running && pid <= 0 {
 		return fmt.Errorf("cannot determine PostgreSQL running state in %s", dataDir)
 	}
 	if !running {
-		if config.IsStructuredOutput() {
-			utils.PrintInfo("PostgreSQL is already stopped")
-		} else {
-			fmt.Println("PostgreSQL is already stopped")
+		if opts == nil || !opts.Quiet {
+			printIdempotentStatus("PostgreSQL is already stopped")
 		}
 		return nil
 	}
 
-	// Find PostgreSQL
 	pg, err := GetPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
 
-	// Build pg_ctl stop command
-	cmdArgs := []string{pg.PgCtl(), "stop", "-D", dataDir, "-m", mode}
-
-	// Wait options
-	if opts != nil && opts.NoWait {
-		cmdArgs = append(cmdArgs, "-W")
-	} else {
-		cmdArgs = append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
+	cmdArgs := appendPgCtlWaitArgs([]string{pg.PgCtl(), "stop", "-D", dataDir, "-m", mode}, opts != nil && opts.NoWait, timeout)
+	if opts != nil && opts.Quiet {
+		return utils.DBSUCommandQuiet(dbsu, cmdArgs)
 	}
-
 	logrus.Infof("stopping PostgreSQL %d (%s): %s", pg.MajorVersion, mode, dataDir)
 	warnPatroniLifecycleRisk("stop", dataDir)
 	PrintHint(cmdArgs)
@@ -395,20 +470,15 @@ func Restart(cfg *Config, opts *RestartOptions) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
-	// Get timeout: opts.Timeout > $PGCTLTIMEOUT > DefaultTimeout
 	optTimeout := 0
+	rawMode := ""
 	if opts != nil {
-		optTimeout = opts.Timeout
+		optTimeout, rawMode = opts.Timeout, opts.Mode
 	}
 	timeout := GetTimeout(optTimeout)
-
-	// Validate stop mode
-	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
-		mode = strings.ToLower(opts.Mode)
-	}
-	if mode != "smart" && mode != "fast" && mode != "immediate" {
-		return fmt.Errorf("invalid stop mode: %s (use smart/fast/immediate)", mode)
+	mode, err := normalizeStopMode(rawMode)
+	if err != nil {
+		return err
 	}
 
 	running, _, _, err := ctlCheckRunningState(dbsu, dataDir)
@@ -419,30 +489,15 @@ func Restart(cfg *Config, opts *RestartOptions) error {
 		return fmt.Errorf("postgresql is not running in %s; use 'pig pg start' to start a stopped server", dataDir)
 	}
 
-	// Find PostgreSQL
 	pg, err := GetPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
 
-	// Build pg_ctl restart command
-	cmdArgs := []string{pg.PgCtl(), "restart", "-D", dataDir, "-m", mode}
-
-	// Redirect the restarted postmaster's stdout/stderr to a log file (-l).
-	// Without this, the new postmaster inherits pig's stdout/stderr pipe and
-	// keeps its write end open, so the output-copy goroutine never sees EOF
-	// and the command hangs indefinitely even after the restart succeeds.
-	// This mirrors the behavior of Start (see buildStartArgs).
-	cmdArgs = append(cmdArgs, "-l", DefaultStartLogFile)
-
-	// Wait options
-	if opts != nil && opts.NoWait {
-		cmdArgs = append(cmdArgs, "-W")
-	} else {
-		cmdArgs = append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
-	}
-
-	// Postgres options
+	// Redirect the restarted postmaster's stdout/stderr to a log file (-l) so
+	// the new postmaster does not hold pig's stdout/stderr pipe open.
+	cmdArgs := []string{pg.PgCtl(), "restart", "-D", dataDir, "-m", mode, "-l", DefaultStartLogFile}
+	cmdArgs = appendPgCtlWaitArgs(cmdArgs, opts != nil && opts.NoWait, timeout)
 	if opts != nil && opts.Options != "" {
 		cmdArgs = append(cmdArgs, "-o", opts.Options)
 	}
@@ -707,16 +762,7 @@ func Promote(cfg *Config, opts *PromoteOptions) error {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
 
-	// Build pg_ctl promote command
-	cmdArgs := []string{pg.PgCtl(), "promote", "-D", dataDir}
-
-	// Wait options
-	if opts != nil && opts.NoWait {
-		cmdArgs = append(cmdArgs, "-W")
-	} else {
-		cmdArgs = append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
-	}
-
+	cmdArgs := appendPgCtlWaitArgs([]string{pg.PgCtl(), "promote", "-D", dataDir}, opts != nil && opts.NoWait, timeout)
 	logrus.Infof("promoting PostgreSQL %d: %s", pg.MajorVersion, dataDir)
 	warnPatroniLifecycleRisk("promote", dataDir)
 	PrintHint(cmdArgs)

@@ -13,11 +13,8 @@ import (
 	"time"
 
 	"pig/cli/postgres"
-	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
-
-	"github.com/sirupsen/logrus"
 )
 
 // IsBackupNotFoundError reports whether a pgBackRest error message indicates the
@@ -124,19 +121,14 @@ func RestoreResult(cfg *Config, opts *RestoreOptions) *output.Result {
 		// Check for specific error conditions
 		if IsBackupNotFoundError(errMsg) {
 			return output.Fail(output.CodePbBackupNotFound, "Specified backup not found").
-				WithDetail(errMsg)
+				WithDetail(commandFailure("restore", restoreErr).Error())
 		}
 		if containsAny(errMsg, "permission denied", "Permission denied") {
 			return output.Fail(output.CodePbPermissionDenied, "Permission denied during restore").
-				WithDetail(errMsg)
+				WithDetail(commandFailure("restore", restoreErr).Error())
 		}
 		return output.Fail(output.CodePbRestoreFailed, "Restore failed").
-			WithDetail(errMsg)
-	}
-
-	// Log restore output for diagnostics
-	if restoreOutput != "" {
-		logrus.Debugf("pgbackrest restore output: %s", restoreOutput)
+			WithDetail(commandFailure("restore", restoreErr).Error())
 	}
 
 	// Report the backup set pgBackRest actually selected when it can be
@@ -147,12 +139,13 @@ func RestoreResult(cfg *Config, opts *RestoreOptions) *output.Result {
 	}
 
 	// Build result data
+	targetType, targetValue := determineRestoreTarget(opts, normalizedTime)
 	data := &PbRestoreResultData{
 		Stanza:          effCfg.Stanza,
 		DataDir:         dataDir,
 		RestoredBackup:  restoredBackup,
-		TargetType:      determineTargetType(opts),
-		TargetValue:     determineTargetValue(opts, normalizedTime),
+		TargetType:      targetType,
+		TargetValue:     targetValue,
 		TargetAction:    determineTargetAction(opts),
 		TargetTimeline:  opts.TargetTimeline,
 		Exclusive:       opts.Exclusive,
@@ -289,68 +282,31 @@ func patroniManagedRestoreResult(err error) *output.Result {
 
 // checkPostgresStoppedResult checks if PostgreSQL is stopped and returns a Result on error.
 func checkPostgresStoppedResult(cfg *Config, dataDir string) *output.Result {
-	dir := getDataDir(cfg, dataDir)
-	dbsu := cfg.DbSU
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-
-	logrus.Debugf("checking PostgreSQL status: dataDir=%s, dbsu=%s, currentUser=%s",
-		dir, dbsu, config.CurrentUser)
-
-	// Use DBSU-aware function to check PostgreSQL status
-	running, pid := postgres.CheckPostgresRunningAsDBSU(dbsu, dir)
-	logrus.Debugf("PostgreSQL check result: running=%v, pid=%d", running, pid)
-
-	if running {
+	if running, pid, _ := checkPostgresRunningForRestore(cfg, dataDir); running {
 		return output.Fail(output.CodePbPgRunning, "PostgreSQL is running").
 			WithDetail(fmt.Sprintf("PostgreSQL must be stopped before restore. PID: %d. Run: pig pg stop", pid))
 	}
 	return nil
 }
 
-// determineTargetType returns the target type string based on RestoreOptions.
-func determineTargetType(opts *RestoreOptions) string {
+func determineRestoreTarget(opts *RestoreOptions, normalizedTime string) (targetType, targetValue string) {
 	if opts == nil {
-		return ""
+		return "", ""
 	}
-	if opts.Default {
-		return "default"
+	switch {
+	case opts.Default:
+		return "default", ""
+	case opts.Immediate:
+		return "immediate", ""
+	case opts.Time != "":
+		return "time", normalizedTime
+	case opts.Name != "":
+		return "name", opts.Name
+	case opts.LSN != "":
+		return "lsn", opts.LSN
+	case opts.XID != "":
+		return "xid", opts.XID
+	default:
+		return "", ""
 	}
-	if opts.Immediate {
-		return "immediate"
-	}
-	if opts.Time != "" {
-		return "time"
-	}
-	if opts.Name != "" {
-		return "name"
-	}
-	if opts.LSN != "" {
-		return "lsn"
-	}
-	if opts.XID != "" {
-		return "xid"
-	}
-	return ""
-}
-
-// determineTargetValue returns the target value based on RestoreOptions.
-func determineTargetValue(opts *RestoreOptions, normalizedTime string) string {
-	if opts == nil {
-		return ""
-	}
-	if opts.Time != "" {
-		return normalizedTime
-	}
-	if opts.Name != "" {
-		return opts.Name
-	}
-	if opts.LSN != "" {
-		return opts.LSN
-	}
-	if opts.XID != "" {
-		return opts.XID
-	}
-	return ""
 }

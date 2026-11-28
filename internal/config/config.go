@@ -111,6 +111,17 @@ const (
 // ValidOutputFormats contains all valid output format values for CLI flag
 var ValidOutputFormats = []string{OUTPUT_TEXT, OUTPUT_YAML, OUTPUT_JSON, OUTPUT_JSON_PRETTY}
 
+// NormalizeOutputFormat trims and lowercases format and reports whether it is valid.
+func NormalizeOutputFormat(format string) (string, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(format))
+	for _, valid := range ValidOutputFormats {
+		if normalized == valid {
+			return normalized, true
+		}
+	}
+	return normalized, false
+}
+
 // OutputFormat is the global output format setting (default: text)
 var OutputFormat = OUTPUT_TEXT
 

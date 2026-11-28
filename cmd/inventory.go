@@ -270,11 +270,7 @@ var inventoryCMDBDumpCmd = &cobra.Command{
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb dump", "query", "stable", "restricted", true, "low", "none", 30000),
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		path := ""
-		if len(args) == 1 {
-			path = args[0]
-		}
-		options := inventoryCMDBOptions(path)
+		options := inventoryCMDBOptions(firstArg(args))
 		options.Force = inventoryCMDBDumpForce
 		return runInventoryCMDBDump(cmd, options)
 	},

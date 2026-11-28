@@ -60,9 +60,11 @@ func newPITRResultData(state *SystemState, opts *Options, patroniStopped bool, p
 		managedDataDir = state.ManagedDataDir
 		sideRestore = state.SideRestore
 	}
-	requestedDataDir := ""
+	requestedDataDir, targetAction, targetTimeline := "", "", ""
 	if opts != nil {
 		requestedDataDir = opts.DataDir
+		targetAction = opts.TargetAction
+		targetTimeline = opts.TargetTimeline
 	}
 	targetType, targetValue := targetTypeValueFromOptions(opts)
 
@@ -84,8 +86,8 @@ func newPITRResultData(state *SystemState, opts *Options, patroniStopped bool, p
 		PatroniStopped:    patroniStopped,
 		PostgresRestarted: postgresStarted,
 		Exclusive:         opts != nil && opts.Exclusive,
-		TargetAction:      targetActionFromOptions(opts),
-		TargetTimeline:    targetTimelineFromOptions(opts),
+		TargetAction:      targetAction,
+		TargetTimeline:    targetTimeline,
 		PostRestore:       postRestore,
 		StartedAt:         start.Format(time.RFC3339),
 		CompletedAt:       end.Format(time.RFC3339),
@@ -119,18 +121,4 @@ func targetTypeValueFromOptions(opts *Options) (string, string) {
 	default:
 		return "unknown", ""
 	}
-}
-
-func targetActionFromOptions(opts *Options) string {
-	if opts == nil {
-		return ""
-	}
-	return opts.TargetAction
-}
-
-func targetTimelineFromOptions(opts *Options) string {
-	if opts == nil {
-		return ""
-	}
-	return opts.TargetTimeline
 }

@@ -307,15 +307,8 @@ func init() {
 	repoCacheCmd.Flags().StringVarP(&repoCacheDir, "dir", "d", "/www/", "source repo path")
 	repoCacheCmd.Flags().StringVarP(&repoCachePkg, "path", "p", config.DefaultOfflinePackagePath, "offline package path")
 
-	repoCmd.AddCommand(repoAddCmd)
-	repoCmd.AddCommand(repoSetCmd)
-	repoCmd.AddCommand(repoRmCmd)
-	repoCmd.AddCommand(repoListCmd)
-	repoCmd.AddCommand(repoUpdateCmd)
-	repoCmd.AddCommand(repoStatusCmd)
-	repoCmd.AddCommand(repoInfoCmd)
-	repoCmd.AddCommand(repoBootCmd)
-	repoCmd.AddCommand(repoCacheCmd)
-	repoCmd.AddCommand(repoCreateCmd)
-	repoCmd.AddCommand(repoReloadCmd)
+	repoCmd.AddCommand(
+		repoAddCmd, repoSetCmd, repoRmCmd, repoListCmd, repoUpdateCmd,
+		repoStatusCmd, repoInfoCmd, repoBootCmd, repoCacheCmd, repoCreateCmd, repoReloadCmd,
+	)
 }

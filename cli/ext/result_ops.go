@@ -58,6 +58,14 @@ func ListExtensions(query string, pgVer int) *output.Result {
 	return output.OK(message, data)
 }
 
+func lookupCatalogExt(name string) (*Extension, bool) {
+	if e, ok := Catalog.ExtNameMap[name]; ok {
+		return e, true
+	}
+	e, ok := Catalog.ExtPkgMap[name]
+	return e, ok
+}
+
 // GetExtensionInfo returns a structured Result for the ext info command
 func GetExtensionInfo(names []string) *output.Result {
 	if len(names) == 0 {
@@ -72,10 +80,7 @@ func GetExtensionInfo(names []string) *output.Result {
 	var notFound []string
 
 	for _, name := range names {
-		e, ok := Catalog.ExtNameMap[name]
-		if !ok {
-			e, ok = Catalog.ExtPkgMap[name]
-		}
+		e, ok := lookupCatalogExt(name)
 		if !ok {
 			notFound = append(notFound, name)
 			continue
@@ -272,10 +277,7 @@ func getExtensionAvailabilities(names []string, osCode, arch string) *output.Res
 	var notFound []string
 
 	for _, name := range names {
-		e, ok := Catalog.ExtNameMap[name]
-		if !ok {
-			e, ok = Catalog.ExtPkgMap[name]
-		}
+		e, ok := lookupCatalogExt(name)
 		if !ok {
 			notFound = append(notFound, name)
 			continue
@@ -297,10 +299,7 @@ func getExtensionAvailabilities(names []string, osCode, arch string) *output.Res
 }
 
 func getSingleExtensionAvailability(name, osCode, arch string) *output.Result {
-	e, ok := Catalog.ExtNameMap[name]
-	if !ok {
-		e, ok = Catalog.ExtPkgMap[name]
-	}
+	e, ok := lookupCatalogExt(name)
 	if !ok {
 		return output.Fail(output.CodeExtensionNotFound, fmt.Sprintf("extension '%s' not found", name))
 	}

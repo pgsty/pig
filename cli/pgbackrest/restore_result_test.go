@@ -62,9 +62,9 @@ func TestDetermineTargetType(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := determineTargetType(tt.opts)
+			got, _ := determineRestoreTarget(tt.opts, "")
 			if got != tt.wantType {
-				t.Errorf("determineTargetType() = %q, want %q", got, tt.wantType)
+				t.Errorf("determineRestoreTarget() type = %q, want %q", got, tt.wantType)
 			}
 		})
 	}
@@ -266,9 +266,9 @@ func TestDetermineTargetValue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := determineTargetValue(tt.opts, tt.normalizedTime)
+			_, got := determineRestoreTarget(tt.opts, tt.normalizedTime)
 			if got != tt.wantValue {
-				t.Errorf("determineTargetValue() = %q, want %q", got, tt.wantValue)
+				t.Errorf("determineRestoreTarget() value = %q, want %q", got, tt.wantValue)
 			}
 		})
 	}
@@ -541,11 +541,8 @@ func containsStr(s, substr string) bool {
 
 // TestDetermineTargetType_NilOpts tests nil options handling.
 func TestDetermineTargetType_NilOpts(t *testing.T) {
-	if got := determineTargetType(nil); got != "" {
-		t.Errorf("determineTargetType(nil) = %q, want empty", got)
-	}
-	if got := determineTargetValue(nil, ""); got != "" {
-		t.Errorf("determineTargetValue(nil) = %q, want empty", got)
+	if gotType, gotVal := determineRestoreTarget(nil, ""); gotType != "" || gotVal != "" {
+		t.Errorf("determineRestoreTarget(nil) = (%q, %q), want empty", gotType, gotVal)
 	}
 }
 

@@ -163,3 +163,19 @@ func TestResolveLogDirReportsExplicitConfigReadError(t *testing.T) {
 		t.Fatalf("expected explicit config read error, got %v", err)
 	}
 }
+
+func TestLogTargetPinsRelativeConfiguredDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := writeTestConfig(t, "[global]\nlog-path=.\n")
+	if err := os.WriteFile("backup.log", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs("backup.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := resolveLogTarget(cfg, withCurrentUserAsPgBackRestDBSU(t), "", 1)
+	if err != nil || target != want {
+		t.Fatalf("log target = %q, %v; want %q", target, err, want)
+	}
+}

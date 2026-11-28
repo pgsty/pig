@@ -502,9 +502,9 @@ func recordBootRollbackInfo(data *BootData, rollback *repo.RollbackInfo) {
 	appendBootWarningText(data, warning)
 }
 
-func failOfflineRepositoryReplacement(data *BootData, backup *repo.BackupInfo, overwrite bool, message string) *output.Result {
+func failRepositoryReplacement(data *BootData, backup *repo.BackupInfo, overwrite bool, message string, removed ...string) *output.Result {
 	if overwrite {
-		rollback, err := bootRestoreRepos(backup, bootLocalRepo())
+		rollback, err := bootRestoreRepos(backup, removed...)
 		if rollback == nil {
 			rollback = &repo.RollbackInfo{}
 		}
@@ -514,6 +514,14 @@ func failOfflineRepositoryReplacement(data *BootData, backup *repo.BackupInfo, o
 		recordBootRollbackInfo(data, rollback)
 	}
 	return output.Fail(output.CodeStyBootstrapFailed, message).WithData(data)
+}
+
+func failOfflineRepositoryReplacement(data *BootData, backup *repo.BackupInfo, overwrite bool, message string) *output.Result {
+	var removed []string
+	if overwrite {
+		removed = []string{bootLocalRepo()}
+	}
+	return failRepositoryReplacement(data, backup, overwrite, message, removed...)
 }
 
 // controllerBootstrapPackages mirrors the narrow responsibility of Pigsty's
@@ -562,9 +570,9 @@ func bootRepoAddData(result *output.Result) *repo.RepoAddData {
 // the online branch: it restores the definitions bootRepos backed up and
 // removes the repository files it wrote.
 func failOnlineRepositoryReplacement(data *BootData, result *output.Result, overwrite bool, message string) *output.Result {
+	var backup *repo.BackupInfo
+	var added []string
 	if overwrite {
-		var backup *repo.BackupInfo
-		var added []string
 		if repoData := bootRepoAddData(result); repoData != nil {
 			backup = repoData.BackupInfo
 			for _, item := range repoData.AddedRepos {
@@ -573,16 +581,8 @@ func failOnlineRepositoryReplacement(data *BootData, result *output.Result, over
 				}
 			}
 		}
-		rollback, err := bootRestoreRepos(backup, added...)
-		if rollback == nil {
-			rollback = &repo.RollbackInfo{}
-		}
-		if err != nil && rollback.Error == "" {
-			rollback.Error = err.Error()
-		}
-		recordBootRollbackInfo(data, rollback)
 	}
-	return output.Fail(output.CodeStyBootstrapFailed, message).WithData(data)
+	return failRepositoryReplacement(data, backup, overwrite, message, added...)
 }
 
 func missingBootstrapRepoModules(result *output.Result, required ...string) []string {

@@ -136,14 +136,8 @@ func printAgentHint(w io.Writer) {
 }
 
 func validateOutputFormat(format string) string {
-	normalized := strings.ToLower(strings.TrimSpace(format))
-	if normalized == "" {
-		return ""
-	}
-	for _, valid := range config.ValidOutputFormats {
-		if normalized == valid {
-			return normalized
-		}
+	if normalized, valid := config.NormalizeOutputFormat(format); valid {
+		return normalized
 	}
 	return ""
 }
@@ -158,6 +152,33 @@ func walkCommands(root *cobra.Command, fn func(*cobra.Command)) {
 	}
 }
 
+type structuredRenderer interface {
+	YAML() ([]byte, error)
+	JSON() ([]byte, error)
+	JSONPretty() ([]byte, error)
+}
+
+func renderStructured(r structuredRenderer, format string) ([]byte, error) {
+	var (
+		data []byte
+		err  error
+	)
+	switch format {
+	case config.OUTPUT_YAML:
+		data, err = r.YAML()
+	case config.OUTPUT_JSON:
+		data, err = r.JSON()
+	case config.OUTPUT_JSON_PRETTY:
+		data, err = r.JSONPretty()
+	default:
+		return nil, fmt.Errorf("unsupported format: %s", format)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to serialize: %w", err)
+	}
+	return data, nil
+}
+
 // RenderHelp outputs the command schema in the specified format.
 // For the root command, it outputs the complete CapabilityMap.
 // For subcommands, it outputs the CommandSchema.
@@ -167,48 +188,24 @@ func RenderHelp(cmd *cobra.Command, format string) error {
 		return fmt.Errorf("cannot render help for nil command")
 	}
 
-	var data []byte
-	var err error
-
-	// Check if this is the root command (no parent)
+	var renderer structuredRenderer
 	if cmd.Parent() == nil {
-		// Root command: output complete capability map
 		capMap := BuildCapabilityMap(cmd)
 		if capMap == nil {
 			return fmt.Errorf("failed to build capability map")
 		}
-
-		switch format {
-		case config.OUTPUT_YAML:
-			data, err = capMap.YAML()
-		case config.OUTPUT_JSON:
-			data, err = capMap.JSON()
-		case config.OUTPUT_JSON_PRETTY:
-			data, err = capMap.JSONPretty()
-		default:
-			return fmt.Errorf("unsupported format: %s", format)
-		}
+		renderer = capMap
 	} else {
-		// Subcommand: output command schema
 		schema := FromCommand(cmd)
 		if schema == nil {
 			return fmt.Errorf("failed to extract command schema")
 		}
-
-		switch format {
-		case config.OUTPUT_YAML:
-			data, err = schema.YAML()
-		case config.OUTPUT_JSON:
-			data, err = schema.JSON()
-		case config.OUTPUT_JSON_PRETTY:
-			data, err = schema.JSONPretty()
-		default:
-			return fmt.Errorf("unsupported format: %s", format)
-		}
+		renderer = schema
 	}
 
+	data, err := renderStructured(renderer, format)
 	if err != nil {
-		return fmt.Errorf("failed to serialize: %w", err)
+		return err
 	}
 
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(data))

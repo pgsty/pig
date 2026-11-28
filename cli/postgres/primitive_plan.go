@@ -57,7 +57,11 @@ func BuildPromotePlan(cfg *Config, opts *PromoteOptions) *output.Plan {
 
 // BuildRepackPlan returns a side-effect-free primitive plan for pg repack.
 func BuildRepackPlan(cfg *Config, dbname string, opts *RepackOptions) *output.Plan {
-	target := maintenanceTarget(dbname, opts)
+	var maint *MaintOptions
+	if opts != nil {
+		maint = &opts.MaintOptions
+	}
+	target := maintenanceTarget(dbname, maint)
 	jobs := 1
 	if opts != nil && opts.Jobs > 0 {
 		jobs = opts.Jobs
@@ -98,7 +102,11 @@ func BuildRepackPlan(cfg *Config, dbname string, opts *RepackOptions) *output.Pl
 
 // BuildVacuumPlan returns a side-effect-free primitive plan for pg vacuum.
 func BuildVacuumPlan(cfg *Config, dbname string, opts *VacuumOptions) *output.Plan {
-	target := vacuumTarget(dbname, opts)
+	var maint *MaintOptions
+	if opts != nil {
+		maint = &opts.MaintOptions
+	}
+	target := maintenanceTarget(dbname, maint)
 	mode := "VACUUM"
 	confirmation := "none"
 	risks := []string{"This primitive does not coordinate Patroni, traffic draining, or maintenance windows."}
@@ -211,20 +219,7 @@ func appendMaintOptions(parts *[]string, all bool, schema, table string, verbose
 	}
 }
 
-func maintenanceTarget(dbname string, opts *RepackOptions) string {
-	if opts != nil && opts.All {
-		return "all databases"
-	}
-	if dbname == "" {
-		dbname = "postgres"
-	}
-	if opts == nil {
-		return dbname
-	}
-	return relationTarget(dbname, opts.Schema, opts.Table)
-}
-
-func vacuumTarget(dbname string, opts *VacuumOptions) string {
+func maintenanceTarget(dbname string, opts *MaintOptions) string {
 	if opts != nil && opts.All {
 		return "all databases"
 	}

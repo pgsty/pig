@@ -62,6 +62,7 @@ func TestKillPlanCommandsPreserveTargetAndFilters(t *testing.T) {
 }
 
 func TestBuildInitCommandPreservesOptionsAndArgumentBoundary(t *testing.T) {
+	t.Setenv("PIG_DBSU", "fixture-dbsu")
 	cfg := &Config{PgData: "/tmp/pg $TARGET's data", PgVersion: 18, DbSU: "fixture-dbsu"}
 	opts := &InitOptions{Encoding: "UTF8", Locale: "C.UTF-8", NoDataChecksums: true, Force: true, ExtraArgs: []string{"--waldir=/tmp/wal path", "--pwfile=/tmp/$secret"}}
 	got := pgPlanCommandArgs(t, BuildInitCommand(cfg, opts, true))
@@ -69,10 +70,10 @@ func TestBuildInitCommandPreservesOptionsAndArgumentBoundary(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("init retry argv = %q, want %q", got, want)
 	}
-	if got := BuildInitCommand(nil, nil, false); got != "pig pg init" {
+	if got := BuildInitCommand(nil, nil, false); got != "pig pg init --dbsu fixture-dbsu" {
 		t.Fatalf("default init retry = %q", got)
 	}
-	if got := BuildInitCommand(&Config{PgData: DefaultPgData}, &InitOptions{Checksum: true}, false); got != "pig pg init -D /pg/data --data-checksum" {
+	if got := BuildInitCommand(&Config{PgData: DefaultPgData}, &InitOptions{Checksum: true}, false); got != "pig pg init -D /pg/data --dbsu fixture-dbsu --data-checksum" {
 		t.Fatalf("explicit default/checksum init retry = %q", got)
 	}
 }

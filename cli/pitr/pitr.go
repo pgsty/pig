@@ -8,6 +8,7 @@ package pitr
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"pig/cli/ext"
-	"pig/cli/patroni"
 	"pig/cli/pgbackrest"
 	"pig/cli/postgres"
 	"pig/internal/output"
@@ -115,6 +115,7 @@ var (
 var pitrGetPgInstall func(*postgres.Config) (*ext.PostgresInstall, error) = postgres.GetPgInstall
 
 const (
+	pitrFailurePhaseStop    = "stop"
 	pitrFailurePhaseRestore = "restore"
 	pitrFailurePhaseStart   = "start"
 )
@@ -126,139 +127,160 @@ type PITRError struct {
 }
 
 func (e *PITRError) Error() string {
-	if e.Err != nil {
+	if e != nil && e.Err != nil {
 		return e.Err.Error()
 	}
 	return "pitr error"
 }
 
 func (e *PITRError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Err
+}
+
+func (e *PITRError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
 }
 
 // ============================================================================
 // Main Entry Point
 // ============================================================================
 
-// Execute performs the PITR workflow
-func Execute(opts *Options) error {
+// pitrWorkflowOutcome records the shared 6-phase PITR execution state so text
+// and structured entry points run one identical workflow.
+type pitrWorkflowOutcome struct {
+	state             *SystemState
+	patroniWasStopped bool
+	postgresStarted   bool
+	startTime         time.Time
+	endTime           time.Time
+	failurePhase      string
+	err               error
+}
+
+func runPITRWorkflow(opts *Options, showPlan bool) pitrWorkflowOutcome {
+	out := pitrWorkflowOutcome{startTime: time.Now()}
+
 	// Phase 1: Pre-check and validation
 	state, err := preCheck(opts)
 	if err != nil {
-		if pe, ok := err.(*PITRError); ok {
-			return &utils.ExitCodeError{Code: output.ExitCode(pe.Code), Err: pe}
-		}
-		return err
+		out.err = err
+		return out
+	}
+	out.state = state
+	if opts.Plan {
+		return out
 	}
 
-	// Build and show execution plan (text only)
-	printExecutionPlan(state, opts)
+	if showPlan {
+		printExecutionPlan(state, opts)
+	}
 
 	// Confirm before destructive restore (unless --yes)
 	if !opts.Yes {
 		if err := utils.Confirm("This will overwrite the current database!", "PITR"); err != nil {
-			return &utils.ExitCodeError{Code: output.ExitCode(output.CodePITRConfirmationRequired), Err: &PITRError{Code: output.CodePITRConfirmationRequired, Err: err}}
+			out.err = &PITRError{Code: output.CodePITRConfirmationRequired, Err: err}
+			return out
 		}
 	}
 
 	// Phase 2: Stop Patroni (if active)
-	patroniWasStopped := false
 	if shouldManagePatroni(state.PatroniActive, state.SideRestore) {
-		if pitrErr := stopPatroni(); pitrErr != nil {
-			return &utils.ExitCodeError{Code: output.ExitCode(pitrErr.Code), Err: pitrErr}
+		if pitrErr := stopPatroni(opts); pitrErr != nil {
+			out.err = pitrErr
+			return out
 		}
-		patroniWasStopped = true
+		out.patroniWasStopped = true
 	}
 
 	// Phase 3: Ensure PostgreSQL is stopped
-	if pitrErr := ensurePostgresStopped(state, opts, patroniWasStopped); pitrErr != nil {
-		return &utils.ExitCodeError{Code: output.ExitCode(pitrErr.Code), Err: pitrErr}
+	if pitrErr := ensurePostgresStopped(state, opts, out.patroniWasStopped); pitrErr != nil {
+		if out.patroniWasStopped {
+			out.failurePhase = pitrFailurePhaseStop
+		}
+		out.err = pitrErr
+		return out
 	}
 
 	// Phase 4: Execute pgBackRest restore
 	if pitrErr := executeRestore(state, opts); pitrErr != nil {
-		printPITRFailureGuidance(state, opts, patroniWasStopped, pitrFailurePhaseRestore)
-		return &utils.ExitCodeError{Code: output.ExitCode(pitrErr.Code), Err: pitrErr}
+		out.failurePhase = pitrFailurePhaseRestore
+		out.err = pitrErr
+		return out
 	}
 
 	// Phase 5: Start PostgreSQL (unless --no-restart)
-	postgresStarted := false
 	if !opts.NoRestart {
 		if pitrErr := startPostgres(state, opts); pitrErr != nil {
-			printPITRFailureGuidance(state, opts, patroniWasStopped, pitrFailurePhaseStart)
-			return &utils.ExitCodeError{Code: output.ExitCode(pitrErr.Code), Err: pitrErr}
+			out.failurePhase = pitrFailurePhaseStart
+			out.err = pitrErr
+			return out
 		}
-		postgresStarted = true
+		out.postgresStarted = true
 	}
 
 	// Phase 6: Post-restore guidance
-	if pitrErr := postRestore(state, opts, patroniWasStopped, postgresStarted); pitrErr != nil {
-		return &utils.ExitCodeError{Code: output.ExitCode(pitrErr.Code), Err: pitrErr}
+	if pitrErr := postRestore(state, opts, out.patroniWasStopped, out.postgresStarted); pitrErr != nil {
+		out.err = pitrErr
+		return out
 	}
 
+	out.endTime = time.Now()
+	return out
+}
+
+// Execute performs the PITR workflow
+func Execute(opts *Options) error {
+	out := runPITRWorkflow(opts, true)
+	if out.err != nil {
+		if out.failurePhase != "" {
+			printPITRFailureGuidance(out.state, opts, out.patroniWasStopped, out.failurePhase)
+		}
+		if pe, ok := out.err.(*PITRError); ok {
+			return &utils.ExitCodeError{Code: output.ExitCode(pe.Code), Err: pe}
+		}
+		return out.err
+	}
+	if opts.Plan {
+		return output.RenderPlan(BuildPlan(out.state, opts))
+	}
 	return nil
 }
 
 // ExecuteResult performs the PITR workflow and returns a structured Result.
 func ExecuteResult(opts *Options) *output.Result {
-	if opts != nil && opts.Quiet {
-		return withQuietStderr(func() *output.Result {
-			return executeResult(opts)
-		})
+	if err := ValidateOptions(opts); err != nil {
+		return output.Fail(output.CodePITRInvalidArgs, err.Error())
 	}
-	return executeResult(opts)
-}
-
-func executeResult(opts *Options) *output.Result {
-	startTime := time.Now()
-
-	state, err := preCheck(opts)
-	if err != nil {
-		if pe, ok := err.(*PITRError); ok {
+	if !opts.Plan && !opts.Yes {
+		return output.Fail(output.CodePITRConfirmationRequired, "pitr requires explicit confirmation").
+			WithDetail("structured output mode does not prompt interactively; rerun with --yes to execute or --plan to preview").
+			WithData(map[string]output.OperationMeta{"operation": ConfirmationOperation()}).
+			WithNextActions(ConfirmationNextActions(opts)...)
+	}
+	quiet := *opts
+	quiet.Quiet = true
+	out := runPITRWorkflow(&quiet, false)
+	if out.err != nil {
+		if pe, ok := out.err.(*PITRError); ok {
+			if out.failurePhase != "" {
+				return pitrFailureResult(pe, out.state, opts, out.patroniWasStopped, out.failurePhase)
+			}
 			return output.Fail(pe.Code, pe.Error())
 		}
-		return output.Fail(output.CodePITRPrecheckFailed, err.Error())
+		return output.Fail(output.CodePITRPrecheckFailed, out.err.Error())
 	}
 
-	// Confirm before destructive restore (unless --yes)
-	if !opts.Yes {
-		if err := utils.Confirm("This will overwrite the current database!", "PITR"); err != nil {
-			return output.Fail(output.CodePITRConfirmationRequired, "pitr confirmation cancelled").WithDetail(err.Error())
-		}
+	if opts.Plan {
+		return output.OK("PITR plan", BuildPlan(out.state, opts))
 	}
-
-	patroniWasStopped := false
-	if shouldManagePatroni(state.PatroniActive, state.SideRestore) {
-		if pitrErr := stopPatroni(); pitrErr != nil {
-			return output.Fail(pitrErr.Code, pitrErr.Error())
-		}
-		patroniWasStopped = true
-	}
-
-	if pitrErr := ensurePostgresStopped(state, opts, patroniWasStopped); pitrErr != nil {
-		return output.Fail(pitrErr.Code, pitrErr.Error())
-	}
-
-	if pitrErr := executeRestore(state, opts); pitrErr != nil {
-		return pitrFailureResult(pitrErr, state, opts, patroniWasStopped, pitrFailurePhaseRestore)
-	}
-
-	postgresStarted := false
-	if !opts.NoRestart {
-		if pitrErr := startPostgres(state, opts); pitrErr != nil {
-			return pitrFailureResult(pitrErr, state, opts, patroniWasStopped, pitrFailurePhaseStart)
-		}
-		postgresStarted = true
-	}
-
-	// Post-restore steps
-	if pitrErr := postRestore(state, opts, patroniWasStopped, postgresStarted); pitrErr != nil {
-		return output.Fail(pitrErr.Code, pitrErr.Error())
-	}
-
-	endTime := time.Now()
-	postState := collectPostRestoreState(state, postgresStarted)
-	return newPITRSuccessResult(state, opts, patroniWasStopped, postgresStarted, startTime, endTime, postState)
+	postState := collectPostRestoreState(out.state, out.postgresStarted)
+	return newPITRSuccessResult(out.state, opts, out.patroniWasStopped, out.postgresStarted, out.startTime, out.endTime, postState)
 }
 
 func pitrFailureResult(pitrErr *PITRError, state *SystemState, opts *Options, patroniWasStopped bool, phase string) *output.Result {
@@ -283,6 +305,8 @@ func pitrFailureDetail(state *SystemState, patroniWasStopped bool, phase string)
 	}
 
 	switch phase {
+	case pitrFailurePhaseStop:
+		return fmt.Sprintf("Patroni remains stopped. PostgreSQL could not be confirmed stopped at %s. The pgBackRest restore has not started.", dataDir)
 	case pitrFailurePhaseRestore:
 		if patroniWasStopped {
 			return fmt.Sprintf("PITR restore failed after Patroni was stopped. Patroni remains stopped; data directory %s may be partially restored. Do NOT start Patroni until PITR is rerun or the recovered state is validated.", dataDir)
@@ -320,6 +344,8 @@ func pitrFailureNextActions(state *SystemState, opts *Options, patroniWasStopped
 		})
 	}
 	switch phase {
+	case pitrFailurePhaseStop:
+		actions = append(actions, output.NextAction{Command: pigPgCommand("status", dataDir), Reason: "Inspect PostgreSQL before retrying the stop"})
 	case pitrFailurePhaseRestore:
 		actions = append(actions, output.NextAction{
 			Command:  pigPBLogShowCommand(statePBConfig(state)),
@@ -338,36 +364,30 @@ func pitrFailureNextActions(state *SystemState, opts *Options, patroniWasStopped
 }
 
 func printPITRFailureGuidance(state *SystemState, opts *Options, patroniWasStopped bool, phase string) {
+	progress := opts.progress()
 	detail := pitrFailureDetail(state, patroniWasStopped, phase)
 	actions := pitrFailureNextActions(state, opts, patroniWasStopped, phase)
 	if detail == "" && len(actions) == 0 {
 		return
 	}
 	if detail != "" {
-		fmt.Fprintf(os.Stderr, "\n%sWARNING: %s%s\n", utils.ColorYellow, detail, utils.ColorReset)
+		fmt.Fprintf(progress, "\n%sWARNING: %s%s\n", utils.ColorYellow, detail, utils.ColorReset)
 	}
 	if len(actions) > 0 {
-		fmt.Fprintf(os.Stderr, "\nSuggested next actions:\n")
+		fmt.Fprintf(progress, "\nSuggested next actions:\n")
 		for _, action := range actions {
 			if action.Command != "" {
-				fmt.Fprintf(os.Stderr, "  %s\n", action.Command)
+				fmt.Fprintf(progress, "  %s\n", action.Command)
 			}
 		}
 	}
 }
 
-func withQuietStderr(fn func() *output.Result) *output.Result {
-	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		return fn()
+func (o *Options) progress() io.Writer {
+	if o != nil && o.Quiet {
+		return io.Discard
 	}
-	oldStderr := os.Stderr
-	os.Stderr = devNull
-	defer func() {
-		os.Stderr = oldStderr
-		_ = devNull.Close()
-	}()
-	return fn()
+	return os.Stderr
 }
 
 // ============================================================================
@@ -654,6 +674,9 @@ func validateRecoveryTarget(opts *Options) error {
 }
 
 func ValidateOptions(opts *Options) error {
+	if opts == nil {
+		return fmt.Errorf("PITR options are required")
+	}
 	if err := validateRecoveryTarget(opts); err != nil {
 		return err
 	}
@@ -671,85 +694,86 @@ func ValidateOptions(opts *Options) error {
 // ============================================================================
 
 func printExecutionPlan(state *SystemState, opts *Options) {
+	progress := opts.progress()
 	managePatroni := shouldManagePatroni(state.PatroniActive, state.SideRestore)
 
-	fmt.Fprintf(os.Stderr, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
-	fmt.Fprintf(os.Stderr, "%s PITR Execution Plan%s\n", utils.ColorBold, utils.ColorReset)
-	fmt.Fprintf(os.Stderr, "%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(progress, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(progress, "%s PITR Execution Plan%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Fprintf(progress, "%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
 
 	// Current state
-	fmt.Fprintf(os.Stderr, "\n%sCurrent State:%s\n", utils.ColorBold, utils.ColorReset)
-	fmt.Fprintf(os.Stderr, "  Data Directory:  %s\n", state.DataDir)
-	fmt.Fprintf(os.Stderr, "  Database User:   %s\n", state.DbSU)
+	fmt.Fprintf(progress, "\n%sCurrent State:%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Fprintf(progress, "  Data Directory:  %s\n", state.DataDir)
+	fmt.Fprintf(progress, "  Database User:   %s\n", state.DbSU)
 
 	if state.PatroniActive && state.SideRestore {
-		fmt.Fprintf(os.Stderr, "  Patroni Service: %sactive%s (left running for custom data dir)\n", utils.ColorGreen, utils.ColorReset)
+		fmt.Fprintf(progress, "  Patroni Service: %sactive%s (left running for custom data dir)\n", utils.ColorGreen, utils.ColorReset)
 	} else if state.PatroniActive {
-		fmt.Fprintf(os.Stderr, "  Patroni Service: %sactive%s\n", utils.ColorGreen, utils.ColorReset)
+		fmt.Fprintf(progress, "  Patroni Service: %sactive%s\n", utils.ColorGreen, utils.ColorReset)
 	} else {
-		fmt.Fprintf(os.Stderr, "  Patroni Service: %sinactive%s\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Fprintf(progress, "  Patroni Service: %sinactive%s\n", utils.ColorYellow, utils.ColorReset)
 	}
 
 	if state.PGRunning && state.PGPID <= 0 {
-		fmt.Fprintf(os.Stderr, "  PostgreSQL:      %sunknown%s (running state could not be determined)\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Fprintf(progress, "  PostgreSQL:      %sunknown%s (running state could not be determined)\n", utils.ColorYellow, utils.ColorReset)
 	} else if state.PGRunning {
-		fmt.Fprintf(os.Stderr, "  PostgreSQL:      %srunning%s (PID: %d)\n", utils.ColorGreen, utils.ColorReset, state.PGPID)
+		fmt.Fprintf(progress, "  PostgreSQL:      %srunning%s (PID: %d)\n", utils.ColorGreen, utils.ColorReset, state.PGPID)
 	} else {
-		fmt.Fprintf(os.Stderr, "  PostgreSQL:      %sstopped%s\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Fprintf(progress, "  PostgreSQL:      %sstopped%s\n", utils.ColorYellow, utils.ColorReset)
 	}
 
 	// Recovery target
-	fmt.Fprintf(os.Stderr, "\n%sRecovery Target:%s\n", utils.ColorBold, utils.ColorReset)
-	fmt.Fprintf(os.Stderr, "  %s\n", getTargetDescription(opts))
+	fmt.Fprintf(progress, "\n%sRecovery Target:%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Fprintf(progress, "  %s\n", getTargetDescription(opts))
 	if opts.Set != "" {
-		fmt.Fprintf(os.Stderr, "  Backup Set: %s\n", opts.Set)
+		fmt.Fprintf(progress, "  Backup Set: %s\n", opts.Set)
 	}
 	if opts.Exclusive {
-		fmt.Fprintf(os.Stderr, "  Mode: exclusive (stop before target)\n")
+		fmt.Fprintf(progress, "  Mode: exclusive (stop before target)\n")
 	}
 	if opts.TargetAction != "" {
-		fmt.Fprintf(os.Stderr, "  Target action: %s\n", opts.TargetAction)
+		fmt.Fprintf(progress, "  Target action: %s\n", opts.TargetAction)
 	}
 	if opts.TargetTimeline != "" {
-		fmt.Fprintf(os.Stderr, "  Target timeline: %s\n", opts.TargetTimeline)
+		fmt.Fprintf(progress, "  Target timeline: %s\n", opts.TargetTimeline)
 	}
 	if opts.ForceStop {
-		fmt.Fprintf(os.Stderr, "  Force stop: yes (allow immediate stop / kill fallback)\n")
+		fmt.Fprintf(progress, "  Force stop: yes (allow immediate stop / kill fallback)\n")
 	}
 
 	// Execution steps
-	fmt.Fprintf(os.Stderr, "\n%sExecution Steps:%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Fprintf(progress, "\n%sExecution Steps:%s\n", utils.ColorBold, utils.ColorReset)
 	step := 1
 
 	if managePatroni {
-		fmt.Fprintf(os.Stderr, "  [%d] Stop Patroni service\n", step)
+		fmt.Fprintf(progress, "  [%d] Stop Patroni service\n", step)
 		step++
 	} else if state.PatroniActive && state.SideRestore {
-		fmt.Fprintf(os.Stderr, "  [-] Leave Patroni running (custom data directory)\n")
+		fmt.Fprintf(progress, "  [-] Leave Patroni running (custom data directory)\n")
 	}
 
 	if state.PGRunning || managePatroni {
-		fmt.Fprintf(os.Stderr, "  [%d] Ensure PostgreSQL is stopped\n", step)
+		fmt.Fprintf(progress, "  [%d] Ensure PostgreSQL is stopped\n", step)
 		step++
 	}
 
-	fmt.Fprintf(os.Stderr, "  [%d] Execute pgBackRest restore\n", step)
+	fmt.Fprintf(progress, "  [%d] Execute pgBackRest restore\n", step)
 	step++
 
 	if !opts.NoRestart {
-		fmt.Fprintf(os.Stderr, "  [%d] Start PostgreSQL\n", step)
+		fmt.Fprintf(progress, "  [%d] Start PostgreSQL\n", step)
 		step++
 		if shouldWaitForRecoveryComplete(opts) {
-			fmt.Fprintf(os.Stderr, "  [%d] Wait for PostgreSQL recovery to complete\n", step)
+			fmt.Fprintf(progress, "  [%d] Wait for PostgreSQL recovery to complete\n", step)
 			step++
 		}
 	} else {
-		fmt.Fprintf(os.Stderr, "  [-] Skip PostgreSQL start (--no-restart)\n")
+		fmt.Fprintf(progress, "  [-] Skip PostgreSQL start (--no-restart)\n")
 	}
 
-	fmt.Fprintf(os.Stderr, "  [%d] Print post-restore guidance\n", step)
+	fmt.Fprintf(progress, "  [%d] Print post-restore guidance\n", step)
 
-	fmt.Fprintf(os.Stderr, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(progress, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
 }
 
 func getTargetDescription(opts *Options) string {
@@ -1104,9 +1128,7 @@ func appendPITROptions(args []string, opts *Options) []string {
 	if opts.Repo != "" {
 		args = append(args, "-r", pgbackrest.QuoteShellArg(opts.Repo))
 	}
-	if opts.DbSU != "" {
-		args = append(args, "-U", pgbackrest.QuoteShellArg(opts.DbSU))
-	}
+	args = append(args, "-U", pgbackrest.QuoteShellArg(utils.GetDBSU(opts.DbSU)))
 	if opts.DataDir != "" {
 		args = append(args, "-D", pgbackrest.QuoteShellArg(opts.DataDir))
 	}
@@ -1117,14 +1139,19 @@ func appendPITROptions(args []string, opts *Options) []string {
 // Phase 2: Stop Patroni
 // ============================================================================
 
-func stopPatroni() *PITRError {
-	fmt.Fprintf(os.Stderr, "\n%s=== Stopping Patroni Service ===%s\n", utils.ColorBold, utils.ColorReset)
+func stopPatroni(opts *Options) *PITRError {
+	progress := opts.progress()
+	fmt.Fprintf(progress, "\n%s=== Stopping Patroni Service ===%s\n", utils.ColorBold, utils.ColorReset)
 
-	if err := patroni.Systemctl("stop"); err != nil {
+	run := utils.RunSystemctl
+	if opts.Quiet {
+		run = utils.RunSystemctlQuiet
+	}
+	if err := run("stop", "patroni"); err != nil {
 		return &PITRError{Code: output.CodePITRStopFailed, Err: fmt.Errorf("failed to stop patroni service: %w", err)}
 	}
 
-	fmt.Fprintf(os.Stderr, "%sPatroni service stopped.%s\n", utils.ColorGreen, utils.ColorReset)
+	fmt.Fprintf(progress, "%sPatroni service stopped.%s\n", utils.ColorGreen, utils.ColorReset)
 	return nil
 }
 
@@ -1133,27 +1160,28 @@ func stopPatroni() *PITRError {
 // ============================================================================
 
 func ensurePostgresStopped(state *SystemState, opts *Options, patroniWasStopped bool) *PITRError {
-	fmt.Fprintf(os.Stderr, "\n%s=== Ensuring PostgreSQL is Stopped ===%s\n", utils.ColorBold, utils.ColorReset)
+	progress := opts.progress()
+	fmt.Fprintf(progress, "\n%s=== Ensuring PostgreSQL is Stopped ===%s\n", utils.ColorBold, utils.ColorReset)
 
 	// If Patroni was actually stopped, wait a bit for PG to stop automatically
 	if patroniWasStopped {
-		fmt.Fprintf(os.Stderr, "Waiting for PostgreSQL to stop (Patroni shutdown)...\n")
+		fmt.Fprintf(progress, "Waiting for PostgreSQL to stop (Patroni shutdown)...\n")
 		for i := 0; i < pgStopCheckCount; i++ {
 			pitrSleep(pgStopWaitTime)
 			running, _ := pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 			if !running {
-				fmt.Fprintf(os.Stderr, "%sPostgreSQL stopped automatically.%s\n", utils.ColorGreen, utils.ColorReset)
+				fmt.Fprintf(progress, "%sPostgreSQL stopped automatically.%s\n", utils.ColorGreen, utils.ColorReset)
 				return nil
 			}
-			fmt.Fprintf(os.Stderr, "  Still running, waiting... (%d/%d)\n", i+1, pgStopCheckCount)
+			fmt.Fprintf(progress, "  Still running, waiting... (%d/%d)\n", i+1, pgStopCheckCount)
 		}
-		fmt.Fprintf(os.Stderr, "PostgreSQL did not stop automatically, proceeding to stop manually.\n")
+		fmt.Fprintf(progress, "PostgreSQL did not stop automatically, proceeding to stop manually.\n")
 	}
 
 	// Check if already stopped
 	running, pid := pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 	if !running {
-		fmt.Fprintf(os.Stderr, "%sPostgreSQL is not running.%s\n", utils.ColorGreen, utils.ColorReset)
+		fmt.Fprintf(progress, "%sPostgreSQL is not running.%s\n", utils.ColorGreen, utils.ColorReset)
 		return nil
 	}
 
@@ -1162,7 +1190,7 @@ func ensurePostgresStopped(state *SystemState, opts *Options, patroniWasStopped 
 	}
 
 	// Try pg_ctl stop with exponential backoff
-	fmt.Fprintf(os.Stderr, "Stopping PostgreSQL (PID: %d)...\n", pid)
+	fmt.Fprintf(progress, "Stopping PostgreSQL (PID: %d)...\n", pid)
 
 	pgConfig := &postgres.Config{
 		PgData: state.DataDir,
@@ -1173,6 +1201,7 @@ func ensurePostgresStopped(state *SystemState, opts *Options, patroniWasStopped 
 	for attempt := 1; attempt <= maxStopRetries; attempt++ {
 		stopOpts := &postgres.StopOptions{
 			Mode:    "fast",
+			Quiet:   opts.Quiet,
 			Timeout: 30,
 		}
 
@@ -1182,13 +1211,13 @@ func ensurePostgresStopped(state *SystemState, opts *Options, patroniWasStopped 
 			// Verify stopped
 			running, _ := pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 			if !running {
-				fmt.Fprintf(os.Stderr, "%sPostgreSQL stopped successfully.%s\n", utils.ColorGreen, utils.ColorReset)
+				fmt.Fprintf(progress, "%sPostgreSQL stopped successfully.%s\n", utils.ColorGreen, utils.ColorReset)
 				return nil
 			}
 		}
 
 		if attempt < maxStopRetries {
-			fmt.Fprintf(os.Stderr, "  Stop attempt %d failed, retrying in %v...\n", attempt, retryDelay)
+			fmt.Fprintf(progress, "  Stop attempt %d failed, retrying in %v...\n", attempt, retryDelay)
 			pitrSleep(retryDelay)
 			retryDelay *= 2 // Exponential backoff
 		}
@@ -1199,24 +1228,25 @@ func ensurePostgresStopped(state *SystemState, opts *Options, patroniWasStopped 
 	}
 
 	// All retries failed, try immediate mode
-	fmt.Fprintf(os.Stderr, "%sGraceful stop failed, trying immediate mode...%s\n", utils.ColorYellow, utils.ColorReset)
+	fmt.Fprintf(progress, "%sGraceful stop failed, trying immediate mode...%s\n", utils.ColorYellow, utils.ColorReset)
 	stopOpts := &postgres.StopOptions{
 		Mode:    "immediate",
+		Quiet:   opts.Quiet,
 		Timeout: 30,
 	}
 	if err := pitrStopPostgres(pgConfig, stopOpts); err == nil {
 		running, _ := pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 		if !running {
-			fmt.Fprintf(os.Stderr, "%sPostgreSQL stopped (immediate mode).%s\n", utils.ColorGreen, utils.ColorReset)
+			fmt.Fprintf(progress, "%sPostgreSQL stopped (immediate mode).%s\n", utils.ColorGreen, utils.ColorReset)
 			return nil
 		}
 	}
 
 	// Last resort: kill -9
-	fmt.Fprintf(os.Stderr, "%sImmediate mode failed, using kill -9...%s\n", utils.ColorRed, utils.ColorReset)
+	fmt.Fprintf(progress, "%sImmediate mode failed, using kill -9...%s\n", utils.ColorRed, utils.ColorReset)
 	running, pid = pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 	if running && pid > 0 {
-		if err := killProcess(state.DbSU, pid); err != nil {
+		if err := killProcess(state.DbSU, pid, opts.Quiet); err != nil {
 			return &PITRError{Code: output.CodePITRStopFailed, Err: fmt.Errorf("failed to kill PostgreSQL process (PID: %d): %w", pid, err)}
 		}
 
@@ -1226,7 +1256,7 @@ func ensurePostgresStopped(state *SystemState, opts *Options, patroniWasStopped 
 		if running {
 			return &PITRError{Code: output.CodePITRPgRunning, Err: fmt.Errorf("postgresql still running after kill -9, manual intervention required")}
 		}
-		fmt.Fprintf(os.Stderr, "%sPostgreSQL killed (SIGKILL).%s\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Fprintf(progress, "%sPostgreSQL killed (SIGKILL).%s\n", utils.ColorYellow, utils.ColorReset)
 	} else if running {
 		return &PITRError{Code: output.CodePITRStopFailed, Err: fmt.Errorf("postgresql is still running but cannot determine PID; manual intervention required")}
 	}
@@ -1239,8 +1269,11 @@ func shouldEscalateStop(opts *Options) bool {
 }
 
 // killProcess sends SIGKILL to a process as DBSU
-func killProcess(dbsu string, pid int) error {
+func killProcess(dbsu string, pid int, quiet bool) error {
 	args := []string{"kill", "-9", strconv.Itoa(pid)}
+	if quiet {
+		return utils.DBSUCommandQuiet(dbsu, args)
+	}
 	utils.PrintHint(args)
 	return utils.DBSUCommand(dbsu, args)
 }
@@ -1250,7 +1283,8 @@ func killProcess(dbsu string, pid int) error {
 // ============================================================================
 
 func executeRestore(state *SystemState, opts *Options) *PITRError {
-	fmt.Fprintf(os.Stderr, "\n%s=== Executing pgBackRest Restore ===%s\n", utils.ColorBold, utils.ColorReset)
+	progress := opts.progress()
+	fmt.Fprintf(progress, "\n%s=== Executing pgBackRest Restore ===%s\n", utils.ColorBold, utils.ColorReset)
 
 	pbConfig := state.PBConfig
 	if pbConfig == nil {
@@ -1264,10 +1298,10 @@ func executeRestore(state *SystemState, opts *Options) *PITRError {
 
 	// Execute restore
 	if err := pitrRestore(pbConfig, restoreOpts); err != nil {
-		fmt.Fprintf(os.Stderr, "\n%sERROR: pgBackRest restore failed: %v%s\n", utils.ColorRed, err, utils.ColorReset)
-		fmt.Fprintf(os.Stderr, "\nCheck pgBackRest logs:\n")
-		fmt.Fprintf(os.Stderr, "  pig pb log show\n")
-		fmt.Fprintf(os.Stderr, "  tail -100 /pg/log/pgbackrest/*.log\n")
+		fmt.Fprintf(progress, "\n%sERROR: pgBackRest restore failed: %v%s\n", utils.ColorRed, err, utils.ColorReset)
+		fmt.Fprintf(progress, "\nCheck pgBackRest logs:\n")
+		fmt.Fprintf(progress, "  pig pb log show\n")
+		fmt.Fprintf(progress, "  tail -100 /pg/log/pgbackrest/*.log\n")
 		code := classifyRestoreError(err)
 		if code == output.CodePITRNoBackup {
 			return &PITRError{Code: code, Err: fmt.Errorf("backup not found: %w", err)}
@@ -1275,7 +1309,7 @@ func executeRestore(state *SystemState, opts *Options) *PITRError {
 		return &PITRError{Code: code, Err: fmt.Errorf("pgbackrest restore failed: %w", err)}
 	}
 
-	fmt.Fprintf(os.Stderr, "%spgBackRest restore completed successfully.%s\n", utils.ColorGreen, utils.ColorReset)
+	fmt.Fprintf(progress, "%spgBackRest restore completed successfully.%s\n", utils.ColorGreen, utils.ColorReset)
 	return nil
 }
 
@@ -1294,6 +1328,7 @@ func restoreOptionsFromPITR(opts *Options) *pgbackrest.RestoreOptions {
 		TargetTimeline: opts.TargetTimeline,
 		ExtraArgs:      append([]string(nil), opts.ExtraArgs...),
 		SuppressHints:  true,
+		Quiet:          opts.Quiet,
 	}
 }
 
@@ -1319,7 +1354,8 @@ func isNoBackupError(message string) bool {
 // ============================================================================
 
 func startPostgres(state *SystemState, opts *Options) *PITRError {
-	fmt.Fprintf(os.Stderr, "\n%s=== Starting PostgreSQL ===%s\n", utils.ColorBold, utils.ColorReset)
+	progress := opts.progress()
+	fmt.Fprintf(progress, "\n%s=== Starting PostgreSQL ===%s\n", utils.ColorBold, utils.ColorReset)
 
 	pgConfig := &postgres.Config{
 		PgData: state.DataDir,
@@ -1328,15 +1364,16 @@ func startPostgres(state *SystemState, opts *Options) *PITRError {
 	timeout := recoveryWaitTimeout(opts)
 
 	startOpts := &postgres.StartOptions{
+		Quiet:   opts.Quiet,
 		Timeout: int(timeout.Seconds()), // Recovery may take time
 	}
 
 	if err := pitrStartPostgres(pgConfig, startOpts); err != nil {
-		fmt.Fprintf(os.Stderr, "\n%sERROR: Failed to start PostgreSQL: %v%s\n", utils.ColorRed, err, utils.ColorReset)
-		fmt.Fprintf(os.Stderr, "\nCheck PostgreSQL logs:\n")
-		fmt.Fprintf(os.Stderr, "  %s\n", postgresLogInspectAction(state.DataDir, state.SideRestore).Command)
+		fmt.Fprintf(progress, "\n%sERROR: Failed to start PostgreSQL: %v%s\n", utils.ColorRed, err, utils.ColorReset)
+		fmt.Fprintf(progress, "\nCheck PostgreSQL logs:\n")
+		fmt.Fprintf(progress, "  %s\n", postgresLogInspectAction(state.DataDir, state.SideRestore).Command)
 		if !state.SideRestore && isDefaultManagedDataDir(state.DataDir) {
-			fmt.Fprintf(os.Stderr, "  tail -100 /pg/log/postgres/*.csv\n")
+			fmt.Fprintf(progress, "  tail -100 /pg/log/postgres/*.csv\n")
 		}
 		return &PITRError{Code: output.CodePITRStartFailed, Err: fmt.Errorf("failed to start postgresql: %w", err)}
 	}
@@ -1348,19 +1385,19 @@ func startPostgres(state *SystemState, opts *Options) *PITRError {
 	}
 
 	if shouldWaitForRecoveryComplete(opts) {
-		fmt.Fprintf(os.Stderr, "Waiting for PostgreSQL recovery to complete...\n")
+		fmt.Fprintf(progress, "Waiting for PostgreSQL recovery to complete...\n")
 		if err := waitForRecoveryComplete(state, timeout); err != nil {
 			return &PITRError{Code: output.CodePITRStartFailed, Err: err}
 		}
-		fmt.Fprintf(os.Stderr, "%sPostgreSQL recovery completed; instance is primary.%s\n", utils.ColorGreen, utils.ColorReset)
+		fmt.Fprintf(progress, "%sPostgreSQL recovery completed; instance is primary.%s\n", utils.ColorGreen, utils.ColorReset)
 	}
 
-	fmt.Fprintf(os.Stderr, "%sPostgreSQL started successfully (PID: %d).%s\n", utils.ColorGreen, pid, utils.ColorReset)
+	fmt.Fprintf(progress, "%sPostgreSQL started successfully (PID: %d).%s\n", utils.ColorGreen, pid, utils.ColorReset)
 	return nil
 }
 
 func shouldWaitForRecoveryComplete(opts *Options) bool {
-	return opts != nil && (opts.Default || targetActionFromOptions(opts) == "promote")
+	return opts != nil && (opts.Default || opts.TargetAction == "promote")
 }
 
 func recoveryWaitTimeout(opts *Options) time.Duration {
@@ -1574,14 +1611,15 @@ func printPostRestoreStatus(state *SystemState) error {
 }
 
 func printPostRestoreGuidance(state *SystemState, opts *Options, patroniWasStopped bool) error {
+	progress := opts.progress()
 	// Fail fast if stderr is unavailable so post-restore errors can be surfaced.
-	if _, err := fmt.Fprint(os.Stderr, ""); err != nil {
+	if _, err := fmt.Fprint(progress, ""); err != nil {
 		return err
 	}
 
-	fmt.Fprintf(os.Stderr, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
-	fmt.Fprintf(os.Stderr, "%s PITR Complete%s\n", utils.ColorBold, utils.ColorReset)
-	fmt.Fprintf(os.Stderr, "%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(progress, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(progress, "%s PITR Complete%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Fprintf(progress, "%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
 
 	actions := buildPostRestoreNextActions(state, opts, patroniWasStopped)
 	for i, action := range actions {
@@ -1589,13 +1627,13 @@ func printPostRestoreGuidance(state *SystemState, opts *Options, patroniWasStopp
 		if reason == "" {
 			reason = "Next action"
 		}
-		fmt.Fprintf(os.Stderr, "\n%s[%d] %s:%s\n", utils.ColorBold, i+1, reason, utils.ColorReset)
+		fmt.Fprintf(progress, "\n%s[%d] %s:%s\n", utils.ColorBold, i+1, reason, utils.ColorReset)
 		if action.Command != "" {
-			fmt.Fprintf(os.Stderr, "   %s\n", action.Command)
+			fmt.Fprintf(progress, "   %s\n", action.Command)
 		}
 	}
 
-	fmt.Fprintf(os.Stderr, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(progress, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
 	return nil
 }
 
@@ -1622,7 +1660,7 @@ func buildPostRestoreNextActions(state *SystemState, opts *Options, patroniWasSt
 		managedDir = postgres.DefaultPgData
 	}
 
-	targetAction := targetActionFromOptions(opts)
+	targetAction := opts.TargetAction
 	shutdownTarget := targetAction == "shutdown"
 	needsManualPromote := targetAction != "promote" && !opts.Default && !shutdownTarget
 

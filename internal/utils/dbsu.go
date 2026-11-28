@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"pig/internal/config"
@@ -29,6 +30,9 @@ type ExitCodeError struct {
 }
 
 func (e *ExitCodeError) Error() string {
+	if e == nil {
+		return "command failed"
+	}
 	if e.Err != nil {
 		return fmt.Sprintf("command exited with code %d: %v", e.Code, e.Err)
 	}
@@ -36,12 +40,15 @@ func (e *ExitCodeError) Error() string {
 }
 
 func (e *ExitCodeError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Err
 }
 
 func IsSilentExit(err error) bool {
 	var exitErr *ExitCodeError
-	return errors.As(err, &exitErr) && exitErr.Silent
+	return errors.As(err, &exitErr) && exitErr != nil && exitErr.Silent
 }
 
 // ExitCode returns the exit code from an ExitCodeError, or 1 if not an ExitCodeError.
@@ -50,7 +57,7 @@ func ExitCode(err error) int {
 		return 0
 	}
 	var exitErr *ExitCodeError
-	if errors.As(err, &exitErr) {
+	if errors.As(err, &exitErr) && exitErr != nil && exitErr.Code != 0 {
 		return exitErr.Code
 	}
 	return 1
@@ -88,6 +95,15 @@ func IsDBSU(dbsu string) bool {
 // Callers can use ExitCode(err) to get the exit code if needed.
 func DBSUCommand(dbsu string, args []string) error {
 	return runDBSUCommand(dbsu, args, false)
+}
+
+// DBSUCommandQuiet detaches stdin, stdout and stderr and preserves the process error.
+func DBSUCommandQuiet(dbsu string, args []string) error {
+	cmd, err := BuildDBSUCommand(dbsu, args)
+	if err != nil {
+		return err
+	}
+	return cmd.Run()
 }
 
 // DBSUCommandPreserveStdout executes a command as DBSU while keeping stdout
@@ -295,17 +311,22 @@ func buildDBSUCmd(dbsu string, args []string) *exec.Cmd {
 	return exec.Command("sudo", sudoArgs...)
 }
 
+var shellSafeWord = regexp.MustCompile(`^[a-zA-Z0-9@%+=:,./_-]+$`)
+
+// ShellQuote renders one argument for a POSIX shell command.
+func ShellQuote(arg string) string {
+	if shellSafeWord.MatchString(arg) {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
+}
+
 // ShellQuoteArgs joins args into a shell-safe command string.
 // Each argument is properly quoted to handle spaces and special characters.
 func ShellQuoteArgs(args []string) string {
 	quoted := make([]string, len(args))
 	for i, arg := range args {
-		// Wrap in single quotes and escape existing single quotes
-		if arg == "" || strings.ContainsAny(arg, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
-			quoted[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
-		} else {
-			quoted[i] = arg
-		}
+		quoted[i] = ShellQuote(arg)
 	}
 	return strings.Join(quoted, " ")
 }

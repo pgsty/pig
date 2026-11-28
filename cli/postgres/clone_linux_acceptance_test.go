@@ -43,7 +43,7 @@ func TestLinuxLivePostgresPermissionDenied(t *testing.T) {
 	if result := StatusResult(cfg); result.Success || result.Code != output.CodePgStatusPermissionDenied {
 		t.Fatalf("live PostgreSQL with EPERM reported as stopped or known: %+v", result)
 	}
-	if err := InitDB(cfg, &InitOptions{Force: true}); err == nil {
+	if err := InitDB(cfg, &InitOptions{Force: true, Yes: true}); err == nil {
 		t.Fatal("unknown live process allowed forced initialization")
 	}
 	if contents, err := os.ReadFile(filepath.Join(cfg.PgData, "PG_VERSION")); err != nil || string(contents) != "18\n" {

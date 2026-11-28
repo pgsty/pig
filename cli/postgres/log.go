@@ -224,21 +224,8 @@ func LogTail(logDir, file string, lines int, dbsuOverride ...string) error {
 	if lines <= 0 {
 		return fmt.Errorf("lines must be positive")
 	}
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -253,21 +240,8 @@ func LogCat(logDir, file string, lines int, dbsuOverride ...string) error {
 	if lines <= 0 {
 		return fmt.Errorf("lines must be positive")
 	}
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -461,21 +435,8 @@ func csvLogRecordToMap(record []string) map[string]string {
 // LogLess opens the latest log file in less
 func LogLess(logDir, file string, dbsuOverride ...string) error {
 	dbsu := logDBSU(dbsuOverride)
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -487,21 +448,8 @@ func LogLess(logDir, file string, dbsuOverride ...string) error {
 // LogGrep searches log files
 func LogGrep(logDir, pattern, file string, ignoreCase bool, context int, dbsuOverride ...string) error {
 	dbsu := logDBSU(dbsuOverride)
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -514,7 +462,7 @@ func LogGrep(logDir, pattern, file string, ignoreCase bool, context int, dbsuOve
 	}
 	cmdArgs = append(cmdArgs, pattern, logFile)
 	PrintHint(cmdArgs)
-	err := runPostgresLogCommand(dbsu, cmdArgs, false)
+	err = runPostgresLogCommand(dbsu, cmdArgs, false)
 	if isGrepNoMatch(err) {
 		return &utils.ExitCodeError{Code: 1, Err: err, Silent: true}
 	}

@@ -60,22 +60,37 @@ func extensionListText(rows [][]string, extensions []*ExtensionSummary, headers 
 	return output.RenderTable(headers, rows) + fmt.Sprintf("\n(%d Rows)", len(extensions))
 }
 
+func truncateDesc(desc string, ellipsis bool) string {
+	if len(desc) <= 64 {
+		return desc
+	}
+	if ellipsis {
+		return desc[:64] + "..."
+	}
+	return desc[:64]
+}
+
+func writePgInfoSummary(sb *strings.Builder, info *PostgresInfo) {
+	if info == nil {
+		return
+	}
+	fmt.Fprintf(sb, "PostgreSQL %d: %s\n", info.MajorVersion, info.Version)
+	fmt.Fprintf(sb, "  Binary: %s\n", info.BinDir)
+	fmt.Fprintf(sb, "  Extension: %s\n", info.ExtensionDir)
+}
+
 func (d *ExtensionListData) versionedRows() [][]string {
 	rows := make([][]string, 0, len(d.Extensions))
 	for _, ext := range d.Extensions {
 		if ext == nil {
 			continue
 		}
-		desc := ext.Description
-		if len(desc) > 64 {
-			desc = desc[:64]
-		}
 		pkg := ext.PackageName
 		if strings.Contains(pkg, "$v") {
 			pkg = fmt.Sprintf("[%s]", pkg)
 		}
 		rows = append(rows, []string{extensionListFirstColumn(ext), ext.Status, ext.Version, ext.Category,
-			flagsFromSummary(ext), ext.License, ext.Repo, compactExtensionVersions(ext), pkg, desc})
+			flagsFromSummary(ext), ext.License, ext.Repo, compactExtensionVersions(ext), pkg, truncateDesc(ext.Description, false)})
 	}
 	return rows
 }
@@ -86,13 +101,9 @@ func (d *ExtensionListData) commonRows() [][]string {
 		if ext == nil {
 			continue
 		}
-		desc := ext.Description
-		if len(desc) > 64 {
-			desc = desc[:64] + "..."
-		}
 		rpmRepo, debRepo := extensionRepos(ext.Name)
 		rows = append(rows, []string{extensionListFirstColumn(ext), ext.Version, ext.Category, flagsFromSummary(ext),
-			ext.License, rpmRepo, debRepo, compactExtensionVersions(ext), desc})
+			ext.License, rpmRepo, debRepo, compactExtensionVersions(ext), truncateDesc(ext.Description, true)})
 	}
 	return rows
 }
@@ -175,15 +186,8 @@ func (d *ExtensionStatusData) Text() string {
 	}
 
 	var sb strings.Builder
+	writePgInfoSummary(&sb, d.PgInfo)
 
-	// PostgreSQL info summary (like PostgresInstallSummary)
-	if d.PgInfo != nil {
-		sb.WriteString(fmt.Sprintf("PostgreSQL %d: %s\n", d.PgInfo.MajorVersion, d.PgInfo.Version))
-		sb.WriteString(fmt.Sprintf("  Binary: %s\n", d.PgInfo.BinDir))
-		sb.WriteString(fmt.Sprintf("  Extension: %s\n", d.PgInfo.ExtensionDir))
-	}
-
-	// Extension summary
 	if d.Summary != nil {
 		nonContribCnt := 0
 		parts := make([]string, 0)
@@ -195,11 +199,10 @@ func (d *ExtensionStatusData) Text() string {
 		}
 		contribCnt := d.Summary.ByRepo["CONTRIB"]
 		sort.Strings(parts)
-		sb.WriteString(fmt.Sprintf("\nExtension Stat: %d Installed (%s) + %d CONTRIB = %d Total\n",
-			nonContribCnt, strings.Join(parts, ", "), contribCnt, d.Summary.TotalInstalled))
+		fmt.Fprintf(&sb, "\nExtension Stat: %d Installed (%s) + %d CONTRIB = %d Total\n",
+			nonContribCnt, strings.Join(parts, ", "), contribCnt, d.Summary.TotalInstalled)
 	}
 
-	// Extension table
 	if len(d.Extensions) > 0 {
 		headers := []string{"Name", "Version", "Cate", "Flags", "License", "Repo", "Package", "Description"}
 		if ShowPkg {
@@ -210,23 +213,15 @@ func (d *ExtensionStatusData) Text() string {
 			if ext == nil {
 				continue
 			}
-			desc := ext.Description
-			if len(desc) > 64 {
-				desc = desc[:64]
-			}
-			firstCol := ext.Name
-			if ShowPkg {
-				firstCol = ext.Pkg
-			}
-			rows = append(rows, []string{firstCol, ext.Version, ext.Category, flagsFromSummary(ext), ext.License, ext.Repo, ext.PackageName, desc})
+			rows = append(rows, []string{extensionListFirstColumn(ext), ext.Version, ext.Category, flagsFromSummary(ext), ext.License, ext.Repo, ext.PackageName, truncateDesc(ext.Description, false)})
 		}
 		sb.WriteString("\n")
 		sb.WriteString(output.RenderTable(headers, rows))
-		sb.WriteString(fmt.Sprintf("\n(%d Rows)", len(d.Extensions)))
+		fmt.Fprintf(&sb, "\n(%d Rows)", len(d.Extensions))
 	}
 
 	if len(d.NotFound) > 0 {
-		sb.WriteString(fmt.Sprintf("\nNot found in catalog: %s", strings.Join(d.NotFound, ", ")))
+		fmt.Fprintf(&sb, "\nNot found in catalog: %s", strings.Join(d.NotFound, ", "))
 	}
 
 	return sb.String()
@@ -240,25 +235,14 @@ func (d *ScanResultData) Text() string {
 	}
 
 	var sb strings.Builder
+	writePgInfoSummary(&sb, d.PgInfo)
 
-	// PostgreSQL info
-	if d.PgInfo != nil {
-		sb.WriteString(fmt.Sprintf("PostgreSQL %d: %s\n", d.PgInfo.MajorVersion, d.PgInfo.Version))
-		sb.WriteString(fmt.Sprintf("  Binary: %s\n", d.PgInfo.BinDir))
-		sb.WriteString(fmt.Sprintf("  Extension: %s\n", d.PgInfo.ExtensionDir))
-	}
-
-	// Extension table
 	if len(d.Extensions) > 0 {
 		headers := []string{"Name", "Version", "Description", "Meta"}
 		rows := make([][]string, 0, len(d.Extensions))
 		for _, ext := range d.Extensions {
 			if ext == nil {
 				continue
-			}
-			desc := ext.Description
-			if len(desc) > 64 {
-				desc = desc[:64] + "..."
 			}
 			meta := ""
 			if len(ext.ControlMeta) > 0 {
@@ -274,7 +258,7 @@ func (d *ScanResultData) Text() string {
 				}
 				meta += "lib=" + strings.Join(ext.Libraries, ", ")
 			}
-			rows = append(rows, []string{ext.Name, ext.Version, desc, meta})
+			rows = append(rows, []string{ext.Name, ext.Version, truncateDesc(ext.Description, true), meta})
 		}
 		sb.WriteString("\n")
 		sb.WriteString(output.RenderTable(headers, rows))

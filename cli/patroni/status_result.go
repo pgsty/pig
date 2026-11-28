@@ -41,14 +41,7 @@ func (d *PtStatusResultData) Text() string {
 		sb.WriteString(fmt.Sprintf("Timeline: %d\n", d.Timeline))
 	}
 	sb.WriteString(fmt.Sprintf("Members: %d\n", d.MemberCount))
-	for _, m := range d.Members {
-		lagStr := "null"
-		if m.Lag != nil {
-			lagStr = fmt.Sprintf("%d MB", *m.Lag)
-		}
-		sb.WriteString(fmt.Sprintf("  %-20s %-15s %-15s %-10s TL=%d Lag=%s\n",
-			m.Member, m.Host, m.Role, m.State, m.TL, lagStr))
-	}
+	writePatroniMembers(&sb, d.Members, false)
 	return sb.String()
 }
 

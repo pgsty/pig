@@ -27,7 +27,10 @@ func TestRenderHelpUnsupportedFormat(t *testing.T) {
 
 	err := RenderHelp(cmd, "invalid")
 	if err == nil {
-		t.Error("expected error for unsupported format")
+		t.Fatal("expected error for unsupported format")
+	}
+	if err.Error() != "unsupported format: invalid" {
+		t.Errorf("unexpected error message: got %q, want %q", err.Error(), "unsupported format: invalid")
 	}
 }
 

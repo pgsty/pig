@@ -12,14 +12,7 @@ type CreateOptions struct {
 	Force    bool // Force creation
 }
 
-// Create initializes a new stanza (stanza-create).
-// Must be run before the first backup.
-func Create(cfg *Config, opts *CreateOptions) error {
-	effCfg, err := GetEffectiveConfig(cfg)
-	if err != nil {
-		return err
-	}
-
+func stanzaCreateArgs(opts *CreateOptions) []string {
 	var args []string
 	if opts.NoOnline {
 		args = append(args, "--no-online")
@@ -27,8 +20,28 @@ func Create(cfg *Config, opts *CreateOptions) error {
 	if opts.Force {
 		args = append(args, "--force")
 	}
+	return args
+}
 
-	return RunPgBackRest(effCfg, "stanza-create", args, true)
+func stanzaUpgradeArgs(opts *UpgradeOptions) []string {
+	var args []string
+	if opts.NoOnline {
+		args = append(args, "--no-online")
+	}
+	return args
+}
+
+// Create initializes a new stanza (stanza-create).
+// Must be run before the first backup.
+func Create(cfg *Config, opts *CreateOptions) error {
+	if opts == nil {
+		return fmt.Errorf("create options are required")
+	}
+	effCfg, err := GetEffectiveConfig(cfg)
+	if err != nil {
+		return err
+	}
+	return RunPgBackRest(effCfg, "stanza-create", stanzaCreateArgs(opts), true)
 }
 
 // UpgradeOptions holds options for stanza-upgrade command.
@@ -38,17 +51,14 @@ type UpgradeOptions struct {
 
 // Upgrade updates stanza after PostgreSQL major version upgrade (stanza-upgrade).
 func Upgrade(cfg *Config, opts *UpgradeOptions) error {
+	if opts == nil {
+		return fmt.Errorf("upgrade options are required")
+	}
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return err
 	}
-
-	var args []string
-	if opts.NoOnline {
-		args = append(args, "--no-online")
-	}
-
-	return RunPgBackRest(effCfg, "stanza-upgrade", args, true)
+	return RunPgBackRest(effCfg, "stanza-upgrade", stanzaUpgradeArgs(opts), true)
 }
 
 // DeleteOptions holds options for stanza-delete command.
@@ -59,6 +69,9 @@ type DeleteOptions struct {
 // Delete removes a stanza and all its backups (stanza-delete).
 // WARNING: This is a destructive and irreversible operation!
 func Delete(cfg *Config, opts *DeleteOptions) error {
+	if opts == nil {
+		return fmt.Errorf("delete options are required")
+	}
 	if _, err := RequireExplicitStanza(cfg); err != nil {
 		return err
 	}

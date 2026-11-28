@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	postgrescli "pig/cli/postgres"
 	"pig/internal/config"
@@ -401,6 +402,7 @@ func TestRunForkActionPrintsStopResult(t *testing.T) {
 }
 
 func TestRunForkTargetPlanPrintsLifecycleCommand(t *testing.T) {
+	t.Setenv("PIG_DBSU", "forkowner")
 	origFormat := config.OutputFormat
 	t.Cleanup(func() {
 		config.OutputFormat = origFormat
@@ -413,10 +415,10 @@ func TestRunForkTargetPlanPrintsLifecycleCommand(t *testing.T) {
 			t.Fatalf("runForkTargetPlan returned error: %v", err)
 		}
 	})
-	if !strings.Contains(out, "Command: pig pg fork rm dev --stop") {
+	if !strings.Contains(out, "Command: pig pg fork rm --dbsu forkowner dev --stop --plan") {
 		t.Fatalf("plan output missing lifecycle command: %q", out)
 	}
-	if !strings.Contains(out, "Run pig pg fork rm dev --stop") {
+	if !strings.Contains(out, "Run pig pg fork rm --dbsu forkowner dev --stop") {
 		t.Fatalf("plan output missing action command: %q", out)
 	}
 }
@@ -488,7 +490,7 @@ func TestPgCloneStructuredRequiresExplicitYes(t *testing.T) {
 	})
 	config.OutputFormat = config.OUTPUT_JSON
 
-	opts := &postgrescli.CloneOptions{SourceDB: "template0", DestDB: "template0_copy"}
+	opts := &postgrescli.CloneOptions{SourceDB: "app", DestDB: "app_copy"}
 	var runErr error
 	raw := capturePgStdout(t, func() {
 		runErr = runClone(nil, opts)
@@ -512,7 +514,7 @@ func TestPgForkInitStructuredRequiresExplicitYesOrForce(t *testing.T) {
 	opts := &postgrescli.Options{
 		Kind: postgrescli.KindInstance,
 		Instance: postgrescli.InstanceOptions{
-			Name: "bad name",
+			Name: "dev",
 		},
 	}
 	var runErr error
@@ -583,10 +585,10 @@ func captureStderr(t *testing.T, fn func()) string {
 }
 
 func TestForkErrorResultPreservesForkErrorCode(t *testing.T) {
-	result := forkErrorResult(&postgrescli.ForkError{
+	result := codedErrorResult[*postgrescli.ForkError](&postgrescli.ForkError{
 		Code: output.CodeForkInvalidArgs,
 		Err:  fmt.Errorf("unsafe destination data directory: /"),
-	})
+	}, output.CodeForkPrecheckFailed)
 	if result.Success {
 		t.Fatal("fork error result should be unsuccessful")
 	}
@@ -823,20 +825,17 @@ func TestPgInitForceTextRequiresConfirmationBeforeExecution(t *testing.T) {
 	origYes := pgInitYes
 	origConfirm := highRiskTextConfirm
 	origExec := pgInitCommandExec
-	origInitialized := pgInitTargetInitialized
 	defer func() {
 		config.OutputFormat = origFormat
 		pgInitForce = origForce
 		pgInitYes = origYes
 		highRiskTextConfirm = origConfirm
 		pgInitCommandExec = origExec
-		pgInitTargetInitialized = origInitialized
 	}()
 
 	config.OutputFormat = config.OUTPUT_TEXT
 	pgInitForce = true
 	pgInitYes = false
-	pgInitTargetInitialized = func(*postgrescli.Config) bool { return true }
 	confirmErr := fmt.Errorf("confirmation cancelled")
 	confirmed := false
 	executed := false
@@ -847,7 +846,10 @@ func TestPgInitForceTextRequiresConfirmationBeforeExecution(t *testing.T) {
 		}
 		return confirmErr
 	}
-	pgInitCommandExec = func(*postgrescli.Config, *postgrescli.InitOptions) error {
+	pgInitCommandExec = func(_ *postgrescli.Config, opts *postgrescli.InitOptions) error {
+		if !opts.Yes {
+			return postgrescli.ErrInitConfirmationRequired
+		}
 		executed = true
 		return nil
 	}
@@ -873,20 +875,17 @@ func TestPgInitForceUninitializedDirNeedsNoConfirmation(t *testing.T) {
 	origYes := pgInitYes
 	origConfirm := highRiskTextConfirm
 	origExec := pgInitCommandExec
-	origInitialized := pgInitTargetInitialized
 	defer func() {
 		config.OutputFormat = origFormat
 		pgInitForce = origForce
 		pgInitYes = origYes
 		highRiskTextConfirm = origConfirm
 		pgInitCommandExec = origExec
-		pgInitTargetInitialized = origInitialized
 	}()
 
 	config.OutputFormat = config.OUTPUT_TEXT
 	pgInitForce = true
 	pgInitYes = false
-	pgInitTargetInitialized = func(*postgrescli.Config) bool { return false }
 	confirmed := false
 	highRiskTextConfirm = func(warning, action string) error {
 		confirmed = true
@@ -916,7 +915,6 @@ func TestPgInitForceStructuredRequiresExplicitYes(t *testing.T) {
 	origYes := pgInitYes
 	origChecksum, origNoChecks := pgInitChecksum, pgInitNoChecks
 	origExec := pgInitCommandExec
-	origInitialized := pgInitTargetInitialized
 	defer func() {
 		config.OutputFormat = origFormat
 		*pgConfig = origConfig
@@ -924,15 +922,26 @@ func TestPgInitForceStructuredRequiresExplicitYes(t *testing.T) {
 		pgInitYes = origYes
 		pgInitChecksum, pgInitNoChecks = origChecksum, origNoChecks
 		pgInitCommandExec = origExec
-		pgInitTargetInitialized = origInitialized
 	}()
 
 	config.OutputFormat = config.OUTPUT_JSON
-	*pgConfig = postgrescli.Config{PgVersion: 18, PgData: "/data/pg init's", DbSU: "postgres-test"}
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldUser := config.CurrentUser
+	t.Cleanup(func() { config.CurrentUser = oldUser })
+	config.CurrentUser = account.Username
+	*pgConfig = postgrescli.Config{PgVersion: 18, PgData: filepath.Join(t.TempDir(), "pg init's"), DbSU: config.CurrentUser}
+	if err := os.Mkdir(pgConfig.PgData, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pgConfig.PgData, "PG_VERSION"), []byte("18"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	pgInitForce = true
 	pgInitYes = false
 	pgInitChecksum, pgInitNoChecks = false, true
-	pgInitTargetInitialized = func(*postgrescli.Config) bool { return true }
 	executed := false
 	pgInitCommandExec = func(*postgrescli.Config, *postgrescli.InitOptions) error {
 		executed = true
@@ -979,6 +988,15 @@ func TestPgInitForceStructuredRequiresExplicitYes(t *testing.T) {
 			t.Errorf("retry lost PIG option %q: %q", flag, args)
 		}
 	}
+
+	raw = capturePgStdout(t, func() {
+		runErr = pgInitCmd.RunE(pgInitCmd, []string{"-c", "application_name=private-init-fixture"})
+	})
+	result = output.Result{}
+	if err := json.Unmarshal([]byte(raw), &result); err != nil || runErr == nil || result.Code != output.CodePgConfirmationRequired ||
+		len(result.NextActions) != 1 || result.NextActions[0].Command != "" || strings.Contains(raw, "private-init-fixture") {
+		t.Fatalf("unexpected confirmation for private initdb settings: %s, %v", raw, runErr)
+	}
 }
 
 func TestPgInitNoDataChecksumsMapsToInitOptions(t *testing.T) {
@@ -988,7 +1006,6 @@ func TestPgInitNoDataChecksumsMapsToInitOptions(t *testing.T) {
 	origForce := pgInitForce
 	origYes := pgInitYes
 	origExec := pgInitCommandExec
-	origInitialized := pgInitTargetInitialized
 	defer func() {
 		config.OutputFormat = origFormat
 		pgInitChecksum = origChecksum
@@ -996,7 +1013,6 @@ func TestPgInitNoDataChecksumsMapsToInitOptions(t *testing.T) {
 		pgInitForce = origForce
 		pgInitYes = origYes
 		pgInitCommandExec = origExec
-		pgInitTargetInitialized = origInitialized
 	}()
 
 	config.OutputFormat = config.OUTPUT_TEXT
@@ -1004,7 +1020,6 @@ func TestPgInitNoDataChecksumsMapsToInitOptions(t *testing.T) {
 	pgInitNoChecks = true
 	pgInitForce = false
 	pgInitYes = false
-	pgInitTargetInitialized = func(*postgrescli.Config) bool { return false }
 
 	var got *postgrescli.InitOptions
 	pgInitCommandExec = func(_ *postgrescli.Config, opts *postgrescli.InitOptions) error {
@@ -1411,4 +1426,44 @@ func newPgTestRootCommand() *cobra.Command {
 	root := &cobra.Command{Use: "pig"}
 	root.AddCommand(pgCmd)
 	return root
+}
+
+func TestCloneStructuredRejectsConninfoBeforeConfirmation(t *testing.T) {
+	old := config.OutputFormat
+	t.Cleanup(func() { config.OutputFormat = old })
+	config.OutputFormat = config.OUTPUT_JSON
+	raw := capturePgStdout(t, func() {
+		err := runClone(nil, &postgrescli.CloneOptions{SourceDB: "app", ConnDB: "password=private-value"})
+		if utils.ExitCode(err) != 2 {
+			t.Fatalf("invalid connection target: %v", err)
+		}
+	})
+	var result output.Result
+	if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Code != output.CodeForkInvalidArgs || len(result.NextActions) != 0 || strings.Contains(raw, "private-value") {
+		t.Fatalf("invalid confirmation result: %s, %v", raw, err)
+	}
+}
+
+func TestCloneAdapterMatchesOnlyCloneFailures(t *testing.T) {
+	fallback := output.CodeForkPrecheckFailed
+	cause := errors.New("inner message")
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{fmt.Errorf("wrapper: %w", &postgrescli.CloneError{Code: output.CodeForkInvalidArgs, Err: cause}), output.CodeForkInvalidArgs},
+		{&postgrescli.ForkError{Code: output.CodeForkInvalidArgs, Err: cause}, fallback},
+		{&postgrescli.CloneError{Code: output.CodePgPermissionDenied, Err: cause}, fallback},
+		{&postgrescli.CloneError{Code: 0, Err: cause}, fallback},
+		{(*postgrescli.CloneError)(nil), fallback},
+	} {
+		r := codedErrorResult[*postgrescli.CloneError](tc.err, fallback)
+		if r.Code != tc.want || r.ExitCode() == 0 || (r.Code != fallback && r.Message != cause.Error()) {
+			t.Fatalf("classification of %T: %+v", tc.err, r)
+		}
+	}
+	native := &utils.ExitCodeError{Code: 42, Err: cause}
+	if got := wrapCodedError[*postgrescli.CloneError](native, "clone", fallback); got != native {
+		t.Fatalf("native exit lost: %v", got)
+	}
 }

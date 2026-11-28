@@ -84,7 +84,7 @@ Control:
 
   # Cleanup
   pig pb expire                    # cleanup per retention policy
-  pig pb expire --set 20250101-*   # delete specific backup
+  pig pb expire --set 20250101-120000F   # delete specific backup
   pig pb expire --plan             # preview cleanup plan (recommended)`,
 }
 
@@ -95,7 +95,12 @@ Control:
 func registerPgBackRestCommand() *cobra.Command {
 	// Initialize config
 	pbConfig = pgbackrest.DefaultConfig()
-	pbCmd.PersistentPreRunE = commandModulePreRun
+	pbCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if err := resolveCallerPaths(pathOption{"config", &pbConfig.ConfigPath}); err != nil {
+			return preRunParamError(output.MODULE_PB, cmd, "invalid pgBackRest config path", err.Error())
+		}
+		return commandModulePreRun(cmd, args)
+	}
 
 	registerPbFlags()
 	registerPbCommands()
@@ -224,22 +229,13 @@ executing. Use --force to skip this check.`,
   pig pb backup incr               # incremental backup
   pig pb backup -o json            # structured output mode`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		backupType := ""
-		if len(args) > 0 {
-			backupType = args[0]
-		}
 		opts := &pgbackrest.BackupOptions{
-			Type:  backupType,
+			Type:  firstArg(args),
 			Force: pbBackupForce,
 		}
-
-		// Structured output mode: use BackupResult
 		if config.IsStructuredOutput() {
-			result := pgbackrest.BackupResult(pbConfig, opts)
-			return handleAuxResult(result)
+			return handleAuxResult(pgbackrest.BackupResult(pbConfig, opts))
 		}
-
-		// Text mode: use original Backup function
 		return pgbackrest.Backup(pbConfig, opts)
 	},
 }
@@ -264,7 +260,7 @@ The retention policy is configured in pgbackrest.conf:
   repo1-retention-archive  - WAL archive retention policy`,
 	Example: `
   pig pb expire                    # cleanup per policy
-  pig pb expire --set 20250101-*   # delete specific backup
+  pig pb expire --set 20250101-120000F   # delete specific backup
   pig pb expire --plan             # preview cleanup plan (recommended)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts := &pgbackrest.ExpireOptions{
@@ -276,13 +272,16 @@ The retention policy is configured in pgbackrest.conf:
 		}
 		if pbExpireSet != "" && !pbExpirePlan {
 			if config.IsStructuredOutput() && !pbExpireYes {
-				return requireStructuredConfirmation("pb",
-					output.CodePbConfirmationRequired,
-					"pb expire --set requires explicit confirmation",
-					"expire", "pb:pgbackrest-only", "high",
-					pgbackrest.ExpireCommand(pbConfig, opts, false, true),
-					pgbackrest.ExpireCommand(pbConfig, opts, true, false),
-				)
+				return requireStructuredConfirmation(structuredConfirmSpec{
+					Module:         "pb",
+					Code:           output.CodePbConfirmationRequired,
+					Message:        "pb expire --set requires explicit confirmation",
+					Command:        "expire",
+					Boundary:       "pb:pgbackrest-only",
+					Risk:           "high",
+					ExecuteCommand: pgbackrest.ExpireCommand(pbConfig, opts, false, true),
+					PlanCommand:    pgbackrest.ExpireCommand(pbConfig, opts, true, false),
+				})
 			}
 			if err := requireTextHighRiskConfirmation(pbExpireYes,
 				fmt.Sprintf("This will expire/delete pgBackRest backup set %s", pbExpireSet),
@@ -291,11 +290,11 @@ The retention policy is configured in pgbackrest.conf:
 				return err
 			}
 		}
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest expire", args, map[string]interface{}{
+		return runLegacyStructuredSensitiveWithNextActions(legacyModulePb, "pig pgbackrest expire", args, map[string]interface{}{
 			"set":  pbExpireSet,
 			"plan": pbExpirePlan,
 			"yes":  pbExpireYes,
-		}, func() error {
+		}, nil, func() error {
 			return pbExpireCommandExec(pbConfig, opts)
 		})
 	},
@@ -431,6 +430,9 @@ IMPORTANT: PostgreSQL must be stopped before restore.`,
 		if cmd.Flags().Changed("data") && strings.TrimSpace(pbRestoreDataDir) == "" {
 			return restoreInvalidParamsError(output.CodePbInvalidRestoreParams, fmt.Errorf("data directory (-D/--data) cannot be empty"))
 		}
+		if err := resolveCallerPaths(pathOption{"data", &opts.DataDir}); err != nil {
+			return restoreInvalidParamsError(output.CodePbInvalidRestoreParams, err)
+		}
 		if err := pgbackrest.ValidateRestoreOptions(opts); err != nil {
 			return restoreInvalidParamsError(output.CodePbInvalidRestoreParams, err)
 		}
@@ -442,14 +444,19 @@ IMPORTANT: PostgreSQL must be stopped before restore.`,
 		// Structured output mode: use RestoreResult
 		if config.IsStructuredOutput() {
 			if !pbRestoreYes {
-				return requireStructuredConfirmation("pb",
-					output.CodePbConfirmationRequired,
-					"pb restore requires explicit confirmation",
-					"restore", "pb:pgbackrest-only", "critical",
-					pgbackrest.RestoreCommand(pbConfig, opts, false, true),
-					pgbackrest.RestoreCommand(pbConfig, opts, true, false),
-					output.NextAction{Command: "pig pitr ... --plan", Reason: "use top-level recovery orchestration for managed PostgreSQL/Patroni clusters", Required: false},
-				)
+				return requireStructuredConfirmation(structuredConfirmSpec{
+					Module:         "pb",
+					Code:           output.CodePbConfirmationRequired,
+					Message:        "pb restore requires explicit confirmation",
+					Command:        "restore",
+					Boundary:       "pb:pgbackrest-only",
+					Risk:           "critical",
+					ExecuteCommand: pgbackrest.RestoreCommand(pbConfig, opts, false, true),
+					PlanCommand:    pgbackrest.RestoreCommand(pbConfig, opts, true, false),
+					ExtraActions: []output.NextAction{
+						{Command: "pig pitr ... --plan", Reason: "use top-level recovery orchestration for managed PostgreSQL/Patroni clusters", Required: false},
+					},
+				})
 			}
 			result := pgbackrest.RestoreResult(pbConfig, opts)
 			return handleAuxResult(result)
@@ -472,7 +479,7 @@ var pbCheckCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Verify the backup repository integrity and configuration.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest check", args, nil, func() error {
+		return runLegacyStructuredSensitiveWithNextActions(legacyModulePb, "pig pgbackrest check", args, nil, nil, func() error {
 			return pgbackrest.Check(pbConfig)
 		})
 	},
@@ -486,7 +493,7 @@ var pbStartCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Allow pgBackRest to perform operations on the stanza.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest start", args, nil, func() error {
+		return runLegacyStructuredSensitiveWithNextActions(legacyModulePb, "pig pgbackrest start", args, nil, nil, func() error {
 			return pgbackrest.Start(pbConfig)
 		})
 	},
@@ -502,9 +509,9 @@ var pbStopCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Prevent pgBackRest from performing operations on the stanza (for maintenance).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest stop", args, map[string]interface{}{
+		return runLegacyStructuredSensitiveWithNextActions(legacyModulePb, "pig pgbackrest stop", args, map[string]interface{}{
 			"force": pbStopForce,
-		}, func() error {
+		}, nil, func() error {
 			return pgbackrest.Stop(pbConfig, &pgbackrest.StopOptions{
 				Force: pbStopForce,
 			})
@@ -520,6 +527,16 @@ var (
 	pbLogLines  int
 	pbLogFollow bool
 )
+
+func runPbLogSnapshot(cmdLabel, legacyCmd string, args []string, params map[string]interface{}) error {
+	return runLogSnapshot(cmdLabel, pbLogLines,
+		func() error { return pgbackrest.LogShowJSONL(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines) },
+		func() error {
+			return runLegacyStructured(legacyModulePb, legacyCmd, args, params, func() error {
+				return pgbackrest.LogCat(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
+			})
+		})
+}
 
 var pbLogCmd = &cobra.Command{
 	Use:         "log",
@@ -538,23 +555,13 @@ subcommand for real-time output.`,
 	  pig pb log show                  # show latest log content`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbsu := pbConfig.DbSU
+		params := map[string]interface{}{"follow": pbLogFollow, "lines": pbLogLines}
 		if pbLogFollow {
-			return runLogStream(output.MODULE_PB, "pig pgbackrest log", "pig pb log show", pbLogLines, args,
-				map[string]interface{}{"follow": pbLogFollow, "lines": pbLogLines}, func() error {
-					return pgbackrest.LogTail(pbConfig.ConfigPath, dbsu, "", pbLogLines)
-				})
-		}
-		return runLogSnapshot("pig pb log", pbLogLines,
-			func() error { return pgbackrest.LogShowJSONL(pbConfig.ConfigPath, dbsu, "", pbLogLines) },
-			func() error {
-				return runLegacyStructured(legacyModulePb, "pig pgbackrest log", args, map[string]interface{}{
-					"follow": pbLogFollow,
-					"lines":  pbLogLines,
-				}, func() error {
-					return pgbackrest.LogCat(pbConfig.ConfigPath, dbsu, "", pbLogLines)
-				})
+			return runLogStream(output.MODULE_PB, "pig pgbackrest log", "pig pb log show", pbLogLines, args, params, func() error {
+				return pgbackrest.LogTail(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
 			})
+		}
+		return runPbLogSnapshot("pig pb log", "pig pgbackrest log", args, params)
 	},
 }
 
@@ -565,9 +572,8 @@ var pbLogListCmd = &cobra.Command{
 	Annotations: ancsAnn("pig pgbackrest log list", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbsu := pbConfig.DbSU
 		return runLegacyStructured(legacyModulePb, "pig pgbackrest log list", args, nil, func() error {
-			return pgbackrest.LogList(pbConfig.ConfigPath, dbsu)
+			return pgbackrest.LogList(pbConfig.ConfigPath, pbConfig.DbSU)
 		})
 	},
 }
@@ -593,15 +599,7 @@ var pbLogCatCmd = &cobra.Command{
 	Annotations: ancsAnn("pig pgbackrest log show", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLogSnapshot("pig pb log show", pbLogLines,
-			func() error { return pgbackrest.LogShowJSONL(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines) },
-			func() error {
-				return runLegacyStructured(legacyModulePb, "pig pgbackrest log show", args, map[string]interface{}{
-					"lines": pbLogLines,
-				}, func() error {
-					return pgbackrest.LogCat(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
-				})
-			})
+		return runPbLogSnapshot("pig pb log show", "pig pgbackrest log show", args, map[string]interface{}{"lines": pbLogLines})
 	},
 }
 
@@ -637,7 +635,7 @@ Use -o json/yaml for structured output (Result wrapper with pgbackrest native JS
   pig pb info -o yaml              # structured YAML output
   pig pb info -R                   # raw pgbackrest text output
   pig pb info --raw --raw-output json  # raw JSON output (pgbackrest native)
-  pig pb info --set 20250101-*     # show specific backup set`,
+  pig pb info --set 20250101-120000F     # show specific backup set`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// raw-output only applies in --raw mode
 		if !pbInfoRaw && strings.TrimSpace(pbInfoRawOutput) != "" {
@@ -668,19 +666,10 @@ Use -o json/yaml for structured output (Result wrapper with pgbackrest native JS
 			})
 		}
 
-		// Structured output mode: use InfoResult
 		if config.IsStructuredOutput() {
-			result := pgbackrest.InfoResult(pbConfig, &pgbackrest.InfoOptions{
-				Set: pbInfoSet,
-			})
-			return handleAuxResult(result)
+			return handleAuxResult(pgbackrest.InfoResult(pbConfig, &pgbackrest.InfoOptions{Set: pbInfoSet}))
 		}
-
-		// Text mode: use original Info function
-		return pgbackrest.Info(pbConfig, &pgbackrest.InfoOptions{
-			Set: pbInfoSet,
-			Raw: false,
-		})
+		return pgbackrest.Info(pbConfig, &pgbackrest.InfoOptions{Set: pbInfoSet, Raw: false})
 	},
 }
 
@@ -710,11 +699,7 @@ Examples:
   pig pb list repo                 # list configured repositories
   pig pb list stanza               # list all stanzas`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		listType := ""
-		if len(args) > 0 {
-			listType = args[0]
-		}
-		opts := &pgbackrest.LsOptions{Type: listType}
+		opts := &pgbackrest.LsOptions{Type: firstArg(args)}
 		if config.IsStructuredOutput() {
 			return handleAuxResult(pgbackrest.LsResult(pbConfig, opts))
 		}
@@ -764,12 +749,9 @@ var pbCreateCmd = &cobra.Command{
 			NoOnline: pbCreateNoOnline,
 			Force:    pbCreateForce,
 		}
-
 		if config.IsStructuredOutput() {
-			result := pgbackrest.CreateResult(pbConfig, opts)
-			return handleAuxResult(result)
+			return handleAuxResult(pgbackrest.CreateResult(pbConfig, opts))
 		}
-
 		return pgbackrest.Create(pbConfig, opts)
 	},
 }
@@ -784,15 +766,10 @@ var pbUpgradeCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Update stanza after PostgreSQL major version upgrade.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		opts := &pgbackrest.UpgradeOptions{
-			NoOnline: pbUpgradeNoOnline,
-		}
-
+		opts := &pgbackrest.UpgradeOptions{NoOnline: pbUpgradeNoOnline}
 		if config.IsStructuredOutput() {
-			result := pgbackrest.UpgradeResult(pbConfig, opts)
-			return handleAuxResult(result)
+			return handleAuxResult(pgbackrest.UpgradeResult(pbConfig, opts))
 		}
-
 		return pgbackrest.Upgrade(pbConfig, opts)
 	},
 }
@@ -831,14 +808,19 @@ explicitly: auto-detection never selects a deletion target.`,
 				return handleAuxResult(pgbackrest.AmbiguousStanzaResult(pbConfig, stanzas, err))
 			}
 			if !pbDeleteYes {
-				return requireStructuredConfirmation("pb",
-					output.CodePbConfirmationRequired,
-					"pb delete requires explicit confirmation",
-					"delete", "pb:pgbackrest-only", "critical",
-					pgbackrest.DeleteCommand(pbConfig, false, true),
-					pgbackrest.DeleteCommand(pbConfig, true, false),
-					output.NextAction{Command: "pig pb info", Reason: "inspect backup inventory before deletion", Required: false},
-				)
+				return requireStructuredConfirmation(structuredConfirmSpec{
+					Module:         "pb",
+					Code:           output.CodePbConfirmationRequired,
+					Message:        "pb delete requires explicit confirmation",
+					Command:        "delete",
+					Boundary:       "pb:pgbackrest-only",
+					Risk:           "critical",
+					ExecuteCommand: pgbackrest.DeleteCommand(pbConfig, false, true),
+					PlanCommand:    pgbackrest.DeleteCommand(pbConfig, true, false),
+					ExtraActions: []output.NextAction{
+						{Command: "pig pb info", Reason: "inspect backup inventory before deletion", Required: false},
+					},
+				})
 			}
 			result := pgbackrest.DeleteResult(pbConfig, opts)
 			return handleAuxResult(result)

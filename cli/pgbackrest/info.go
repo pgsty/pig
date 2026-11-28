@@ -2,6 +2,7 @@ package pgbackrest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -143,27 +144,31 @@ type InfoOptions struct {
 	Raw    bool   // Raw output mode (pass through pgbackrest output)
 }
 
+var errInvalidInfoJSON = errors.New("pgbackrest info returned invalid JSON")
+
+func fetchInfoJSON(effCfg *Config, set string) (string, []PgBackRestInfo, error) {
+	args := []string{"--output=json", "--log-level-console=error"}
+	if set != "" {
+		args = append(args, "--set="+set)
+	}
+	raw, err := runPgBackRestStdout(effCfg, "info", args)
+	if err != nil {
+		return "", nil, commandFailure("info", err)
+	}
+	var infos []PgBackRestInfo
+	if err := json.Unmarshal([]byte(raw), &infos); err != nil {
+		return raw, nil, errInvalidInfoJSON
+	}
+	return raw, infos, nil
+}
+
 func LoadInfo(cfg *Config, set string) ([]PgBackRestInfo, error) {
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-
-	args := []string{"--output=json", "--log-level-console=error"}
-	if set != "" {
-		args = append(args, "--set="+set)
-	}
-
-	output, err := runPgBackRestStdout(effCfg, "info", args)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute pgbackrest info: %w", err)
-	}
-
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(output), &infos); err != nil {
-		return nil, fmt.Errorf("failed to parse pgbackrest info output: %w", err)
-	}
-	return infos, nil
+	_, infos, err := fetchInfoJSON(effCfg, set)
+	return infos, err
 }
 
 // Info displays backup repository information.
@@ -171,6 +176,10 @@ func Info(cfg *Config, opts *InfoOptions) error {
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return err
+	}
+
+	if opts == nil {
+		opts = &InfoOptions{}
 	}
 
 	// Raw mode: pass through to pgbackrest directly
@@ -185,31 +194,19 @@ func Info(cfg *Config, opts *InfoOptions) error {
 		return RunPgBackRestRaw(effCfg, "info", args, true)
 	}
 
-	// Detailed mode: fetch JSON and parse
-	// Suppress console logs to keep JSON output clean.
-	args := []string{"--output=json", "--log-level-console=error"}
-	if opts.Set != "" {
-		args = append(args, "--set="+opts.Set)
-	}
-
-	output, err := runPgBackRestStdout(effCfg, "info", args)
+	raw, infos, err := fetchInfoJSON(effCfg, opts.Set)
 	if err != nil {
+		if errors.Is(err, errInvalidInfoJSON) {
+			// If JSON parsing fails, fall back to raw output
+			fmt.Println(raw)
+			return nil
+		}
 		return fmt.Errorf("failed to get backup info: %w", err)
 	}
 
-	// Parse JSON output
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(output), &infos); err != nil {
-		// If JSON parsing fails, fall back to raw output
-		fmt.Println(output)
-		return nil
-	}
-
-	// Display detailed info for each stanza
 	for _, info := range infos {
 		printDetailedInfo(&info)
 	}
-
 	return nil
 }
 

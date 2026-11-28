@@ -613,17 +613,31 @@ func (b *ExtensionBuilder) formatPGVersions() string {
 	return strings.Join(parts, " ")
 }
 
+func (b *ExtensionBuilder) runBuildTask(task *BuildTask, pgVer int, cmd *exec.Cmd, metadata []string, findArtifact func(*BuildTask) error) {
+	b.writeTaskHeader(task)
+	if len(metadata) > 0 {
+		b.writeLog(metadata...)
+		b.writeLog(strings.Repeat("=", b.HeaderWidth))
+	}
+	if err := b.executeBuildCommand(cmd, pgVer, task); err != nil {
+		task.Error = err.Error()
+	} else if err := findArtifact(task); err != nil {
+		task.Error = err.Error()
+	} else {
+		task.Success = true
+	}
+	task.EndTime = time.Now()
+	b.writeTaskFooter(task)
+	fmt.Print("\r\033[K")
+}
+
 // buildForPGVersion builds for a specific PG version
 func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
-	// Display progress
 	fmt.Printf("[PG%d]  Building %s...", pgVer, b.Extension.Name)
 
-	// Initialize build task
 	beginTime := time.Now()
-	taskID := fmt.Sprintf("%s_%d_%s", b.PackageName, pgVer, beginTime.Format("20060102150405"))
-
 	task := &BuildTask{
-		ID:        taskID,
+		ID:        fmt.Sprintf("%s_%d_%s", b.PackageName, pgVer, beginTime.Format("20060102150405")),
 		Package:   b.PackageName,
 		BeginTime: beginTime,
 		LogPath:   b.LogPath,
@@ -632,10 +646,8 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	}
 	b.Builds[pgVer] = task
 
-	// Create build command based on OS type
 	var cmd *exec.Cmd
 	var metadata []string
-
 	switch b.OSType {
 	case config.DistroEL:
 		cmd, metadata = b.createRPMBuildCommand(pgVer, task)
@@ -644,37 +656,12 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	default:
 		task.Error = fmt.Sprintf("unsupported OS type: %s", b.OSType)
 		task.EndTime = time.Now()
-		fmt.Print("\r\033[K") // Clear progress line
+		fmt.Print("\r\033[K")
 		logrus.Errorf("[PG%d]  FAIL %s", pgVer, task.Error)
 		return
 	}
 
-	// Write task header to log
-	b.writeTaskHeader(task)
-
-	// Write metadata to log
-	if len(metadata) > 0 {
-		b.writeLog(metadata...)
-		b.writeLog(strings.Repeat("=", b.HeaderWidth))
-	}
-
-	// Execute build command
-	if err := b.executeBuildCommand(cmd, pgVer, task); err != nil {
-		task.Error = err.Error()
-	} else if err := b.findArtifact(pgVer, task); err != nil {
-		task.Error = err.Error()
-	} else {
-		task.Success = true
-	}
-
-	// Set end time
-	task.EndTime = time.Now()
-
-	// Write task footer to log
-	b.writeTaskFooter(task)
-
-	// Clear progress line and display result
-	fmt.Print("\r\033[K")
+	b.runBuildTask(task, pgVer, cmd, metadata, func(t *BuildTask) error { return b.findArtifact(pgVer, t) })
 	if task.Success {
 		logrus.Infof("[PG%d] [PASS] %s", pgVer, task.Artifact)
 	} else {
@@ -684,31 +671,23 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 
 // buildForAll builds all PG versions at once (Debian/Ubuntu)
 func (b *ExtensionBuilder) buildForAll() {
-	// Display progress
 	fmt.Printf("[ALL]  Building %s for all PG versions...", b.Extension.Name)
 
-	// Initialize build task (use pgVer=0 as special marker for "all versions")
 	beginTime := time.Now()
-	taskID := fmt.Sprintf("%s_all_%s", b.PackageName, beginTime.Format("20060102150405"))
-
 	task := &BuildTask{
-		ID:        taskID,
+		ID:        fmt.Sprintf("%s_all_%s", b.PackageName, beginTime.Format("20060102150405")),
 		Package:   b.PackageName,
 		BeginTime: beginTime,
 		LogPath:   b.LogPath,
 		Builder:   b,
 		baseline:  b.snapshotArtifacts(b.PGVersions),
 	}
-	b.Builds[0] = task // Use 0 as key for "all versions" build
+	b.Builds[0] = task
 
-	// Build directory
 	buildDir := filepath.Join(b.HomeDir, "debbuild", b.Extension.Pkg)
-
-	// Create command
 	cmd := exec.Command("make")
 	cmd.Dir = buildDir
 
-	// Set environment
 	envPATH := os.Getenv("PATH")
 	// Make Cargo available without changing the caller's toolchain priority.
 	if currentUser, err := user.Current(); err == nil {
@@ -722,7 +701,6 @@ func (b *ExtensionBuilder) buildForAll() {
 	}
 	cmd.Env = debBuildCommandEnvironment(os.Environ(), b.OSType, b.NoDebug, envPATH, b.ExplicitPG, b.PGVersions)
 
-	// Prepare metadata
 	metadata := []string{
 		fmt.Sprintf("BUILD: %s (all PG versions)", b.Extension.Name),
 		fmt.Sprintf("DIR  : %s", buildDir),
@@ -731,38 +709,11 @@ func (b *ExtensionBuilder) buildForAll() {
 		"CMD  : make",
 	}
 
-	// Write task header to log
-	b.writeTaskHeader(task)
-
-	// Write metadata to log
-	if len(metadata) > 0 {
-		b.writeLog(metadata...)
-		b.writeLog(strings.Repeat("=", b.HeaderWidth))
-	}
-
-	// Execute build command
-	if err := b.executeBuildCommand(cmd, 0, task); err != nil {
-		task.Error = err.Error()
-	} else if err := b.findDebianArtifacts(task); err != nil {
-		task.Error = err.Error()
-	} else {
-		task.Success = true
-	}
-
-	// Set end time
-	task.EndTime = time.Now()
-
-	// Write task footer to log
-	b.writeTaskFooter(task)
-
-	// Clear progress line and display result
-	fmt.Print("\r\033[K")
+	b.runBuildTask(task, 0, cmd, metadata, b.findDebianArtifacts)
 	if task.Success {
 		if task.Artifact != "" {
 			logrus.Infof("[ALL] [PASS] Built packages:")
-			// Print each artifact
-			artifacts := strings.Split(task.Artifact, "\n")
-			for _, artifact := range artifacts {
+			for _, artifact := range strings.Split(task.Artifact, "\n") {
 				if artifact != "" {
 					logrus.Infof("  - %s", artifact)
 				}
@@ -934,6 +885,19 @@ func (b *ExtensionBuilder) processCommandOutput(stdout, stderr io.Reader, pgVer 
 	return errorOutput
 }
 
+func selectMainArtifact(candidates []string) string {
+	if len(candidates) == 0 {
+		return ""
+	}
+	artifact := candidates[0]
+	for _, candidate := range candidates[1:] {
+		if len(filepath.Base(candidate)) < len(filepath.Base(artifact)) {
+			artifact = candidate
+		}
+	}
+	return artifact
+}
+
 // findArtifact finds a fresh, non-empty build artifact.
 func (b *ExtensionBuilder) findArtifact(pgVer int, task *BuildTask) error {
 	candidates, globPattern := b.artifactCandidates(pgVer)
@@ -942,14 +906,7 @@ func (b *ExtensionBuilder) findArtifact(pgVer int, task *BuildTask) error {
 		return fmt.Errorf("build command succeeded but produced no fresh artifact matching %s (PG%d)", globPattern, pgVer)
 	}
 
-	// Select the shortest filename (usually the main package)
-	artifact := candidates[0]
-	for _, candidate := range candidates[1:] {
-		if len(filepath.Base(candidate)) < len(filepath.Base(artifact)) {
-			artifact = candidate
-		}
-	}
-
+	artifact := selectMainArtifact(candidates)
 	task.Artifact = artifact
 	if info, err := os.Stat(artifact); err == nil {
 		task.Size = info.Size()
@@ -1025,14 +982,7 @@ func (b *ExtensionBuilder) findDebianArtifacts(task *BuildTask) error {
 			continue
 		}
 
-		// Select the shortest filename (usually the main package)
-		artifact := candidates[0]
-		for _, candidate := range candidates[1:] {
-			if len(filepath.Base(candidate)) < len(filepath.Base(artifact)) {
-				artifact = candidate
-			}
-		}
-
+		artifact := selectMainArtifact(candidates)
 		foundArtifacts = append(foundArtifacts, artifact)
 		if info, err := os.Stat(artifact); err == nil {
 			totalSize += info.Size()

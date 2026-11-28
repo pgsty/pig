@@ -2,7 +2,6 @@ package pgbackrest
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -79,16 +78,9 @@ func backupListResult(cfg *Config) *output.Result {
 		return pbConfigErrorResult(err, output.CodePbInfoFailed, "Failed to get pgBackRest configuration")
 	}
 
-	jsonOutput, err := runPgBackRestStdout(effCfg, "info", []string{"--output=json", "--log-level-console=error"})
+	jsonOutput, infos, err := fetchInfoJSON(effCfg, "")
 	if err != nil {
-		return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").
-			WithDetail(combineCommandError(jsonOutput, err))
-	}
-
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(jsonOutput), &infos); err != nil {
-		return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").
-			WithDetail(err.Error())
+		return infoReadFailure(err)
 	}
 
 	backups := output.NewEmbeddedJSON([]byte(jsonOutput))

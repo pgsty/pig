@@ -88,8 +88,11 @@ func TestPITRConfirmationCancellationExecution(t *testing.T) {
 						t.Fatalf("wrong cancellation result/exit: %+v", result)
 					}
 				}
-				if prechecks != before+1 {
-					t.Fatal("did not traverse the execution precheck")
+				if mode == "text" {
+					before++
+				}
+				if prechecks != before {
+					t.Fatalf("prechecks = %d, want %d", prechecks, before)
 				}
 				if stop != 0 || restore != 0 || start != 0 {
 					t.Fatalf("cancelled workflow mutated state: stop=%d restore=%d start=%d", stop, restore, start)
@@ -100,5 +103,18 @@ func TestPITRConfirmationCancellationExecution(t *testing.T) {
 				}
 			})
 		}
+	}
+	opts.Plan, opts.Yes = true, true
+	if r := ExecuteResult(opts); !r.Success || stop != 0 || restore != 0 || start != 0 {
+		t.Fatalf("plan entered the execution phases: %+v", r)
+	}
+	// Keep privilege escalation inside the fixture on non-root test hosts.
+	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nif [ \"$1\" = '-n' ]; then shift; fi\nexec \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	opts.Plan = false
+	result := ExecuteResult(opts)
+	if result.Success || result.Code != output.CodePITRPgRunning || !strings.Contains(result.Detail, "Patroni remains stopped") || stop == 0 || restore != 0 || start != 0 {
+		t.Fatalf("wrong state after stop failure: %+v", result)
 	}
 }

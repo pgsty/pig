@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -143,6 +144,16 @@ func handleAuxResult(result *output.Result) error {
 	return nil
 }
 
+func handleCodedCommandError[T statusCoder](cmd *cobra.Command, err error, fallbackPrefix string, fallbackCode int) error {
+	if err == nil {
+		return nil
+	}
+	if config.IsStructuredOutput() {
+		return handleAuxResult(codedErrorResult[T](err, fallbackCode))
+	}
+	return runtimeCommandError(cmd, wrapCodedError[T](err, fallbackPrefix, fallbackCode))
+}
+
 // handlePlanOutput is the single cmd-layer entry for rendering plans (M5):
 // it delegates to output.RenderPlan so there is exactly one render path.
 func handlePlanOutput(plan *output.Plan) error {
@@ -195,11 +206,7 @@ func runLegacyStructuredContractWithPolicy(module int, command, kind string, arg
 	}
 
 	if err != nil {
-		code := output.GenericOpFailed(module)
-		var coded interface{ StatusCode() int }
-		if errors.As(err, &coded) && coded.StatusCode() != 0 {
-			code = coded.StatusCode()
-		}
+		code := statusCodeOf(err, output.GenericOpFailed(module))
 		result := output.Fail(code, command+" failed").
 			WithDetail(err.Error()).
 			WithData(data)
@@ -299,37 +306,133 @@ func structuredParamError(module int, command, message, detail string, args []st
 	)
 }
 
-// requireStructuredConfirmation is the single fail-closed T2 gate for
-// structured output mode (M1 forerunner: P2 lifts these params into a
-// per-command OpSpec table that also derives cobra annotations).
-// extraActions appends command-specific routing (e.g. "pig pt switchover").
-func requireStructuredConfirmation(module string, code int, message, command, boundary, risk, executeCommand, planCommand string, extraActions ...output.NextAction) error {
+func preRunParamError(module int, cmd *cobra.Command, message, detail string) error {
+	if err := initOutputFormat(); err != nil {
+		return err
+	}
+	applyStructuredOutputSilence(cmd)
+	return structuredParamError(module, cmd.CommandPath(), message, detail, nil, nil)
+}
+
+type pathOption struct {
+	flag  string
+	value *string
+}
+
+// Resolve explicit paths before a DBSU login shell can change the working directory.
+func resolveCallerPaths(paths ...pathOption) error {
+	for _, path := range paths {
+		if *path.value == "" || filepath.IsAbs(*path.value) {
+			continue
+		}
+		absolute, err := filepath.Abs(*path.value)
+		if err != nil {
+			return fmt.Errorf("resolve --%s from the caller's working directory: %w", path.flag, err)
+		}
+		*path.value = absolute
+	}
+	return nil
+}
+
+type statusCoder interface {
+	error
+	StatusCode() int
+}
+
+// matchedStatus accepts only failure codes from the command's own module.
+func matchedStatus[T statusCoder](err error, fallback int) (T, int) {
+	coded, ok := errors.AsType[T](err)
+	if ok {
+		code := coded.StatusCode()
+		category := code % 10000 / 100
+		if code/10000 == fallback/10000 && category >= 1 && category <= output.CAT_CONFIRM/100 {
+			return coded, code
+		}
+	}
+	return coded, 0
+}
+
+func statusCodeOf(err error, fallback int) int {
+	if _, code := matchedStatus[statusCoder](err, fallback); code != 0 {
+		return code
+	}
+	return fallback
+}
+
+func codedErrorResult[T statusCoder](err error, fallback int) *output.Result {
+	if err == nil {
+		return nil
+	}
+	if cause, code := matchedStatus[T](err, fallback); code != 0 {
+		return output.Fail(code, cause.Error())
+	}
+	return output.Fail(fallback, err.Error())
+}
+
+func wrapCodedError[T statusCoder](err error, prefix string, fallback int) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*utils.ExitCodeError](err); ok {
+		return err
+	}
+	if cause, code := matchedStatus[T](err, fallback); code != 0 {
+		return &utils.ExitCodeError{Code: output.ExitCode(code), Err: cause}
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+type structuredConfirmSpec struct {
+	Module         string
+	Code           int
+	Message        string
+	Command        string
+	Boundary       string
+	Risk           string
+	ExecuteCommand string
+	ExecuteReason  string
+	PlanCommand    string
+	PlanReason     string
+	ExtraActions   []output.NextAction
+}
+
+// requireStructuredConfirmation is the single fail-closed confirmation gate for
+// structured output mode.
+func requireStructuredConfirmation(spec structuredConfirmSpec) error {
 	detail := "structured output mode does not prompt interactively; rerun with --yes to execute"
-	actions := make([]output.NextAction, 0, 2+len(extraActions))
-	if strings.TrimSpace(executeCommand) == "" {
+	actions := make([]output.NextAction, 0, 2+len(spec.ExtraActions))
+	if strings.TrimSpace(spec.ExecuteCommand) == "" {
 		detail = "structured output mode does not prompt interactively; mutation arguments are intentionally omitted; rerun the original invocation with --yes to execute"
 		actions = append(actions, output.NextAction{
 			Reason: "rerun the original invocation with --yes", Required: true,
 		})
 	} else {
+		reason := spec.ExecuteReason
+		if reason == "" {
+			reason = "execute after explicit confirmation"
+		}
 		actions = append(actions, output.NextAction{
-			Command: executeCommand, Reason: "execute after explicit confirmation", Required: true,
+			Command: spec.ExecuteCommand, Reason: reason, Required: true,
 		})
 	}
-	if planCommand != "" { // not every gated command offers --plan (e.g. pg init)
-		actions = append(actions, output.NextAction{Command: planCommand, Reason: "preview the operation without executing", Required: false})
+	if spec.PlanCommand != "" {
+		reason := spec.PlanReason
+		if reason == "" {
+			reason = "preview the operation without executing"
+		}
+		actions = append(actions, output.NextAction{Command: spec.PlanCommand, Reason: reason, Required: false})
 		detail += " or --plan to preview"
 	}
-	actions = append(actions, extraActions...)
+	actions = append(actions, spec.ExtraActions...)
 	return structuredConfirmationError(
-		code,
-		message,
+		spec.Code,
+		spec.Message,
 		detail,
 		output.OperationMeta{
-			Module:       module,
-			Command:      command,
-			Boundary:     boundary,
-			Risk:         risk,
+			Module:       spec.Module,
+			Command:      spec.Command,
+			Boundary:     spec.Boundary,
+			Risk:         spec.Risk,
 			Confirmation: "required",
 			Executed:     false,
 			DryRun:       false,

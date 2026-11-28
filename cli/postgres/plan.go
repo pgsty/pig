@@ -330,7 +330,13 @@ func appendPgTargetCommandFlags(args []string, cfg *Config) []string {
 // BuildInitCommand preserves the selected target and initdb options when
 // suggesting a retry after explicit confirmation.
 func BuildInitCommand(cfg *Config, opts *InitOptions, includeYes bool) string {
+	if opts.hasPrivateArgs() {
+		return ""
+	}
 	args := appendPgTargetCommandFlags([]string{"pig", "pg", "init"}, cfg)
+	if cfg == nil || cfg.DbSU == "" {
+		args = append(args, "--dbsu", GetDbSU(cfg))
+	}
 	if opts == nil {
 		opts = &InitOptions{}
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"pig/cli/postgres"
+	"pig/internal/output"
 
 	"github.com/sirupsen/logrus"
 )
@@ -21,36 +22,41 @@ type BackupOptions struct {
 	Force bool   // Skip primary role check
 }
 
+func buildBackupArgs(opts *BackupOptions) []string {
+	if opts != nil && opts.Type != "" {
+		return []string{"--type=" + opts.Type}
+	}
+	return nil
+}
+
 // Backup creates a physical backup.
 // Backup can only run on the primary instance.
 // Note: pgBackRest automatically determines backup type if not specified:
 //   - If no full backup exists: performs full backup
 //   - Otherwise: performs incremental backup
 func Backup(cfg *Config, opts *BackupOptions) error {
+	if opts == nil {
+		return fmt.Errorf("backup options are required")
+	}
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return err
 	}
 
-	// Validate backup type
 	if opts.Type != "" && !validBackupTypes[opts.Type] {
 		return fmt.Errorf("invalid backup type: %s (use: full, diff, incr)", opts.Type)
 	}
 
-	// Check primary role (unless --force)
 	if !opts.Force {
-		if err := checkPrimaryRole(effCfg); err != nil {
-			return err
+		if failure := verifyPrimaryRole(effCfg); failure != nil {
+			if failure.detectErr {
+				logrus.Warnf("use --force to skip this check")
+			}
+			return failure.textErr
 		}
 	}
 
-	// Build command arguments
-	var args []string
-	if opts.Type != "" {
-		args = append(args, "--type="+opts.Type)
-	}
-
-	return RunPgBackRest(effCfg, "backup", args, true)
+	return RunPgBackRest(effCfg, "backup", buildBackupArgs(opts), true)
 }
 
 // backupRolePostgresConfig derives the postgres role-detection config from the
@@ -73,16 +79,29 @@ func backupRolePostgresConfig(cfg *Config) *postgres.Config {
 	return pgConfig
 }
 
-// checkPrimaryRole verifies the instance behind the stanza is primary
-func checkPrimaryRole(cfg *Config) error {
+type primaryRoleFailure struct {
+	code      int
+	message   string
+	detail    string
+	textErr   error
+	detectErr bool
+}
+
+// verifyPrimaryRole checks whether the stanza's PostgreSQL instance is primary,
+// returning unified diagnostics for both text and structured backup paths.
+func verifyPrimaryRole(cfg *Config) *primaryRoleFailure {
 	roleResult, err := postgres.DetectRole(backupRolePostgresConfig(cfg), &postgres.RoleOptions{
 		Verbose: false,
 	})
-
 	if err != nil {
-		logrus.Warnf("cannot detect PostgreSQL role: %v", err)
-		logrus.Warnf("use --force to skip this check")
-		return fmt.Errorf("cannot verify primary role: %w", err)
+		logrus.Warn("cannot detect PostgreSQL role")
+		return &primaryRoleFailure{
+			code:      output.CodePbBackupFailed,
+			message:   "Cannot verify primary role",
+			detail:    "Check the PostgreSQL instance or use --force to skip this check",
+			textErr:   fmt.Errorf("cannot verify primary role: %w", err),
+			detectErr: true,
+		}
 	}
 
 	switch roleResult.Role {
@@ -90,13 +109,28 @@ func checkPrimaryRole(cfg *Config) error {
 		logrus.Infof("confirmed running on primary instance (source: %s)", roleResult.Source)
 		return nil
 	case postgres.RoleReplica:
-		return fmt.Errorf("backup should run on primary instance, current is replica (source: %s)", roleResult.Source)
+		return &primaryRoleFailure{
+			code:    output.CodePbNotPrimary,
+			message: "Backup must run on primary instance",
+			detail:  "Current instance is replica (source: " + roleResult.Source + ")",
+			textErr: fmt.Errorf("backup should run on primary instance, current is replica (source: %s)", roleResult.Source),
+		}
 	default:
 		if !roleResult.Alive {
-			return fmt.Errorf("postgresql is not running, cannot perform backup")
+			return &primaryRoleFailure{
+				code:    output.CodePbPgNotRunning,
+				message: "PostgreSQL is not running",
+				detail:  "Start PostgreSQL before performing backup",
+				textErr: fmt.Errorf("postgresql is not running, cannot perform backup"),
+			}
 		}
 		logrus.Warnf("cannot determine instance role (source: %s)", roleResult.Source)
-		return fmt.Errorf("cannot confirm primary role, use --force to override")
+		return &primaryRoleFailure{
+			code:    output.CodePbBackupFailed,
+			message: "Cannot confirm primary role",
+			detail:  "Use --force to override",
+			textErr: fmt.Errorf("cannot confirm primary role, use --force to override"),
+		}
 	}
 }
 
@@ -108,6 +142,9 @@ type ExpireOptions struct {
 
 // Expire cleans up expired backups according to retention policy.
 func Expire(cfg *Config, opts *ExpireOptions) error {
+	if opts == nil {
+		return fmt.Errorf("expire options are required")
+	}
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return err

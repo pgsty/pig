@@ -378,7 +378,7 @@ func TestValidateInitOptionsRejectsPolicyOverrides(t *testing.T) {
 		{
 			name: "extra encoding long option",
 			opts: &InitOptions{ExtraArgs: []string{"--encoding=LATIN1"}},
-			want: "--encoding=LATIN1",
+			want: "--encoding",
 		},
 		{
 			name: "extra encoding short option",
@@ -388,17 +388,27 @@ func TestValidateInitOptionsRejectsPolicyOverrides(t *testing.T) {
 		{
 			name: "extra locale provider option",
 			opts: &InitOptions{ExtraArgs: []string{"--locale-provider=icu"}},
-			want: "--locale-provider=icu",
+			want: "--locale-provider",
 		},
 		{
 			name: "extra lc option",
 			opts: &InitOptions{ExtraArgs: []string{"--lc-collate=C"}},
-			want: "--lc-collate=C",
+			want: "--lc-collate",
 		},
 		{
 			name: "extra checksum option",
 			opts: &InitOptions{ExtraArgs: []string{"--no-data-checksums"}},
 			want: "--no-data-checksums",
+		},
+		{
+			name: "abbreviated target override",
+			opts: &InitOptions{ExtraArgs: []string{"--pgdat=/elsewhere"}},
+			want: "--pgdat",
+		},
+		{
+			name: "bundled show mode",
+			opts: &InitOptions{ExtraArgs: []string{"-ds"}},
+			want: "-s",
 		},
 		{
 			name: "extra checksum short option",

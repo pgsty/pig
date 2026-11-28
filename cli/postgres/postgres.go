@@ -58,6 +58,16 @@ func ValidateIdentifier(s string) bool {
 	return utils.ValidateIdentifier(s)
 }
 
+// EscapeSQLString escapes single quotes in a string for SQL.
+// This is a convenience wrapper around utils.EscapeSQLString.
+func EscapeSQLString(value string) string {
+	return utils.EscapeSQLString(value)
+}
+
+func validPort(port int) bool {
+	return port >= 1 && port <= 65535
+}
+
 // ============================================================================
 // Configuration (set by cmd layer via flags)
 // ============================================================================

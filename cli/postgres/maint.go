@@ -117,6 +117,13 @@ func joinSQLParts(parts ...string) string {
 	return strings.Join(segments, " ")
 }
 
+func joinTableRef(schema, table string) string {
+	if schema != "" {
+		return schema + "." + table
+	}
+	return table
+}
+
 func buildMaintSQL(task *maintTask) string {
 	if task == nil {
 		return ""
@@ -124,11 +131,7 @@ func buildMaintSQL(task *maintTask) string {
 
 	baseCommand := joinSQLParts(task.command, task.options)
 	if task.table != "" {
-		table := task.table
-		if task.schema != "" {
-			table = task.schema + "." + task.table
-		}
-		return joinSQLParts(baseCommand, table)
+		return joinSQLParts(baseCommand, joinTableRef(task.schema, task.table))
 	}
 
 	if task.schema != "" {
@@ -139,11 +142,6 @@ END LOOP; END $$`, utils.EscapeSQLString(task.schema), utils.EscapeSQLString(bas
 	}
 
 	return baseCommand
-}
-
-// runMaintTask executes a maintenance task on a single database
-func runMaintTask(cfg *Config, dbname string, task *maintTask) error {
-	return maintRunPsqlMaintenance(cfg, dbname, buildMaintSQL(task))
 }
 
 // runMaintAllDatabases executes a maintenance task on all databases
@@ -201,13 +199,28 @@ func validateMaintOptions(dbname, schema, table string) error {
 // ValidateVacuumOptions validates options for VACUUM and VACUUM FREEZE, which
 // cannot run per-schema inside a PL/pgSQL DO block.
 func ValidateVacuumOptions(schema, table string) error {
-	if err := validateMaintOptions("", schema, table); err != nil {
+	return validateVacuumTarget("", schema, table)
+}
+
+func validateVacuumTarget(dbname, schema, table string) error {
+	if err := validateMaintOptions(dbname, schema, table); err != nil {
 		return err
 	}
 	if schema != "" && table == "" {
 		return fmt.Errorf("--schema requires --table; for a whole schema, use native vacuumdb --schema")
 	}
 	return nil
+}
+
+func runMaintenance(cfg *Config, dbname string, opts MaintOptions, task maintTask) error {
+	task.schema, task.table = opts.Schema, opts.Table
+	if opts.All {
+		return runMaintAllDatabases(cfg, &task)
+	}
+	if dbname == "" {
+		dbname = "postgres"
+	}
+	return maintRunPsqlMaintenance(cfg, dbname, buildMaintSQL(&task))
 }
 
 // ============================================================================
@@ -222,25 +235,14 @@ type VacuumOptions struct {
 
 // Vacuum runs VACUUM on database tables
 func Vacuum(cfg *Config, dbname string, opts *VacuumOptions) error {
-	// Get effective options
-	var schema, table string
-	var all, verbose, full bool
+	var maint MaintOptions
+	var full bool
 	if opts != nil {
-		schema, table = opts.Schema, opts.Table
-		all, verbose, full = opts.All, opts.Verbose, opts.Full
+		maint, full = opts.MaintOptions, opts.Full
 	}
 
-	// Validate identifiers
-	if err := ValidateMaintenanceDatabase(dbname); err != nil {
-		return err
-	}
-	if err := ValidateVacuumOptions(schema, table); err != nil {
-		return err
-	}
-
-	// Build VACUUM options
 	var vacOpts []string
-	if verbose {
+	if maint.Verbose {
 		vacOpts = append(vacOpts, "VERBOSE")
 	}
 	if full {
@@ -250,23 +252,10 @@ func Vacuum(cfg *Config, dbname string, opts *VacuumOptions) error {
 	if len(vacOpts) > 0 {
 		optStr = "(" + strings.Join(vacOpts, ", ") + ")"
 	}
-
-	task := &maintTask{
-		command:  "VACUUM",
-		options:  optStr,
-		taskName: "Vacuuming",
-		schema:   schema,
-		table:    table,
+	if err := validateVacuumTarget(dbname, maint.Schema, maint.Table); err != nil {
+		return err
 	}
-
-	if all {
-		return runMaintAllDatabases(cfg, task)
-	}
-
-	if dbname == "" {
-		dbname = "postgres"
-	}
-	return runMaintTask(cfg, dbname, task)
+	return runMaintenance(cfg, dbname, maint, maintTask{command: "VACUUM", options: optStr, taskName: "Vacuuming"})
 }
 
 // ============================================================================
@@ -275,40 +264,18 @@ func Vacuum(cfg *Config, dbname string, opts *VacuumOptions) error {
 
 // Analyze runs ANALYZE on database tables
 func Analyze(cfg *Config, dbname string, opts *MaintOptions) error {
-	// Get effective options
-	var schema, table string
-	var all, verbose bool
+	var maint MaintOptions
 	if opts != nil {
-		schema, table = opts.Schema, opts.Table
-		all, verbose = opts.All, opts.Verbose
+		maint = *opts
 	}
-
-	// Validate identifiers
-	if err := validateMaintOptions(dbname, schema, table); err != nil {
-		return err
-	}
-
 	optStr := ""
-	if verbose {
+	if maint.Verbose {
 		optStr = "(VERBOSE)"
 	}
-
-	task := &maintTask{
-		command:  "ANALYZE",
-		options:  optStr,
-		taskName: "Analyzing",
-		schema:   schema,
-		table:    table,
+	if err := validateMaintOptions(dbname, maint.Schema, maint.Table); err != nil {
+		return err
 	}
-
-	if all {
-		return runMaintAllDatabases(cfg, task)
-	}
-
-	if dbname == "" {
-		dbname = "postgres"
-	}
-	return runMaintTask(cfg, dbname, task)
+	return runMaintenance(cfg, dbname, maint, maintTask{command: "ANALYZE", options: optStr, taskName: "Analyzing"})
 }
 
 // ============================================================================
@@ -325,45 +292,18 @@ type FreezeOptions struct {
 
 // Freeze runs VACUUM FREEZE on database
 func Freeze(cfg *Config, dbname string, opts *FreezeOptions) error {
-	// Get effective options
-	var schema, table string
-	var all, verbose bool
+	var maint MaintOptions
 	if opts != nil {
-		schema, table = opts.Schema, opts.Table
-		all, verbose = opts.All, opts.Verbose
+		maint = MaintOptions(*opts)
 	}
-
-	// Validate identifiers
-	if err := ValidateMaintenanceDatabase(dbname); err != nil {
-		return err
-	}
-	if err := ValidateVacuumOptions(schema, table); err != nil {
-		return err
-	}
-
-	// Build VACUUM FREEZE options
 	vacOpts := []string{"FREEZE"}
-	if verbose {
+	if maint.Verbose {
 		vacOpts = append(vacOpts, "VERBOSE")
 	}
-	optStr := "(" + strings.Join(vacOpts, ", ") + ")"
-
-	task := &maintTask{
-		command:  "VACUUM",
-		options:  optStr,
-		taskName: "Freezing",
-		schema:   schema,
-		table:    table,
+	if err := validateVacuumTarget(dbname, maint.Schema, maint.Table); err != nil {
+		return err
 	}
-
-	if all {
-		return runMaintAllDatabases(cfg, task)
-	}
-
-	if dbname == "" {
-		dbname = "postgres"
-	}
-	return runMaintTask(cfg, dbname, task)
+	return runMaintenance(cfg, dbname, maint, maintTask{command: "VACUUM", options: "(" + strings.Join(vacOpts, ", ") + ")", taskName: "Freezing"})
 }
 
 // ============================================================================
@@ -427,11 +367,7 @@ func Repack(cfg *Config, dbname string, opts *RepackOptions) error {
 		cmdArgs = append(cmdArgs, "-d", dbname)
 
 		if table != "" {
-			t := table
-			if schema != "" {
-				t = schema + "." + table
-			}
-			cmdArgs = append(cmdArgs, "-t", t)
+			cmdArgs = append(cmdArgs, "-t", joinTableRef(schema, table))
 		} else if schema != "" {
 			cmdArgs = append(cmdArgs, "-c", schema)
 		}

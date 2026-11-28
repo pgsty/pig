@@ -6,7 +6,7 @@ pb info structured output result and DTO.
 package pgbackrest
 
 import (
-	"encoding/json"
+	"errors"
 	"strings"
 
 	"pig/internal/output"
@@ -16,32 +16,18 @@ import (
 // It collects pgBackRest backup information and returns it in a Result structure.
 // Returns nil-safe Result on all paths.
 func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
-	// Get effective config (validates config file exists, auto-detects stanza)
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return pbConfigErrorResult(err, output.CodePbInfoFailed, "Failed to get pgBackRest configuration")
 	}
 
-	// Build arguments for pgbackrest info --output=json
-	// Suppress console logs to keep JSON output clean.
-	args := []string{"--output=json", "--log-level-console=error"}
-	if opts != nil && opts.Set != "" {
-		args = append(args, "--set="+opts.Set)
+	set := ""
+	if opts != nil {
+		set = opts.Set
 	}
-
-	// Execute pgbackrest info and capture JSON output
-	jsonOutput, err := runPgBackRestStdout(effCfg, "info", args)
+	jsonOutput, infos, err := fetchInfoJSON(effCfg, set)
 	if err != nil {
-		errMsg := combineCommandError(jsonOutput, err)
-		return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").
-			WithDetail(errMsg)
-	}
-
-	// Parse JSON output
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(jsonOutput), &infos); err != nil {
-		return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").
-			WithDetail(err.Error())
+		return infoReadFailure(err)
 	}
 
 	// Handle empty result (no stanzas)
@@ -66,6 +52,13 @@ func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
 	}
 
 	return output.OK("pgBackRest backup info retrieved", data)
+}
+
+func infoReadFailure(err error) *output.Result {
+	if errors.Is(err, errInvalidInfoJSON) {
+		return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").WithDetail(err.Error())
+	}
+	return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").WithDetail(err.Error())
 }
 
 // containsAny checks if s contains any of the substrings. This is reserved

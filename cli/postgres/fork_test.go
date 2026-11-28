@@ -195,11 +195,17 @@ func TestNormalizeNumericInstanceNameUsesDataDashPath(t *testing.T) {
 }
 
 func TestNormalizeInstanceWithExplicitDestinationIsUnmanaged(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	n, err := NormalizeOptions(&Options{
 		Kind: KindInstance,
 		Instance: InstanceOptions{
-			Name:     "dev",
-			DestData: "/tmp/dev-fork",
+			Name:       "dev",
+			SourceData: "source",
+			DestData:   "dev-fork",
+			DestPort:   15432,
 		},
 	})
 	if err != nil {
@@ -208,8 +214,8 @@ func TestNormalizeInstanceWithExplicitDestinationIsUnmanaged(t *testing.T) {
 	if n.Instance.Managed {
 		t.Fatal("explicit destination should create an unmanaged fork")
 	}
-	if n.Instance.DestData != "/tmp/dev-fork" {
-		t.Fatalf("DestData = %q, want /tmp/dev-fork", n.Instance.DestData)
+	if n.Instance.SourceData != filepath.Join(cwd, "source") || n.Instance.DestData != filepath.Join(cwd, "dev-fork") {
+		t.Fatalf("relative fork paths resolved to %q and %q", n.Instance.SourceData, n.Instance.DestData)
 	}
 }
 
@@ -331,8 +337,9 @@ func TestBuildInstancePlan(t *testing.T) {
 	if plan == nil {
 		t.Fatal("BuildPlan returned nil")
 	}
-	if plan.Command != "pig pg fork init dev --plan" {
-		t.Errorf("Command = %q, want pig pg fork init dev --plan", plan.Command)
+	want := fmt.Sprintf("pig pg fork init dev -D /pg/data --src-port 5432 --dst-port %d --dbsu %s -t 60 --plan", opts.Instance.DestPort, opts.DbSU)
+	if plan.Command != want {
+		t.Errorf("Command = %q, want %q", plan.Command, want)
 	}
 	for _, want := range []string{
 		"Start PostgreSQL backup mode",
@@ -368,8 +375,9 @@ func TestBuildInstancePlanWithStartStartsFork(t *testing.T) {
 	}
 
 	plan := BuildPlan(opts, &State{CloneMode: CloneModeCOW, BackupMode: BackupModeHot})
-	if plan.Command != "pig pg fork init dev --start --plan" {
-		t.Errorf("Command = %q, want pig pg fork init dev --start --plan", plan.Command)
+	want := fmt.Sprintf("pig pg fork init dev -D /pg/data --src-port 5432 --dst-port %d --dbsu %s -t 60 --start --plan", opts.Instance.DestPort, opts.DbSU)
+	if plan.Command != want {
+		t.Errorf("Command = %q, want %q", plan.Command, want)
 	}
 	if !containsForkAction(plan.Actions, "Start forked PostgreSQL instance") {
 		t.Errorf("plan actions missing start step: %#v", plan.Actions)
@@ -413,7 +421,7 @@ func TestBuildCommandUsesUppercaseSourceAndLowercaseDestinationFlags(t *testing.
 		t.Fatalf("NormalizeOptions returned error: %v", err)
 	}
 
-	want := "pig pg fork init dev -D /pg/data2 --src-port 15431 --dst-data /tmp/dev-fork --dst-port 15433 --plan"
+	want := "pig pg fork init dev -D /pg/data2 --src-port 15431 --dst-data /tmp/dev-fork --dst-port 15433 --dbsu " + opts.DbSU + " -t 60 --plan"
 	if got := BuildCommand(opts); got != want {
 		t.Fatalf("BuildCommand() = %q, want %q", got, want)
 	}
@@ -849,11 +857,11 @@ func TestBuildForkInfoIncludesKeyFields(t *testing.T) {
 	if !info.Managed {
 		t.Error("BuildForkInfo should mark default forks as managed")
 	}
-	if info.Commands.Stop != "pig pg fork stop dev" {
-		t.Fatalf("Stop command = %q, want pig pg fork stop dev", info.Commands.Stop)
+	if info.Commands.Stop != "pig pg fork stop dev --dbsu "+opts.DbSU {
+		t.Fatalf("unexpected stop command %q", info.Commands.Stop)
 	}
-	if info.Commands.Remove != "pig pg fork rm dev --stop" {
-		t.Fatalf("Remove command = %q, want pig pg fork rm dev --stop", info.Commands.Remove)
+	if info.Commands.Remove != "pig pg fork rm dev --stop --dbsu "+opts.DbSU {
+		t.Fatalf("unexpected remove command %q", info.Commands.Remove)
 	}
 }
 
@@ -872,10 +880,10 @@ func TestBuildForkInfoMarksExplicitDestinationAsUnmanaged(t *testing.T) {
 	if info.Managed {
 		t.Fatal("explicit destination fork should be recorded as unmanaged")
 	}
-	if info.Commands.Stop != "pig pg fork stop --dst-data /tmp/dev-fork" {
+	if info.Commands.Stop != "pig pg fork stop --dst-data /tmp/dev-fork --dbsu "+opts.DbSU {
 		t.Fatalf("Stop command = %q, want unmanaged pig command", info.Commands.Stop)
 	}
-	if info.Commands.Remove != "pig pg fork rm --dst-data /tmp/dev-fork --stop" {
+	if info.Commands.Remove != "pig pg fork rm --dst-data /tmp/dev-fork --stop --dbsu "+opts.DbSU {
 		t.Fatalf("Remove command = %q, want unmanaged pig command", info.Commands.Remove)
 	}
 }
@@ -891,7 +899,7 @@ func TestInstanceResultUsesPigCleanupCommand(t *testing.T) {
 		t.Fatalf("NormalizeOptions returned error: %v", err)
 	}
 	result := instanceResult(opts, &State{BackupMode: BackupModeHot, CloneMode: CloneModeCOW}, 0)
-	if result.CleanupCommand != "pig pg fork rm dev --stop" {
+	if result.CleanupCommand != "pig pg fork rm dev --stop --dbsu "+opts.DbSU {
 		t.Fatalf("CleanupCommand = %q, want pig fork removal command", result.CleanupCommand)
 	}
 }
@@ -921,7 +929,7 @@ func TestForkExecutionSummaryIncludesPrecheckedTarget(t *testing.T) {
 		"Backup: hot backup",
 		"Copy: regular copy (ext4); may use full data directory space",
 		"Pig: ",
-		"Command: pig pg fork init dev --dst-data /tmp/dev-fork --dst-port 15440 --start",
+		"Command: pig pg fork init dev -D /pg/data --src-port 5432 --dst-data /tmp/dev-fork --dst-port 15440 --dbsu " + opts.DbSU + " -t 60 --start",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary missing %q:\n%s", want, summary)
@@ -1838,12 +1846,12 @@ func TestDetectCloneModeAsUsesDBSUForFilesystemProbes(t *testing.T) {
 }
 
 func TestXFSReflinkEnabledFallsBackToUsrSbin(t *testing.T) {
-	original := forkXFSInfoOutput
+	original := xfsInfoOutput
 	t.Cleanup(func() {
-		forkXFSInfoOutput = original
+		xfsInfoOutput = original
 	})
 	calls := []string{}
-	forkXFSInfoOutput = func(bin, mount string) ([]byte, error) {
+	xfsInfoOutput = func(bin, mount string) ([]byte, error) {
 		calls = append(calls, bin+" "+mount)
 		if bin == "xfs_info" {
 			return nil, exec.ErrNotFound

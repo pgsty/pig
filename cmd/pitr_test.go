@@ -234,6 +234,9 @@ func TestPITRStructuredExecutionRequiresExplicitYes(t *testing.T) {
 }
 
 func TestPITRStructuredConfirmationUsesNeutralBoundaryAndReplayableCommands(t *testing.T) {
+	t.Setenv("PIG_DBSU", "restoreowner")
+	caller := t.TempDir()
+	t.Chdir(caller)
 	origFormat := config.OutputFormat
 	origOpts := *pitrOpts
 	defer func() {
@@ -245,9 +248,9 @@ func TestPITRStructuredConfirmationUsesNeutralBoundaryAndReplayableCommands(t *t
 	*pitrOpts = pitr.Options{
 		Default:    true,
 		NoRestart:  true,
-		DataDir:    "/data/side restore",
+		DataDir:    "side restore",
 		Stanza:     "pg-prod",
-		ConfigPath: "/etc/pg backrest/custom.conf",
+		ConfigPath: "pg backrest.conf",
 		Yes:        false,
 	}
 
@@ -268,13 +271,15 @@ func TestPITRStructuredConfirmationUsesNeutralBoundaryAndReplayableCommands(t *t
 	if got := asString(operation["boundary"]); got != "pitr:restore" {
 		t.Fatalf("confirmation boundary = %q, want pitr:restore payload=%v", got, payload)
 	}
-	if !resultDataHasNextAction(payload, "pig pitr -d --no-restart -s pg-prod -c '/etc/pg backrest/custom.conf' -D '/data/side restore' --yes") {
+	cfgPath := utils.ShellQuote(filepath.Join(caller, "pg backrest.conf"))
+	dataPath := utils.ShellQuote(filepath.Join(caller, "side restore"))
+	if !resultDataHasNextAction(payload, "pig pitr -d --no-restart -s pg-prod -c "+cfgPath+" -U restoreowner -D "+dataPath+" --yes") {
 		t.Fatalf("confirmation next actions should include replayable --yes command, got %v", payload)
 	}
 	if !resultDataHasNextAction(payload, "--plan") {
 		t.Fatalf("confirmation next actions should include replayable --plan command, got %v", payload)
 	}
-	if !resultDataHasNextAction(payload, "pig pb restore --stanza pg-prod --config '/etc/pg backrest/custom.conf' --dbsu postgres --default --data '/data/side restore' --plan") {
+	if !resultDataHasNextAction(payload, "pig pb restore --stanza pg-prod --config "+cfgPath+" --dbsu restoreowner --default --data "+dataPath+" --plan") {
 		t.Fatalf("confirmation next actions should include replayable primitive restore plan, got %v", payload)
 	}
 }
@@ -395,19 +400,6 @@ func TestPITRTextRuntimeErrorSilencesUsageAfterValidation(t *testing.T) {
 	}
 	if !pitrCmd.SilenceErrors {
 		t.Fatal("missing target should silence Cobra error after printing help")
-	}
-}
-
-func TestPITRStructuredModeDoesNotAutoConfirm(t *testing.T) {
-	opts := &pitr.Options{Default: true}
-
-	preparePITRStructuredOptions(opts)
-
-	if opts.Yes {
-		t.Fatal("structured PITR should not imply destructive confirmation")
-	}
-	if !opts.Quiet {
-		t.Fatal("structured PITR should suppress human progress logs")
 	}
 }
 

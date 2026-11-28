@@ -1797,32 +1797,23 @@ func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 	}
 }
 
-func TestWithQuietStderrSuppressesHumanOutput(t *testing.T) {
-	oldStderr := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
+func TestQuietRestorePreservesOtherDiagnostics(t *testing.T) {
+	old := pitrRestore
+	t.Cleanup(func() { pitrRestore = old })
+	pitrRestore = func(_ *pgbackrest.Config, opts *pgbackrest.RestoreOptions) error {
+		if !opts.Quiet {
+			t.Fatal("native restore must also be quiet")
+		}
+		fmt.Fprint(os.Stderr, "independent diagnostic")
+		return nil
 	}
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
-
-	result := withQuietStderr(func() *output.Result {
-		fmt.Fprint(os.Stderr, "human progress")
-		return output.OK("ok", nil)
+	got := capturePITRStderr(t, func() {
+		if err := executeRestore(&SystemState{DataDir: "/pg/data"}, &Options{Default: true, Quiet: true}); err != nil {
+			t.Fatal(err)
+		}
 	})
-
-	if err := w.Close(); err != nil {
-		t.Fatalf("failed to close stderr pipe: %v", err)
-	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("failed to read stderr pipe: %v", err)
-	}
-	if len(data) != 0 {
-		t.Fatalf("quiet stderr should suppress human output, got %q", string(data))
-	}
-	if result == nil || !result.Success {
-		t.Fatalf("quiet stderr should return wrapped result, got %+v", result)
+	if got != "independent diagnostic" {
+		t.Fatalf("stderr = %q", got)
 	}
 }
 
@@ -2078,6 +2069,7 @@ func TestSideRestoreShutdownGuidanceLogsPointToSideDir(t *testing.T) {
 }
 
 func TestBuildPlanNextActionsDoNotIncludePostRestoreRunbook(t *testing.T) {
+	t.Setenv("PIG_DBSU", "postgres")
 	state := &SystemState{
 		PatroniActive:  true,
 		DataDir:        "/var/lib/pgsql/18/data",
@@ -2096,7 +2088,7 @@ func TestBuildPlanNextActionsDoNotIncludePostRestoreRunbook(t *testing.T) {
 	})
 	cmds := joinPITRActionCommands(actions)
 	wantExec := "pig pitr -t " + pgbackrest.QuoteShellArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")) +
-		" --no-restart -D /var/lib/pgsql/18/data --yes"
+		" --no-restart -U postgres -D /var/lib/pgsql/18/data --yes"
 	for _, want := range []string{
 		wantExec,
 		"pig pb info -s pg-prod -c '/etc/pg backrest/custom.conf' -r 2 -U postgres",
@@ -2133,6 +2125,7 @@ func TestExecuteResultAttachesPostRestoreNextActionsToEnvelope(t *testing.T) {
 }
 
 func TestPITRFailureResultRestoreFailureSurfacesPatroniStoppedGuidance(t *testing.T) {
+	t.Setenv("PIG_DBSU", "postgres")
 	result := pitrFailureResult(
 		&PITRError{Code: output.CodePITRRestoreFailed, Err: errors.New("restore failed")},
 		&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data", PBConfig: &pgbackrest.Config{Stanza: "pg-prod"}},
@@ -2147,7 +2140,7 @@ func TestPITRFailureResultRestoreFailureSurfacesPatroniStoppedGuidance(t *testin
 	if !strings.Contains(result.Detail, "Patroni remains stopped") || !strings.Contains(result.Detail, "partially restored") {
 		t.Fatalf("restore failure detail should explain stopped Patroni and dirty PGDATA, got %q", result.Detail)
 	}
-	for _, want := range []string{"systemctl status patroni", "pig pb log show", "pig pitr -d --yes"} {
+	for _, want := range []string{"systemctl status patroni", "pig pb log show", "pig pitr -d -U postgres --yes"} {
 		if !containsNextAction(result.NextActions, want) {
 			t.Fatalf("restore failure next_actions missing %q: %+v", want, result.NextActions)
 		}
@@ -2155,6 +2148,7 @@ func TestPITRFailureResultRestoreFailureSurfacesPatroniStoppedGuidance(t *testin
 }
 
 func TestPITRFailureResultStartFailureAttachesLogAction(t *testing.T) {
+	t.Setenv("PIG_DBSU", "postgres")
 	result := pitrFailureResult(
 		&PITRError{Code: output.CodePITRStartFailed, Err: errors.New("start failed")},
 		&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data", PBConfig: &pgbackrest.Config{Stanza: "pg-prod"}},
@@ -2169,7 +2163,7 @@ func TestPITRFailureResultStartFailureAttachesLogAction(t *testing.T) {
 	if !strings.Contains(result.Detail, "PostgreSQL failed to start") || !strings.Contains(result.Detail, "Patroni remains stopped") {
 		t.Fatalf("start failure detail should explain stopped Patroni and start failure, got %q", result.Detail)
 	}
-	for _, want := range []string{"systemctl status patroni", "pig pg log show", "pig pitr -d --yes"} {
+	for _, want := range []string{"systemctl status patroni", "pig pg log show", "pig pitr -d -U postgres --yes"} {
 		if !containsNextAction(result.NextActions, want) {
 			t.Fatalf("start failure next_actions missing %q: %+v", want, result.NextActions)
 		}

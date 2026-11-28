@@ -41,6 +41,7 @@ func TestIsStanzaExistsMessage(t *testing.T) {
 		{"stanza 'pg-meta' already exists", true},
 		{"stanza data already exists", true},
 		{"Stanza Exists", true},
+		{"stanza does not exist", false},
 		{"stanza created successfully", false},
 		{"something else entirely", false},
 		{"", false},

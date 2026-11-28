@@ -155,16 +155,20 @@ func TestBuildExpirePlanEmbedsDryRunOutput(t *testing.T) {
 	var gotStanza string
 	expireDryRun = func(cfg *Config, opts *ExpireOptions) (string, error) {
 		gotStanza = cfg.Stanza
-		return "INFO: expire full backup set 20240101-120000F\n", nil
+		return "INFO: command begin: private-config-value\nWARN: cannot expire full backup 19990101-000000F\nINFO: [DRY-RUN] repo1: expire full backup set 20240101-120000F\nINFO: repo1: 18-1 remove archive, start = 000000010000000000000001, stop = 00000001000000000000000A\n", nil
 	}
 
 	cfg := &Config{ConfigPath: writeTestConfig(t, singleStanzaConf)}
 	plan := BuildExpirePlan(cfg, &ExpireOptions{})
+	if plan.Confirmation != "recommended" || strings.Contains(plan.NextActions[0].Command, "--yes") {
+		t.Fatalf("unexpected policy confirmation: %s, %s", plan.Confirmation, plan.NextActions[0].Command)
+	}
 
 	if gotStanza != "pg-meta" {
 		t.Errorf("dry-run should run against the resolved stanza, got %q", gotStanza)
 	}
-	if !strings.Contains(plan.DryRunOutput, "20240101-120000F") {
+	wantPreview := "repo1: expire full backup set 20240101-120000F\nrepo1: 18-1 remove archive, start = 000000010000000000000001, stop = 00000001000000000000000A"
+	if plan.DryRunOutput != wantPreview {
 		t.Errorf("plan.DryRunOutput missing dry-run detail: %q", plan.DryRunOutput)
 	}
 	found := false
@@ -189,6 +193,9 @@ func TestBuildExpirePlanDryRunUnavailable(t *testing.T) {
 
 	cfg := &Config{ConfigPath: writeTestConfig(t, singleStanzaConf)}
 	plan := BuildExpirePlan(cfg, &ExpireOptions{Set: "20250101-120000F"})
+	if plan.Confirmation != "required" || !strings.Contains(plan.NextActions[0].Command, "--yes") {
+		t.Fatalf("unexpected set confirmation: %s, %s", plan.Confirmation, plan.NextActions[0].Command)
+	}
 
 	if plan.DryRunOutput != "" {
 		t.Errorf("DryRunOutput should be empty on dry-run failure, got %q", plan.DryRunOutput)
@@ -424,12 +431,12 @@ func TestQuoteArgShellSafety(t *testing.T) {
 		{"`cmd`", "'`cmd`'"},
 		{"a b", "'a b'"},
 		{"a;b", "'a;b'"},
-		{"it's", `'it'\''s'`},
+		{"it's", `'it'"'"'s'`},
 		{"", "''"},
 	}
 	for _, tt := range tests {
-		if got := quoteArg(tt.in); got != tt.want {
-			t.Errorf("quoteArg(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := QuoteShellArg(tt.in); got != tt.want {
+			t.Errorf("QuoteShellArg(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
@@ -640,5 +647,33 @@ func TestBackupRolePostgresConfigDerivesFromStanza(t *testing.T) {
 
 	if fallback := backupRolePostgresConfig(nil); fallback == nil || fallback.PgData == "" {
 		t.Errorf("nil config must fall back to postgres defaults, got %+v", fallback)
+	}
+}
+
+func TestInvalidRestorePlanHasNoReplay(t *testing.T) {
+	plan := BuildRestorePlan(nil, &RestoreOptions{Default: true, Immediate: true})
+	if len(plan.NextActions) != 0 || len(plan.Preconditions) != 1 || plan.Preconditions[0].Status != "blocked" {
+		t.Fatalf("invalid restore produced an executable plan: %+v", plan)
+	}
+}
+
+func TestStructuredNativeFailureWithholdsChildOutput(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pgbackrest"), []byte("#!/bin/sh\necho private-config-value\necho 'permission denied: private-config-value' >&2\nexit 42\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := &Config{ConfigPath: writeTestConfig(t, singleStanzaConf), DbSU: withCurrentUserAsPgBackRestDBSU(t)}
+	for _, tc := range []struct {
+		result *output.Result
+		code   int
+	}{
+		{UpgradeResult(cfg, &UpgradeOptions{}), output.CodePbPermissionDenied},
+		{InfoResult(cfg, nil), output.CodePbInfoFailed},
+	} {
+		r := tc.result
+		if r.Success || r.Code != tc.code || strings.Contains(r.Message+r.Detail, "private-config-value") || !strings.Contains(r.Detail, "42") {
+			t.Fatalf("unexpected native failure: %+v", r)
+		}
 	}
 }

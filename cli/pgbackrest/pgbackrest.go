@@ -165,6 +165,9 @@ func readConfigFile(configPath, dbsu string) (string, error) {
 // GetEffectiveConfig returns merged config with defaults and auto-detection.
 // Priority: explicit flags > auto-detected values > defaults
 func GetEffectiveConfig(cfg *Config) (*Config, error) {
+	if cfg == nil {
+		return nil, errors.New("pgBackRest configuration is required")
+	}
 	result := &Config{
 		ConfigPath: cfg.ConfigPath,
 		Stanza:     cfg.Stanza,
@@ -238,11 +241,24 @@ func RequireExplicitStanza(cfg *Config) ([]string, error) {
 		len(stanzas), strings.Join(stanzas, ", "))
 }
 
+var errPgBackRestMissing = errors.New("pgbackrest not found (install with: pig ext add pgbackrest)")
+
+// commandFailure keeps native output, which can contain credentials, out of PIG results.
+func commandFailure(command string, err error) error {
+	if errors.Is(err, errPgBackRestMissing) {
+		return errPgBackRestMissing
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return fmt.Errorf("pgbackrest %s: %w", command, exit)
+	}
+	return fmt.Errorf("could not run pgbackrest %s", command)
+}
+
 // buildPgBackRestArgs builds the argument list for pgbackrest command.
 func buildPgBackRestArgs(cfg *Config, command string, extraArgs []string) ([]string, error) {
 	bin, err := exec.LookPath("pgbackrest")
 	if err != nil {
-		return nil, fmt.Errorf("pgbackrest not found (install with: pig ext add pgbackrest)")
+		return nil, errPgBackRestMissing
 	}
 
 	args := []string{bin}

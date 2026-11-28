@@ -80,13 +80,7 @@ not filter records out. --pkg lists leading package records.`,
 		if err != nil {
 			return handleExtProbeError(err)
 		}
-		query := ""
-		if len(args) == 1 {
-			query = args[0]
-		}
-
-		result := ext.ListExtensions(query, pgVer)
-		return handleAuxResult(result)
+		return handleAuxResult(ext.ListExtensions(firstArg(args), pgVer))
 	},
 }
 
@@ -410,24 +404,24 @@ func probePostgresMajorVersion(opts pgMajorProbeOptions) (int, error) {
 }
 
 func (e *extProbeError) Error() string {
-	if e.Err != nil {
+	if e != nil && e.Err != nil {
 		return e.Err.Error()
 	}
 	return "failed to probe PostgreSQL"
 }
 
 func (e *extProbeError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Err
 }
 
-func extProbeErrorCode(err error) int {
-	if err == nil {
+func (e *extProbeError) StatusCode() int {
+	if e == nil {
 		return 0
 	}
-	if pe, ok := err.(*extProbeError); ok {
-		return pe.Code
-	}
-	return output.CodeExtensionInvalidArgs
+	return e.Code
 }
 
 // Fixed kernel aliases can be used with the implicit PostgreSQL default. An
@@ -479,23 +473,15 @@ func init() {
 	extUpdateCmd.Flags().BoolVarP(&extUpdateMirror, "mirror", "m", false, "prefer mirror (pigsty.cc) as primary source")
 	extImportCmd.Flags().StringVarP(&extRepoDir, "repo", "d", "/www/pigsty", "specify repo dir")
 
-	extCmd.AddCommand(extAddCmd)
-	extCmd.AddCommand(extRmCmd)
-	extCmd.AddCommand(extListCmd)
-	extCmd.AddCommand(extInfoCmd)
-	extCmd.AddCommand(extScanCmd)
-	extCmd.AddCommand(extUpdateCmd)
-	extCmd.AddCommand(extStatusCmd)
-	extCmd.AddCommand(extImportCmd)
-	extCmd.AddCommand(extLinkCmd)
-	extCmd.AddCommand(extReloadCmd)
-	extCmd.AddCommand(extAvailCmd)
+	extCmd.AddCommand(
+		extAddCmd, extRmCmd, extListCmd, extInfoCmd, extScanCmd,
+		extUpdateCmd, extStatusCmd, extImportCmd, extLinkCmd, extReloadCmd, extAvailCmd,
+	)
 }
 
 func handleExtProbeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	code := extProbeErrorCode(err)
-	return handleAuxResult(output.Fail(code, err.Error()))
+	return handleAuxResult(codedErrorResult[*extProbeError](err, output.CodeExtensionInvalidArgs))
 }

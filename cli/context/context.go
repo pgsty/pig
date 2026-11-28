@@ -267,62 +267,59 @@ func (h *HostInfo) text() string {
 	return sb.String()
 }
 
+func writeStatusHeader(sb *strings.Builder, name string, available, active bool, activeText, inactiveText, inactiveColor string) bool {
+	sb.WriteString("\n")
+	if !available {
+		fmt.Fprintf(sb, "%s: %s Not Available\n", name, colorizeStatus("○", colorGray))
+		return false
+	}
+	icon, text, color := "○", inactiveText, inactiveColor
+	if active {
+		icon, text, color = "●", activeText, utils.ColorGreen
+	}
+	fmt.Fprintf(sb, "%s: %s %s\n", name, colorizeStatus(icon, color), text)
+	return true
+}
+
 // text returns formatted text for PostgresContext
 func (p *PostgresContext) text() string {
 	if p == nil {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("\n")
-	if !p.Available {
-		sb.WriteString(fmt.Sprintf("PostgreSQL: %s Not Available\n", colorizeStatus("○", colorGray)))
+	if !writeStatusHeader(&sb, "PostgreSQL", p.Available, p.Running, "Running", "Stopped", utils.ColorRed) {
 		return sb.String()
 	}
 
-	statusIcon := "○"
-	statusText := "Stopped"
-	statusColor := utils.ColorRed
 	if p.Running {
-		statusIcon = "●"
-		statusText = "Running"
-		statusColor = utils.ColorGreen
-	}
-	sb.WriteString(fmt.Sprintf("PostgreSQL: %s %s\n", colorizeStatus(statusIcon, statusColor), statusText))
-
-	if p.Running {
-		// Version info with VersionNum
-		versionStr := ""
-		if p.VersionString != "" {
-			versionStr = p.VersionString
-		} else if p.Version > 0 {
+		versionStr := p.VersionString
+		if versionStr == "" && p.Version > 0 {
 			versionStr = fmt.Sprintf("%d", p.Version)
 		}
 		if p.VersionNum > 0 {
 			versionStr = fmt.Sprintf("%s (%d)", versionStr, p.VersionNum)
 		}
 		if versionStr != "" || p.Port > 0 || p.PID > 0 {
-			sb.WriteString(fmt.Sprintf("  Version: %s  Port: %d  PID: %d\n", versionStr, p.Port, p.PID))
+			fmt.Fprintf(&sb, "  Version: %s  Port: %d  PID: %d\n", versionStr, p.Port, p.PID)
 		}
 		if p.DataDir != "" {
-			sb.WriteString(fmt.Sprintf("  Data Dir: %s\n", p.DataDir))
+			fmt.Fprintf(&sb, "  Data Dir: %s\n", p.DataDir)
 		}
-		roleInfo := ""
+		roleInfo, uptimeInfo := "", ""
 		if p.Role != "" {
 			roleInfo = fmt.Sprintf("Role: %s", p.Role)
 		}
-		uptimeInfo := ""
 		if p.UptimeSeconds > 0 {
 			uptimeInfo = fmt.Sprintf("Uptime: %s", formatDuration(p.UptimeSeconds))
 		}
 		if roleInfo != "" || uptimeInfo != "" {
-			sb.WriteString(fmt.Sprintf("  %s  %s\n", roleInfo, uptimeInfo))
+			fmt.Fprintf(&sb, "  %s  %s\n", roleInfo, uptimeInfo)
 		}
-		// Connection info
 		if p.MaxConnections > 0 {
-			sb.WriteString(fmt.Sprintf("  Connections: %d/%d\n", p.Connections, p.MaxConnections))
+			fmt.Fprintf(&sb, "  Connections: %d/%d\n", p.Connections, p.MaxConnections)
 		}
 	} else if p.DataDir != "" {
-		sb.WriteString(fmt.Sprintf("  Data Dir: %s\n", p.DataDir))
+		fmt.Fprintf(&sb, "  Data Dir: %s\n", p.DataDir)
 	}
 	return sb.String()
 }
@@ -333,39 +330,25 @@ func (p *PatroniContext) text() string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("\n")
-	if !p.Available {
-		sb.WriteString(fmt.Sprintf("Patroni: %s Not Available\n", colorizeStatus("○", colorGray)))
+	if !writeStatusHeader(&sb, "Patroni", p.Available, p.Running, "Running", "Stopped", utils.ColorRed) {
 		return sb.String()
 	}
 
-	statusIcon := "○"
-	statusText := "Stopped"
-	statusColor := utils.ColorRed
-	if p.Running {
-		statusIcon = "●"
-		statusText = "Running"
-		statusColor = utils.ColorGreen
-	}
-	sb.WriteString(fmt.Sprintf("Patroni: %s %s\n", colorizeStatus(statusIcon, statusColor), statusText))
-
 	if p.Cluster != "" || p.Role != "" {
-		sb.WriteString(fmt.Sprintf("  Cluster: %s  Role: %s\n", p.Cluster, p.Role))
+		fmt.Fprintf(&sb, "  Cluster: %s  Role: %s\n", p.Cluster, p.Role)
 	}
 	if p.State != "" && p.State != "running" {
-		sb.WriteString(fmt.Sprintf("  State: %s\n", p.State))
+		fmt.Fprintf(&sb, "  State: %s\n", p.State)
 	}
-	// Display timeline and lag for running instances
 	if p.Running && (p.Timeline > 0 || p.Lag != "") {
-		tlStr := "-"
+		tlStr, lagStr := "-", "-"
 		if p.Timeline > 0 {
 			tlStr = fmt.Sprintf("%d", p.Timeline)
 		}
-		lagStr := "-"
 		if p.Lag != "" {
 			lagStr = p.Lag
 		}
-		sb.WriteString(fmt.Sprintf("  Timeline: %s  Lag: %s\n", tlStr, lagStr))
+		fmt.Fprintf(&sb, "  Timeline: %s  Lag: %s\n", tlStr, lagStr)
 	}
 	return sb.String()
 }
@@ -376,34 +359,19 @@ func (p *PgBackRestContext) text() string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("\n")
-	if !p.Available {
-		sb.WriteString(fmt.Sprintf("pgBackRest: %s Not Available\n", colorizeStatus("○", colorGray)))
+	if !writeStatusHeader(&sb, "pgBackRest", p.Available, p.Configured, "Configured", "Not Configured", utils.ColorYellow) {
 		return sb.String()
 	}
 
-	statusIcon := "○"
-	statusText := "Not Configured"
-	statusColor := utils.ColorYellow
-	if p.Configured {
-		statusIcon = "●"
-		statusText = "Configured"
-		statusColor = utils.ColorGreen
-	}
-	sb.WriteString(fmt.Sprintf("pgBackRest: %s %s\n", colorizeStatus(statusIcon, statusColor), statusText))
-
 	if p.Stanza != "" {
-		sb.WriteString(fmt.Sprintf("  Stanza: %s  Backups: %d\n", p.Stanza, p.BackupCount))
+		fmt.Fprintf(&sb, "  Stanza: %s  Backups: %d\n", p.Stanza, p.BackupCount)
 	}
 	if p.LastBackup != "" {
 		lastInfo := p.LastBackup
 		if p.LastBackupTime > 0 {
-			// Format time as human-friendly relative time
-			lastTime := time.Unix(p.LastBackupTime, 0)
-			ago := formatTimeAgo(lastTime)
-			lastInfo = fmt.Sprintf("%s (%s)", p.LastBackup, ago)
+			lastInfo = fmt.Sprintf("%s (%s)", p.LastBackup, formatTimeAgo(time.Unix(p.LastBackupTime, 0)))
 		}
-		sb.WriteString(fmt.Sprintf("  Last: %s\n", lastInfo))
+		fmt.Fprintf(&sb, "  Last: %s\n", lastInfo)
 	}
 	return sb.String()
 }
@@ -486,26 +454,10 @@ func formatDuration(seconds int64) string {
 }
 
 func colorizeStatus(text, color string) string {
-	if !isColorEnabled() || color == "" {
+	if !output.IsColorEnabled() || color == "" {
 		return text
 	}
 	return color + text + utils.ColorReset
-}
-
-// isColorEnabled checks if terminal color output should be enabled.
-// Returns false if NO_COLOR is set, TERM=dumb, or stdout is not a TTY.
-func isColorEnabled() bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
-	if os.Getenv("TERM") == "dumb" {
-		return false
-	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
 // ContextResultWithModules creates a structured result for pig context command with module filtering.
@@ -570,27 +522,21 @@ func collectHostInfo() *HostInfo {
 func collectPostgresContext() *PostgresContext {
 	ctx := &PostgresContext{Available: false}
 
-	// Use the postgres.StatusResult to get status information
 	cfg := &postgres.Config{}
 	result := postgres.StatusResult(cfg)
 	if result == nil {
 		logrus.Debug("postgres.StatusResult returned nil")
 		return ctx
 	}
-
-	// Check if we got data back
 	if result.Data == nil {
 		logrus.Debug("postgres.StatusResult data is nil")
 		return ctx
 	}
-
 	statusData, ok := result.Data.(*postgres.PgStatusResultData)
 	if !ok {
 		logrus.Debugf("unexpected data type from postgres.StatusResult: %T", result.Data)
 		return ctx
 	}
-
-	// If data directory is not found, treat PostgreSQL as not installed
 	if result.Code == output.CodePgStatusDataDirNotFound {
 		logrus.Debugf("postgres data directory not found: %s", statusData.DataDir)
 		return ctx

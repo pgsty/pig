@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"pig/cli/ext"
 	"pig/cli/postgres"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
+	"strconv"
 	"strings"
 	"time"
 
@@ -185,7 +185,7 @@ var pgInitCmd = &cobra.Command{
 				"pig postgres init",
 				"invalid pg init parameters",
 				"--data-checksum and --no-data-checksums cannot be used together",
-				args,
+				nil,
 				map[string]interface{}{
 					"data_checksum":     pgInitChecksum,
 					"no_data_checksums": pgInitNoChecks,
@@ -198,6 +198,7 @@ var pgInitCmd = &cobra.Command{
 			Checksum:        pgInitChecksum,
 			NoDataChecksums: pgInitNoChecks,
 			Force:           pgInitForce,
+			Yes:             pgInitYes,
 			ExtraArgs:       args,
 		}
 		if err := postgres.ValidateInitOptions(opts); err != nil {
@@ -206,43 +207,41 @@ var pgInitCmd = &cobra.Command{
 				"pig postgres init",
 				"invalid pg init parameters",
 				err.Error(),
-				args,
+				nil,
 				map[string]interface{}{
-					"encoding":          pgInitEncoding,
-					"locale":            pgInitLocale,
 					"data_checksum":     pgInitChecksum,
 					"no_data_checksums": pgInitNoChecks,
 				},
 			)
 		}
 
-		// The T2 gate fires only when --force would actually destroy something:
-		// an initialized data directory (B21). Wiping nothing needs no consent.
-		destructive := pgInitForce && pgInitTargetInitialized(pgConfig)
-
-		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
-			if destructive && !pgInitYes {
-				return requireStructuredConfirmation("pg",
-					output.CodePgConfirmationRequired,
-					"pg init --force requires explicit confirmation",
-					"init", "pg:local-instance", "high",
-					postgres.BuildInitCommand(pgConfig, opts, true),
-					"", // pg init has no --plan
-				)
-			}
 			result := postgres.InitResult(pgConfig, opts)
+			if result.Code == output.CodePgConfirmationRequired {
+				return requireStructuredConfirmation(structuredConfirmSpec{
+					Module:         "pg",
+					Code:           output.CodePgConfirmationRequired,
+					Message:        "pg init --force requires explicit confirmation",
+					Command:        "init",
+					Boundary:       "pg:local-instance",
+					Risk:           "high",
+					ExecuteCommand: postgres.BuildInitCommand(pgConfig, opts, true),
+				})
+			}
 			return handleAuxResult(result)
 		}
 
-		if destructive {
-			if err := requireTextHighRiskConfirmation(pgInitYes,
-				fmt.Sprintf("This will overwrite the initialized PostgreSQL data directory %s", postgres.GetPgData(pgConfig)),
-				"pg init --force",
-			); err != nil {
-				return err
-			}
+		err := pgInitCommandExec(pgConfig, opts)
+		if !errors.Is(err, postgres.ErrInitConfirmationRequired) {
+			return err
 		}
+		if err := requireTextHighRiskConfirmation(false,
+			fmt.Sprintf("This will overwrite the initialized PostgreSQL data directory %s", postgres.GetPgData(pgConfig)),
+			"pg init --force",
+		); err != nil {
+			return err
+		}
+		opts.Yes = true
 		return pgInitCommandExec(pgConfig, opts)
 	},
 }
@@ -279,14 +278,9 @@ var pgStartCmd = &cobra.Command{
 			NoWait:  pgStartNoWait,
 			Options: pgStartOptions,
 		}
-
-		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
-			result := postgres.StartResult(pgConfig, opts)
-			return handleAuxResult(result)
+			return handleAuxResult(postgres.StartResult(pgConfig, opts))
 		}
-
-		// Text mode: preserve existing behavior
 		return postgres.Start(pgConfig, opts)
 	},
 }
@@ -317,20 +311,12 @@ var pgStopCmd = &cobra.Command{
 			Timeout: pgStopTimeout,
 			NoWait:  pgStopNoWait,
 		}
-
-		// Plan mode: show plan without executing
 		if pgStopPlan {
-			plan := postgres.BuildStopPlan(pgConfig, opts)
-			return handlePlanOutput(plan)
+			return handlePlanOutput(postgres.BuildStopPlan(pgConfig, opts))
 		}
-
-		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
-			result := postgres.StopResult(pgConfig, opts)
-			return handleAuxResult(result)
+			return handleAuxResult(postgres.StopResult(pgConfig, opts))
 		}
-
-		// Text mode: preserve existing behavior
 		return postgres.Stop(pgConfig, opts)
 	},
 }
@@ -362,20 +348,12 @@ var pgRestartCmd = &cobra.Command{
 			NoWait:  pgRestartNoWait,
 			Options: pgRestartOptions,
 		}
-
-		// Plan mode: show plan without executing
 		if pgRestartPlan {
-			plan := postgres.BuildRestartPlan(pgConfig, opts)
-			return handlePlanOutput(plan)
+			return handlePlanOutput(postgres.BuildRestartPlan(pgConfig, opts))
 		}
-
-		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
-			result := postgres.RestartResult(pgConfig, opts)
-			return handleAuxResult(result)
+			return handleAuxResult(postgres.RestartResult(pgConfig, opts))
 		}
-
-		// Text mode: preserve existing behavior
 		return postgres.Restart(pgConfig, opts)
 	},
 }
@@ -394,13 +372,9 @@ var pgReloadCmd = &cobra.Command{
   pig pg reload -D /data/pg18      # specify data directory
   pig pg reload -o json            # structured output (JSON)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
-			result := postgres.ReloadResult(pgConfig)
-			return handleAuxResult(result)
+			return handleAuxResult(postgres.ReloadResult(pgConfig))
 		}
-
-		// Text mode: preserve existing behavior
 		return postgres.Reload(pgConfig)
 	},
 }
@@ -420,13 +394,9 @@ var pgStatusCmd = &cobra.Command{
   pig pg status -o json            # structured output (JSON)
   pig pg status -o yaml            # structured output (YAML)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
-			result := postgres.StatusResult(pgConfig)
-			return handleAuxResult(result)
+			return handleAuxResult(postgres.StatusResult(pgConfig))
 		}
-
-		// Text mode: preserve existing behavior
 		return silentRuntimeError(cmd, postgres.Status(pgConfig))
 	},
 }
@@ -457,25 +427,21 @@ var pgPromoteCmd = &cobra.Command{
 		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
 			if !pgPromoteYes {
-				return structuredConfirmationError(
-					output.CodePgConfirmationRequired,
-					"pg promote requires explicit confirmation",
-					"structured output mode does not prompt interactively; rerun with --yes to execute or --plan to preview",
-					output.OperationMeta{
-						Module:       "pg",
-						Command:      "promote",
-						Boundary:     "pg:local-instance",
-						Risk:         "critical",
-						Confirmation: "required",
-						Executed:     false,
-						DryRun:       false,
-					},
-					[]output.NextAction{
-						{Command: postgres.BuildPromoteCommand(pgConfig, opts, false), Reason: "execute local-only promotion after explicit confirmation", Required: true},
-						{Command: postgres.BuildPromoteCommand(pgConfig, opts, true), Reason: "preview local-only promotion", Required: false},
+				return requireStructuredConfirmation(structuredConfirmSpec{
+					Module:         "pg",
+					Code:           output.CodePgConfirmationRequired,
+					Message:        "pg promote requires explicit confirmation",
+					Command:        "promote",
+					Boundary:       "pg:local-instance",
+					Risk:           "critical",
+					ExecuteCommand: postgres.BuildPromoteCommand(pgConfig, opts, false),
+					ExecuteReason:  "execute local-only promotion after explicit confirmation",
+					PlanCommand:    postgres.BuildPromoteCommand(pgConfig, opts, true),
+					PlanReason:     "preview local-only promotion",
+					ExtraActions: []output.NextAction{
 						{Command: "pig pt switchover --help", Reason: "review native Patroni-managed switchover syntax", Required: false},
 					},
-				)
+				})
 			}
 			result := postgres.PromoteResult(pgConfig, opts)
 			return handleAuxResult(result)
@@ -523,20 +489,10 @@ var pgRoleCmd = &cobra.Command{
 func registerPostgresCommand() *cobra.Command {
 	pgCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("data") && strings.TrimSpace(pgConfig.PgData) == "" {
-			if err := initOutputFormat(); err != nil {
-				return err
-			}
-			applyStructuredOutputSilence(cmd)
-			return structuredParamError(output.MODULE_PG, cmd.CommandPath(),
-				"invalid PostgreSQL data directory", "--data/-D must not be empty or whitespace", nil, nil)
+			return preRunParamError(output.MODULE_PG, cmd, "invalid PostgreSQL data directory", "--data/-D must not be empty or whitespace")
 		}
 		if err := normalizePgPathOptions(cmd); err != nil {
-			if formatErr := initOutputFormat(); formatErr != nil {
-				return formatErr
-			}
-			applyStructuredOutputSilence(cmd)
-			return structuredParamError(output.MODULE_PG, cmd.CommandPath(),
-				"invalid PostgreSQL path", err.Error(), nil, nil)
+			return preRunParamError(output.MODULE_PG, cmd, "invalid PostgreSQL path", err.Error())
 		}
 		if err := commandModulePreRun(cmd, args); err != nil {
 			return err
@@ -565,10 +521,6 @@ func registerPostgresCommand() *cobra.Command {
 // Resolve PIG-owned path flags before a login-shell DBSU switch changes cwd.
 // Keep omitted values empty so SQL commands retain native connection defaults.
 func normalizePgPathOptions(cmd *cobra.Command) error {
-	type pathOption struct {
-		flag  string
-		value *string
-	}
 	paths := []pathOption{
 		{"data", &pgConfig.PgData},
 		{"log-dir", &pgConfig.LogDir},
@@ -576,17 +528,7 @@ func normalizePgPathOptions(cmd *cobra.Command) error {
 	if cmd == pgStartCmd {
 		paths = append(paths, pathOption{"log", &pgStartLog})
 	}
-	for _, path := range paths {
-		if *path.value == "" || filepath.IsAbs(*path.value) {
-			continue
-		}
-		absolute, err := filepath.Abs(*path.value)
-		if err != nil {
-			return fmt.Errorf("resolve --%s from the caller's working directory: %w", path.flag, err)
-		}
-		*path.value = absolute
-	}
-	return nil
+	return resolveCallerPaths(paths...)
 }
 
 func pgPreRun(cmd *cobra.Command, args []string) error {
@@ -799,95 +741,47 @@ func buildCloneOptions(cli *cloneCLIOptions, sourceDB, destDB string, connLimitS
 }
 
 func runClone(cmd *cobra.Command, opts *postgres.CloneOptions) error {
+	if opts == nil {
+		return handleCodedCommandError[*postgres.CloneError](cmd, &postgres.CloneError{Code: output.CodeForkInvalidArgs, Err: errors.New("clone options are required")}, "database clone failed", output.CodeForkPrecheckFailed)
+	}
 	if opts.Plan {
 		plan, err := postgres.PlanClone(opts)
 		if err != nil {
-			if config.IsStructuredOutput() {
-				return handleAuxResult(cloneErrorResult(err))
-			}
-			return runtimeCommandError(cmd, handleCloneError(err))
+			return handleCodedCommandError[*postgres.CloneError](cmd, err, "database clone failed", output.CodeForkPrecheckFailed)
 		}
 		return handlePlanOutput(plan)
 	}
 
 	if config.IsStructuredOutput() {
-		if opts == nil || !opts.Yes {
-			return structuredPgConfirmationRequired(
-				output.CodeForkConfirmationRequired,
-				"pg clone requires explicit confirmation",
-				"clone",
-				"pg:local-instance",
-				"high",
-				buildCloneConfirmationCommand(opts, true, false),
-				buildCloneConfirmationCommand(opts, false, true),
-			)
+		if !opts.Yes {
+			normalized, err := postgres.NormalizeCloneOptions(opts)
+			if err != nil {
+				return handleAuxResult(output.Fail(output.CodeForkInvalidArgs, err.Error()))
+			}
+			return requireStructuredConfirmation(structuredConfirmSpec{
+				Module:         "pg",
+				Code:           output.CodeForkConfirmationRequired,
+				Message:        "pg clone requires explicit confirmation",
+				Command:        "clone",
+				Boundary:       "pg:local-instance",
+				Risk:           "high",
+				ExecuteCommand: buildCloneConfirmationCommand(normalized, true, false),
+				PlanCommand:    buildCloneConfirmationCommand(normalized, false, true),
+			})
 		}
 		return handleAuxResult(postgres.ExecuteCloneResult(opts))
 	}
 
 	if err := postgres.ExecuteClone(opts); err != nil {
-		return runtimeCommandError(cmd, handleCloneError(err))
+		return runtimeCommandError(cmd, wrapCodedError[*postgres.CloneError](err, "database clone failed", output.CodeForkPrecheckFailed))
 	}
 	return nil
 }
 
-func cloneErrorResult(err error) *output.Result {
-	if err == nil {
-		return output.OK("database clone completed", nil)
-	}
-	var cloneErr *postgres.CloneError
-	if errors.As(err, &cloneErr) {
-		return output.Fail(cloneErr.Code, cloneErr.Error())
-	}
-	return output.Fail(output.CodeForkPrecheckFailed, err.Error())
-}
-
 func buildCloneConfirmationCommand(opts *postgres.CloneOptions, includeYes bool, includePlan bool) string {
-	if opts == nil {
-		args := []string{"pig", "pg", "clone"}
-		if includeYes {
-			args = append(args, "--yes")
-		}
-		if includePlan {
-			args = append(args, "--plan")
-		}
-		return strings.Join(args, " ")
-	}
 	n := *opts
-	n.Yes = false
-	n.Plan = includePlan
-	command := postgres.BuildCloneCommand(&n)
-	if includeYes {
-		command += " --yes"
-	}
-	return command
-}
-
-// pgInitTargetInitialized reports whether pg init's target data directory is
-// already initialized (PG_VERSION present); overridable for tests.
-var pgInitTargetInitialized = func(cfg *postgres.Config) bool {
-	dbsu := utils.GetDBSU(cfg.DbSU)
-	_, initialized := postgres.CheckDataDirAsDBSU(dbsu, postgres.GetPgData(cfg))
-	return initialized
-}
-
-func structuredPgConfirmationRequired(code int, message, command, boundary, risk, executeCommand, planCommand string) error {
-	return requireStructuredConfirmation("pg", code, message, command, boundary, risk, executeCommand, planCommand)
-}
-
-func handleCloneError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var exitErr *utils.ExitCodeError
-	if errors.As(err, &exitErr) {
-		return err
-	}
-	var cloneErr *postgres.CloneError
-	if errors.As(err, &cloneErr) {
-		return &utils.ExitCodeError{Code: output.ExitCode(cloneErr.Code), Err: cloneErr}
-	}
-	return fmt.Errorf("database clone failed: %w", err)
+	n.Yes, n.Plan = includeYes, includePlan
+	return postgres.BuildCloneCommand(&n)
 }
 
 // ============================================================================
@@ -905,10 +799,7 @@ var pgPsqlCmd = &cobra.Command{
   pig pg psql mydb -c "SELECT 1" # run single command
   pig pg psql -f script.sql      # run SQL script file`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbname := ""
-		if len(args) > 0 {
-			dbname = args[0]
-		}
+		dbname := firstArg(args)
 		opts := &postgres.PsqlOptions{
 			Command: pgPsqlCommand,
 			File:    pgPsqlFile,
@@ -993,18 +884,7 @@ var pgKillCmd = &cobra.Command{
 				"invalid kill parameters",
 				err.Error(),
 				args,
-				map[string]interface{}{
-					"execute":  pgKillExecute,
-					"pid":      pgKillPid,
-					"user":     pgKillUser,
-					"database": pgKillDb,
-					"state":    pgKillState,
-					"query":    pgKillQuery,
-					"all":      pgKillAll,
-					"cancel":   pgKillCancel,
-					"watch":    pgKillWatch,
-					"plan":     pgKillPlan,
-				},
+				pgKillParams(true),
 			)
 		}
 		if pgKillPlan {
@@ -1020,20 +900,28 @@ var pgKillCmd = &cobra.Command{
 				map[string]interface{}{"watch": pgKillWatch},
 			)
 		}
-		return runLegacyStructured(legacyModulePg, "pig postgres kill", args, map[string]interface{}{
-			"execute":  pgKillExecute,
-			"pid":      pgKillPid,
-			"user":     pgKillUser,
-			"database": pgKillDb,
-			"state":    pgKillState,
-			"query":    pgKillQuery,
-			"all":      pgKillAll,
-			"cancel":   pgKillCancel,
-			"watch":    pgKillWatch,
-		}, func() error {
+		return runLegacyStructured(legacyModulePg, "pig postgres kill", args, pgKillParams(false), func() error {
 			return postgres.Kill(pgConfig, opts)
 		})
 	},
+}
+
+func pgKillParams(includePlan bool) map[string]interface{} {
+	params := map[string]interface{}{
+		"execute":  pgKillExecute,
+		"pid":      pgKillPid,
+		"user":     pgKillUser,
+		"database": pgKillDb,
+		"state":    pgKillState,
+		"query":    pgKillQuery,
+		"all":      pgKillAll,
+		"cancel":   pgKillCancel,
+		"watch":    pgKillWatch,
+	}
+	if includePlan {
+		params["plan"] = pgKillPlan
+	}
+	return params
 }
 
 type forkCLIOptions struct {
@@ -1106,13 +994,7 @@ func addForkCommonFlags(cmd *cobra.Command, opts *forkCLIOptions) {
 
 func addPgForkFlags(cmd *cobra.Command, opts *forkCLIOptions) {
 	cmd.Flags().BoolVar(&opts.list, "list", false, "list local forks under /pg/data-*")
-	cmd.Flags().BoolVarP(&opts.force, "force", "f", false, "replace existing stopped fork data directory and skip confirmation")
-	addForkStartFlag(cmd, opts)
-	cmd.Flags().StringVar(&opts.sourceData, "src-data", "", "source PostgreSQL data directory (also set by pg -D/--data; default: $PG_DATA or /pg/data)")
-	cmd.Flags().IntVar(&opts.sourcePort, "src-port", 0, "source PostgreSQL port (default: 5432 or $PG_PORT)")
-	cmd.Flags().StringVar(&opts.destData, "dst-data", "", "unmanaged destination data directory escape hatch")
-	cmd.Flags().IntVar(&opts.destPort, "dst-port", 0, "destination PostgreSQL port (default: first free port from 15432)")
-	cmd.Flags().IntVarP(&opts.timeout, "timeout", "t", 0, "startup timeout in seconds")
+	addPgForkCreateFlags(cmd, opts)
 }
 
 func newPgForkInitCommand(parentOpts *forkCLIOptions) *cobra.Command {
@@ -1321,9 +1203,17 @@ func forkTargetArgs(opts *forkCLIOptions) cobra.PositionalArgs {
 			if len(args) != 0 {
 				return fmt.Errorf("fork name and --dst-data are mutually exclusive")
 			}
+			target, err := postgres.ResolveForkTarget(postgres.ForkTargetOptions{DestData: opts.destData})
+			if err != nil {
+				return err
+			}
+			opts.destData = target
 			return nil
 		}
-		return cobra.ExactArgs(1)(cmd, args)
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+			return err
+		}
+		return postgres.ValidateForkName(args[0])
 	}
 }
 
@@ -1331,10 +1221,7 @@ func runForkList(cmd *cobra.Command) error {
 	forks, err := postgres.ScanForksAs(pgConfig.DbSU, "/pg")
 	if err != nil {
 		forkErr := &postgres.ForkError{Code: output.CodeForkPrecheckFailed, Err: err}
-		if config.IsStructuredOutput() {
-			return handleAuxResult(forkErrorResult(forkErr))
-		}
-		return runtimeCommandError(cmd, handleForkError(forkErr))
+		return handleCodedCommandError[*postgres.ForkError](cmd, forkErr, "fork failed", output.CodeForkPrecheckFailed)
 	}
 	postgres.RefreshForkRuntimeStates(forks, pgConfig.DbSU)
 	if config.IsStructuredOutput() {
@@ -1345,72 +1232,64 @@ func runForkList(cmd *cobra.Command) error {
 }
 
 func runFork(cmd *cobra.Command, opts *postgres.Options) error {
+	if opts == nil {
+		return handleCodedCommandError[*postgres.ForkError](cmd, &postgres.ForkError{Code: output.CodeForkInvalidArgs, Err: errors.New("fork options are required")}, "fork failed", output.CodeForkPrecheckFailed)
+	}
 	if opts.Instance.DestData != "" && !config.IsStructuredOutput() {
 		utils.PrintWarn("--dst-data creates an unmanaged fork; it will not appear in `pig pg fork list`")
 	}
 	if opts.Plan {
 		plan, err := postgres.Plan(opts)
 		if err != nil {
-			if config.IsStructuredOutput() {
-				return handleAuxResult(forkErrorResult(err))
-			}
-			return runtimeCommandError(cmd, handleForkError(err))
+			return handleCodedCommandError[*postgres.ForkError](cmd, err, "fork failed", output.CodeForkPrecheckFailed)
 		}
 		return handlePlanOutput(plan)
 	}
 
 	if config.IsStructuredOutput() {
-		if opts == nil || (!opts.Yes && !opts.Replace) {
-			return structuredPgConfirmationRequired(
-				output.CodeForkConfirmationRequired,
-				"pg fork init requires explicit confirmation",
-				"fork init",
-				"pg:local-instance",
-				"critical",
-				buildForkConfirmationCommand(opts, true, false),
-				buildForkConfirmationCommand(opts, false, true),
-			)
+		if !opts.Yes && !opts.Replace {
+			normalized, err := postgres.NormalizeOptions(opts)
+			if err != nil {
+				return handleAuxResult(output.Fail(output.CodeForkInvalidArgs, err.Error()))
+			}
+			return requireStructuredConfirmation(structuredConfirmSpec{
+				Module:         "pg",
+				Code:           output.CodeForkConfirmationRequired,
+				Message:        "pg fork init requires explicit confirmation",
+				Command:        "fork init",
+				Boundary:       "pg:local-instance",
+				Risk:           "critical",
+				ExecuteCommand: buildForkConfirmationCommand(normalized, true, false),
+				PlanCommand:    buildForkConfirmationCommand(normalized, false, true),
+			})
 		}
 		return handleAuxResult(postgres.ExecuteResult(opts))
 	}
 
 	if err := postgres.Execute(opts); err != nil {
-		return runtimeCommandError(cmd, handleForkError(err))
+		return runtimeCommandError(cmd, wrapCodedError[*postgres.ForkError](err, "fork failed", output.CodeForkPrecheckFailed))
 	}
 	return nil
 }
 
 func buildForkConfirmationCommand(opts *postgres.Options, includeYes bool, includePlan bool) string {
-	if opts == nil {
-		args := []string{"pig", "pg", "fork", "init"}
-		if includeYes {
-			args = append(args, "--yes")
-		}
-		if includePlan {
-			args = append(args, "--plan")
-		}
-		return strings.Join(args, " ")
-	}
 	n := *opts
 	n.Yes = false
 	n.Plan = includePlan
-	command := postgres.BuildCommand(&n)
+	cmd := postgres.BuildCommand(&n)
 	if includeYes {
-		command += " --yes"
+		cmd += " --yes"
 	}
-	return command
+	return cmd
 }
 
 func runForkAction(cmd *cobra.Command, message string, action func() (postgres.ResultData, error)) error {
 	result, err := action()
-	if config.IsStructuredOutput() {
-		if err != nil {
-			return handleAuxResult(forkErrorResult(err))
-		}
-		return handleAuxResult(output.OK(message, result))
-	}
 	if err != nil {
-		return runtimeCommandError(cmd, handleForkError(err))
+		return handleCodedCommandError[*postgres.ForkError](cmd, err, "fork failed", output.CodeForkPrecheckFailed)
+	}
+	if config.IsStructuredOutput() {
+		return handleAuxResult(output.OK(message, result))
 	}
 	fmt.Fprint(os.Stderr, postgres.ForkActionHint(message, result))
 	return nil
@@ -1421,18 +1300,16 @@ func requireForkRemoveStructuredConfirmation(cli *forkCLIOptions, name string) e
 		return nil
 	}
 	executeCmd := buildForkTargetPlanCommand("rm", cli, name)
-	if executeCmd == "" {
-		executeCmd = "pig pg fork rm"
-	}
-	return structuredPgConfirmationRequired(
-		output.CodeForkConfirmationRequired,
-		"pg fork rm requires explicit confirmation",
-		"fork rm",
-		"pg:local-instance",
-		"critical",
-		executeCmd+" --yes",
-		executeCmd+" --plan",
-	)
+	return requireStructuredConfirmation(structuredConfirmSpec{
+		Module:         "pg",
+		Code:           output.CodeForkConfirmationRequired,
+		Message:        "pg fork rm requires explicit confirmation",
+		Command:        "fork rm",
+		Boundary:       "pg:local-instance",
+		Risk:           "critical",
+		ExecuteCommand: executeCmd + " --yes",
+		PlanCommand:    executeCmd + " --plan",
+	})
 }
 
 func runForkTargetPlan(verb string, cli *forkCLIOptions, name string, description string) error {
@@ -1446,7 +1323,7 @@ func runForkTargetPlan(verb string, cli *forkCLIOptions, name string, descriptio
 		impact = "remove"
 	}
 	plan := &output.Plan{
-		Command: command,
+		Command: command + " --plan",
 		Actions: []output.Action{
 			{Step: 1, Description: fmt.Sprintf("Run %s", command)},
 		},
@@ -1455,11 +1332,14 @@ func runForkTargetPlan(verb string, cli *forkCLIOptions, name string, descriptio
 		},
 		Expected: description,
 	}
+	if verb == "rm" {
+		plan.Confirmation = "required"
+	}
 	return handlePlanOutput(plan)
 }
 
 func buildForkTargetPlanCommand(verb string, cli *forkCLIOptions, name string) string {
-	args := []string{"pig", "pg", "fork", verb}
+	args := []string{"pig", "pg", "fork", verb, "--dbsu", postgres.GetDbSU(pgConfig)}
 	if cli.destData != "" {
 		args = append(args, "--dst-data", cli.destData)
 	} else {
@@ -1467,6 +1347,9 @@ func buildForkTargetPlanCommand(verb string, cli *forkCLIOptions, name string) s
 	}
 	switch verb {
 	case "start":
+		if cli.timeout != 0 {
+			args = append(args, "-t", strconv.Itoa(cli.timeout))
+		}
 		if cli.destPort != 0 {
 			args = append(args, "--dst-port", fmt.Sprintf("%d", cli.destPort))
 		}
@@ -1493,35 +1376,20 @@ func appendForkStopFlags(args *[]string, cli *forkCLIOptions) {
 	}
 }
 
-func forkErrorResult(err error) *output.Result {
-	if err == nil {
-		return output.OK("fork completed", nil)
-	}
-	var forkErr *postgres.ForkError
-	if errors.As(err, &forkErr) {
-		return output.Fail(forkErr.Code, forkErr.Error())
-	}
-	return output.Fail(output.CodeForkPrecheckFailed, err.Error())
-}
-
-func handleForkError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var exitErr *utils.ExitCodeError
-	if errors.As(err, &exitErr) {
-		return err
-	}
-	var forkErr *postgres.ForkError
-	if errors.As(err, &forkErr) {
-		return &utils.ExitCodeError{Code: output.ExitCode(forkErr.Code), Err: forkErr}
-	}
-	return fmt.Errorf("fork failed: %w", err)
-}
-
 // ============================================================================
 // Log Commands
 // ============================================================================
+
+func runPgLogSnapshot(cmdLabel, legacyCmd, file string, args []string, params map[string]interface{}) error {
+	logDir, dbsu := postgres.GetLogDir(pgConfig), postgres.GetDbSU(pgConfig)
+	return runLogSnapshot(cmdLabel, pgLogNum,
+		func() error { return postgres.LogShowJSONL(logDir, file, pgLogNum, dbsu) },
+		func() error {
+			return runLegacyStructured(legacyModulePg, legacyCmd, args, params, func() error {
+				return postgres.LogCat(logDir, file, pgLogNum, dbsu)
+			})
+		})
+}
 
 var pgLogCmd = &cobra.Command{
 	Use:         "log",
@@ -1545,19 +1413,11 @@ var pgLogCmd = &cobra.Command{
 					return postgres.LogTail(postgres.GetLogDir(pgConfig), "", pgLogNum, postgres.GetDbSU(pgConfig))
 				})
 		}
-		return runLogSnapshot("pig pg log", pgLogNum,
-			func() error {
-				return postgres.LogShowJSONL(postgres.GetLogDir(pgConfig), "", pgLogNum, postgres.GetDbSU(pgConfig))
-			},
-			func() error {
-				return runLegacyStructured(legacyModulePg, "pig postgres log", args, map[string]interface{}{
-					"log_dir": postgres.GetLogDir(pgConfig),
-					"follow":  pgLogFollow,
-					"lines":   pgLogNum,
-				}, func() error {
-					return postgres.LogCat(postgres.GetLogDir(pgConfig), "", pgLogNum, postgres.GetDbSU(pgConfig))
-				})
-			})
+		return runPgLogSnapshot("pig pg log", "pig postgres log", "", args, map[string]interface{}{
+			"log_dir": postgres.GetLogDir(pgConfig),
+			"follow":  pgLogFollow,
+			"lines":   pgLogNum,
+		})
 	},
 }
 
@@ -1583,10 +1443,7 @@ var pgLogTailCmd = &cobra.Command{
 	Annotations: ancsAnn("pig postgres log tail", "query", "volatile", "safe", true, "safe", "none", "dbsu", 0),
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		file := ""
-		if len(args) > 0 {
-			file = args[0]
-		}
+		file := firstArg(args)
 		return runLogStream(output.MODULE_PG, "pig postgres log tail", "pig pg log show", pgLogNum, args,
 			map[string]interface{}{"file": file, "lines": pgLogNum}, func() error {
 				return postgres.LogTail(postgres.GetLogDir(pgConfig), file, pgLogNum, postgres.GetDbSU(pgConfig))
@@ -1601,23 +1458,12 @@ var pgLogCatCmd = &cobra.Command{
 	Annotations: ancsAnn("pig postgres log show", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		file := ""
-		if len(args) > 0 {
-			file = args[0]
-		}
-		return runLogSnapshot("pig pg log show", pgLogNum,
-			func() error {
-				return postgres.LogShowJSONL(postgres.GetLogDir(pgConfig), file, pgLogNum, postgres.GetDbSU(pgConfig))
-			},
-			func() error {
-				return runLegacyStructured(legacyModulePg, "pig postgres log show", args, map[string]interface{}{
-					"log_dir": postgres.GetLogDir(pgConfig),
-					"file":    file,
-					"lines":   pgLogNum,
-				}, func() error {
-					return postgres.LogCat(postgres.GetLogDir(pgConfig), file, pgLogNum, postgres.GetDbSU(pgConfig))
-				})
-			})
+		file := firstArg(args)
+		return runPgLogSnapshot("pig pg log show", "pig postgres log show", file, args, map[string]interface{}{
+			"log_dir": postgres.GetLogDir(pgConfig),
+			"file":    file,
+			"lines":   pgLogNum,
+		})
 	},
 }
 
@@ -1628,10 +1474,7 @@ var pgLogLessCmd = &cobra.Command{
 	Annotations: ancsAnn("pig postgres log less", "query", "volatile", "safe", true, "safe", "none", "dbsu", 0),
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		file := ""
-		if len(args) > 0 {
-			file = args[0]
-		}
+		file := firstArg(args)
 		if config.IsStructuredOutput() {
 			return structuredParamError(
 				output.MODULE_PG,
@@ -1661,6 +1504,14 @@ var pgLogGrepCmd = &cobra.Command{
 		if len(args) > 1 {
 			file = args[1]
 		}
+		logDir := postgres.GetLogDir(pgConfig)
+		params := map[string]interface{}{
+			"log_dir":     logDir,
+			"pattern":     args[0],
+			"file":        file,
+			"ignore_case": pgLogGrepIgnoreCase,
+			"context":     pgLogGrepContext,
+		}
 		if config.IsStructuredOutput() {
 			return structuredParamError(
 				output.MODULE_PG,
@@ -1668,23 +1519,11 @@ var pgLogGrepCmd = &cobra.Command{
 				"log grep is not supported in structured output",
 				"use VictoriaLogs for structured log filtering",
 				args,
-				map[string]interface{}{
-					"log_dir":     postgres.GetLogDir(pgConfig),
-					"pattern":     args[0],
-					"file":        file,
-					"ignore_case": pgLogGrepIgnoreCase,
-					"context":     pgLogGrepContext,
-				},
+				params,
 			)
 		}
-		return runLegacyStructured(legacyModulePg, "pig postgres log grep", args, map[string]interface{}{
-			"log_dir":     postgres.GetLogDir(pgConfig),
-			"pattern":     args[0],
-			"file":        file,
-			"ignore_case": pgLogGrepIgnoreCase,
-			"context":     pgLogGrepContext,
-		}, func() error {
-			err := postgres.LogGrep(postgres.GetLogDir(pgConfig), args[0], file, pgLogGrepIgnoreCase, pgLogGrepContext, postgres.GetDbSU(pgConfig))
+		return runLegacyStructured(legacyModulePg, "pig postgres log grep", args, params, func() error {
+			err := postgres.LogGrep(logDir, args[0], file, pgLogGrepIgnoreCase, pgLogGrepContext, postgres.GetDbSU(pgConfig))
 			if utils.IsSilentExit(err) {
 				cmd.SilenceErrors = true
 				cmd.SilenceUsage = true
@@ -1717,12 +1556,7 @@ func pgMaintenanceArgs(cmd *cobra.Command, args []string) error {
 	if err := postgres.ValidateMaintenanceDatabase(args[0]); err != nil {
 		// Args run before module setup. Initialize structured errors here and
 		// omit the raw operand, which may contain a password.
-		if formatErr := initOutputFormat(); formatErr != nil {
-			return formatErr
-		}
-		applyStructuredOutputSilence(cmd)
-		return structuredParamError(output.MODULE_PG, cmd.CommandPath(),
-			"invalid maintenance database", err.Error(), nil, nil)
+		return preRunParamError(output.MODULE_PG, cmd, "invalid maintenance database", err.Error())
 	}
 	return nil
 }
@@ -1741,18 +1575,10 @@ var pgVacuumCmd = &cobra.Command{
   pig pg vacuum mydb --schema myschema -t mytable # vacuum a table in a schema
   pig pg vacuum mydb --full      # VACUUM FULL (exclusive lock)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbname := ""
-		if len(args) > 0 {
-			dbname = args[0]
-		}
+		dbname := firstArg(args)
 		opts := &postgres.VacuumOptions{
-			MaintOptions: postgres.MaintOptions{
-				All:     pgMaintAll,
-				Schema:  pgMaintSchema,
-				Table:   pgMaintTable,
-				Verbose: pgMaintVerbose,
-			},
-			Full: pgMaintFull,
+			MaintOptions: currentPgMaintOptions(),
+			Full:         pgMaintFull,
 		}
 		if err := postgres.ValidateVacuumOptions(pgMaintSchema, pgMaintTable); err != nil {
 			return structuredParamError(
@@ -1761,31 +1587,25 @@ var pgVacuumCmd = &cobra.Command{
 				"invalid vacuum parameters",
 				err.Error(),
 				args,
-				maintenanceParams(dbname, true),
+				maintenanceParams(dbname, map[string]interface{}{"plan": pgMaintPlan, "full": pgMaintFull}),
 			)
 		}
 		if pgMaintPlan {
 			return handlePlanOutput(postgres.BuildVacuumPlan(pgConfig, dbname, opts))
 		}
 		if config.IsStructuredOutput() && pgMaintFull && !pgMaintYes {
-			return structuredConfirmationError(
-				output.CodePgConfirmationRequired,
-				"pg vacuum --full requires explicit confirmation",
-				"structured output mode does not prompt interactively; rerun with --yes to execute or --plan to preview",
-				output.OperationMeta{
-					Module:       "pg",
-					Command:      "vacuum",
-					Boundary:     "pg:local-instance",
-					Risk:         "high",
-					Confirmation: "required",
-					Executed:     false,
-					DryRun:       false,
-				},
-				[]output.NextAction{
-					{Command: postgres.BuildVacuumCommand(pgConfig, dbname, opts, false), Reason: "execute VACUUM FULL after explicit confirmation", Required: true},
-					{Command: postgres.BuildVacuumCommand(pgConfig, dbname, opts, true), Reason: "preview VACUUM FULL impact", Required: false},
-				},
-			)
+			return requireStructuredConfirmation(structuredConfirmSpec{
+				Module:         "pg",
+				Code:           output.CodePgConfirmationRequired,
+				Message:        "pg vacuum --full requires explicit confirmation",
+				Command:        "vacuum",
+				Boundary:       "pg:local-instance",
+				Risk:           "high",
+				ExecuteCommand: postgres.BuildVacuumCommand(pgConfig, dbname, opts, false),
+				ExecuteReason:  "execute VACUUM FULL after explicit confirmation",
+				PlanCommand:    postgres.BuildVacuumCommand(pgConfig, dbname, opts, true),
+				PlanReason:     "preview VACUUM FULL impact",
+			})
 		}
 		if pgMaintFull {
 			if err := requireTextHighRiskConfirmation(pgMaintYes,
@@ -1795,17 +1615,11 @@ var pgVacuumCmd = &cobra.Command{
 				return err
 			}
 		}
-		return runLegacyStructured(legacyModulePg, "pig postgres vacuum", args, map[string]interface{}{
-			"database": dbname,
-			"all":      pgMaintAll,
-			"schema":   pgMaintSchema,
-			"table":    pgMaintTable,
-			"verbose":  pgMaintVerbose,
-			"full":     pgMaintFull,
-			"yes":      pgMaintYes,
-		}, func() error {
-			return pgVacuumCommandExec(pgConfig, dbname, opts)
-		})
+		return runLegacyStructured(legacyModulePg, "pig postgres vacuum", args,
+			maintenanceParams(dbname, map[string]interface{}{"full": pgMaintFull, "yes": pgMaintYes}),
+			func() error {
+				return pgVacuumCommandExec(pgConfig, dbname, opts)
+			})
 	},
 }
 
@@ -1821,40 +1635,16 @@ var pgAnalyzeCmd = &cobra.Command{
   pig pg analyze -a              # analyze all databases
   pig pg analyze mydb -t mytable # analyze specific table`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbname := ""
-		if len(args) > 0 {
-			dbname = args[0]
-		}
-		opts := &postgres.MaintOptions{
-			All:     pgMaintAll,
-			Schema:  pgMaintSchema,
-			Table:   pgMaintTable,
-			Verbose: pgMaintVerbose,
-		}
+		dbname := firstArg(args)
+		opts := currentPgMaintOptions()
+		params := maintenanceParams(dbname, nil)
 		if err := postgres.ValidateMaintenanceOptions(pgMaintSchema, pgMaintTable); err != nil {
 			return structuredParamError(
-				output.MODULE_PG,
-				"pig postgres analyze",
-				"invalid analyze parameters",
-				err.Error(),
-				args,
-				map[string]interface{}{
-					"database": dbname,
-					"all":      pgMaintAll,
-					"schema":   pgMaintSchema,
-					"table":    pgMaintTable,
-					"verbose":  pgMaintVerbose,
-				},
+				output.MODULE_PG, "pig postgres analyze", "invalid analyze parameters", err.Error(), args, params,
 			)
 		}
-		return runLegacyStructured(legacyModulePg, "pig postgres analyze", args, map[string]interface{}{
-			"database": dbname,
-			"all":      pgMaintAll,
-			"schema":   pgMaintSchema,
-			"table":    pgMaintTable,
-			"verbose":  pgMaintVerbose,
-		}, func() error {
-			return postgres.Analyze(pgConfig, dbname, opts)
+		return runLegacyStructured(legacyModulePg, "pig postgres analyze", args, params, func() error {
+			return postgres.Analyze(pgConfig, dbname, &opts)
 		})
 	},
 }
@@ -1869,40 +1659,16 @@ var pgFreezeCmd = &cobra.Command{
   pig pg freeze mydb             # vacuum freeze specific database
   pig pg freeze -a               # vacuum freeze all databases`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbname := ""
-		if len(args) > 0 {
-			dbname = args[0]
-		}
-		opts := &postgres.FreezeOptions{
-			All:     pgMaintAll,
-			Schema:  pgMaintSchema,
-			Table:   pgMaintTable,
-			Verbose: pgMaintVerbose,
-		}
+		dbname := firstArg(args)
+		opts := postgres.FreezeOptions(currentPgMaintOptions())
+		params := maintenanceParams(dbname, nil)
 		if err := postgres.ValidateVacuumOptions(pgMaintSchema, pgMaintTable); err != nil {
 			return structuredParamError(
-				output.MODULE_PG,
-				"pig postgres freeze",
-				"invalid freeze parameters",
-				err.Error(),
-				args,
-				map[string]interface{}{
-					"database": dbname,
-					"all":      pgMaintAll,
-					"schema":   pgMaintSchema,
-					"table":    pgMaintTable,
-					"verbose":  pgMaintVerbose,
-				},
+				output.MODULE_PG, "pig postgres freeze", "invalid freeze parameters", err.Error(), args, params,
 			)
 		}
-		return runLegacyStructured(legacyModulePg, "pig postgres freeze", args, map[string]interface{}{
-			"database": dbname,
-			"all":      pgMaintAll,
-			"schema":   pgMaintSchema,
-			"table":    pgMaintTable,
-			"verbose":  pgMaintVerbose,
-		}, func() error {
-			return postgres.Freeze(pgConfig, dbname, opts)
+		return runLegacyStructured(legacyModulePg, "pig postgres freeze", args, params, func() error {
+			return postgres.Freeze(pgConfig, dbname, &opts)
 		})
 	},
 }
@@ -1921,60 +1687,46 @@ var pgRepackCmd = &cobra.Command{
   pig pg repack mydb -j 4        # parallel repack
   pig pg repack mydb --plan      # show repack plan without executing (recommended)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dbname := ""
-		if len(args) > 0 {
-			dbname = args[0]
-		}
+		dbname := firstArg(args)
 		opts := &postgres.RepackOptions{
-			MaintOptions: postgres.MaintOptions{
-				All:     pgMaintAll,
-				Schema:  pgMaintSchema,
-				Table:   pgMaintTable,
-				Verbose: pgMaintVerbose,
-			},
-			Jobs: pgMaintJobs,
-			Plan: pgMaintPlan,
+			MaintOptions: currentPgMaintOptions(),
+			Jobs:         pgMaintJobs,
+			Plan:         pgMaintPlan,
 		}
+		params := maintenanceParams(dbname, map[string]interface{}{"jobs": pgMaintJobs, "plan": pgMaintPlan})
 		if err := postgres.ValidateMaintenanceOptions(pgMaintSchema, pgMaintTable); err != nil {
 			return structuredParamError(
-				output.MODULE_PG,
-				"pig postgres repack",
-				"invalid repack parameters",
-				err.Error(),
-				args,
-				maintenanceParams(dbname, false),
+				output.MODULE_PG, "pig postgres repack", "invalid repack parameters", err.Error(), args, params,
 			)
 		}
 		if pgMaintPlan {
 			return handlePlanOutput(postgres.BuildRepackPlan(pgConfig, dbname, opts))
 		}
-		return runLegacyStructured(legacyModulePg, "pig postgres repack", args, map[string]interface{}{
-			"database": dbname,
-			"all":      pgMaintAll,
-			"schema":   pgMaintSchema,
-			"table":    pgMaintTable,
-			"verbose":  pgMaintVerbose,
-			"jobs":     pgMaintJobs,
-			"plan":     pgMaintPlan,
-		}, func() error {
+		return runLegacyStructured(legacyModulePg, "pig postgres repack", args, params, func() error {
 			return postgres.Repack(pgConfig, dbname, opts)
 		})
 	},
 }
 
-func maintenanceParams(dbname string, includeFull bool) map[string]interface{} {
+func currentPgMaintOptions() postgres.MaintOptions {
+	return postgres.MaintOptions{
+		All:     pgMaintAll,
+		Schema:  pgMaintSchema,
+		Table:   pgMaintTable,
+		Verbose: pgMaintVerbose,
+	}
+}
+
+func maintenanceParams(dbname string, extra map[string]interface{}) map[string]interface{} {
 	params := map[string]interface{}{
 		"database": dbname,
 		"all":      pgMaintAll,
 		"schema":   pgMaintSchema,
 		"table":    pgMaintTable,
 		"verbose":  pgMaintVerbose,
-		"plan":     pgMaintPlan,
 	}
-	if includeFull {
-		params["full"] = pgMaintFull
-	} else {
-		params["jobs"] = pgMaintJobs
+	for k, v := range extra {
+		params[k] = v
 	}
 	return params
 }

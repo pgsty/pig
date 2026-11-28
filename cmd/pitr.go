@@ -5,7 +5,6 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -152,6 +151,9 @@ The command uses the same execution privilege strategy as other pig commands:
 		if cmd.Flags().Changed("data") && strings.TrimSpace(pitrOpts.DataDir) == "" {
 			return restoreInvalidParamsError(output.CodePITRInvalidArgs, fmt.Errorf("data directory (-D/--data) cannot be empty"))
 		}
+		if err := resolveCallerPaths(pathOption{"config", &pitrOpts.ConfigPath}, pathOption{"data", &pitrOpts.DataDir}); err != nil {
+			return restoreInvalidParamsError(output.CodePITRInvalidArgs, err)
+		}
 		if err := pitr.ValidateOptions(pitrOpts); err != nil {
 			return restoreInvalidParamsError(output.CodePITRInvalidArgs, err)
 		}
@@ -168,16 +170,6 @@ The command uses the same execution privilege strategy as other pig commands:
 
 		// Structured output: return Result
 		if config.IsStructuredOutput() {
-			if !pitrOpts.Yes {
-				return structuredConfirmationError(
-					output.CodePITRConfirmationRequired,
-					"pitr requires explicit confirmation",
-					"structured output mode does not prompt interactively; rerun with --yes to execute or --plan to preview",
-					pitr.ConfirmationOperation(),
-					pitr.ConfirmationNextActions(pitrOpts),
-				)
-			}
-			preparePITRStructuredOptions(pitrOpts)
 			result := pitr.ExecuteResult(pitrOpts)
 			return handleAuxResult(result)
 		}
@@ -188,20 +180,13 @@ The command uses the same execution privilege strategy as other pig commands:
 	},
 }
 
-func preparePITRStructuredOptions(opts *pitr.Options) {
-	if opts != nil {
-		opts.Quiet = true
-	}
-}
-
 func handlePITRPlanError(cmd *cobra.Command, err error) error {
 	if err == nil {
 		return nil
 	}
-	code := output.CodePITRPrecheckFailed
-	var pitrErr *pitr.PITRError
-	if errors.As(err, &pitrErr) {
-		code = pitrErr.Code
+	_, code := matchedStatus[*pitr.PITRError](err, output.CodePITRPrecheckFailed)
+	if code == 0 {
+		code = output.CodePITRPrecheckFailed
 	}
 	if config.IsStructuredOutput() {
 		return handleAuxResult(output.Fail(code, err.Error()))

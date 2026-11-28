@@ -341,7 +341,7 @@ func TestBuildClonePlan(t *testing.T) {
 	opts.Preflight.CloneMode = DatabaseCloneModeCOW
 
 	plan := BuildClonePlan(opts)
-	if plan.Command != "pig pg clone app app_fork --plan" {
+	if plan.Command != fmt.Sprintf("pig pg clone app app_fork --port %d --dbsu %s --plan", opts.Port, opts.DbSU) {
 		t.Errorf("Command = %q, want database clone command", plan.Command)
 	}
 	for _, want := range []string{

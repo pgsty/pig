@@ -15,11 +15,19 @@ import (
 // The read-only status action runs unprivileged so it works without sudo rights.
 // Returns ExitCodeError if the command exits with non-zero status.
 func RunSystemctl(action, service string) error {
+	return runSystemctl(action, service, false)
+}
+
+// RunSystemctlQuiet executes a service operation without attaching terminal streams.
+func RunSystemctlQuiet(action, service string) error {
+	return runSystemctl(action, service, true)
+}
+
+func runSystemctl(action, service string, quiet bool) error {
 	cmdArgs := []string{"systemctl", action, service}
 	if action == "status" {
 		cmdArgs = append(cmdArgs, "--no-pager", "-l")
 	}
-	PrintHint(cmdArgs)
 
 	var cmd *exec.Cmd
 	if os.Geteuid() == 0 || action == "status" {
@@ -29,7 +37,10 @@ func RunSystemctl(action, service string) error {
 		cmd = exec.Command(sudoArgs[0], sudoArgs[1:]...)
 	}
 
-	configureCmdIO(cmd)
+	if !quiet {
+		PrintHint(cmdArgs)
+		configureCmdIO(cmd)
+	}
 
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {

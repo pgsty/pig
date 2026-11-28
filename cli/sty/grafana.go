@@ -290,6 +290,19 @@ func prepareGrafanaInfoHealth(options GrafanaOptions) (grafanaAPI, *grafanaPrepa
 	return prepared.client, prepared, nil
 }
 
+func grafanaResolveValue(explicit, envKey string, doc *inventory.Document, invKey, fallback string) string {
+	if value := strings.TrimSpace(explicit); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(os.Getenv(envKey)); value != "" {
+		return value
+	}
+	if value, ok := grafanaInventoryString(doc, invKey); ok {
+		return value
+	}
+	return fallback
+}
+
 func prepareGrafanaConnection(options GrafanaOptions, requireAuthentication bool) (*grafanaPrepared, error) {
 	// A complete explicit connection is an emergency escape hatch: it must not
 	// depend on an unrelated malformed or unavailable Inventory.
@@ -304,26 +317,8 @@ func prepareGrafanaConnection(options GrafanaOptions, requireAuthentication bool
 			return nil, err
 		}
 	}
-	endpoint := strings.TrimSpace(options.Endpoint)
-	if endpoint == "" {
-		endpoint = strings.TrimSpace(os.Getenv("GRAFANA_ENDPOINT"))
-	}
-	if endpoint == "" {
-		endpoint, _ = grafanaInventoryString(doc, "grafana_endpoint")
-	}
-	if endpoint == "" {
-		endpoint = defaultGrafanaEndpoint
-	}
-	username := strings.TrimSpace(options.Username)
-	if username == "" {
-		username = strings.TrimSpace(os.Getenv("GRAFANA_USERNAME"))
-	}
-	if username == "" {
-		username, _ = grafanaInventoryString(doc, "grafana_admin_username")
-	}
-	if username == "" {
-		username = "admin"
-	}
+	endpoint := grafanaResolveValue(options.Endpoint, "GRAFANA_ENDPOINT", doc, "grafana_endpoint", defaultGrafanaEndpoint)
+	username := grafanaResolveValue(options.Username, "GRAFANA_USERNAME", doc, "grafana_admin_username", "admin")
 	password, err := grafanaAPIPassword(options.Password, options.PasswordFile, doc)
 	if err != nil {
 		return nil, err
@@ -521,19 +516,63 @@ func grafanaAuthenticationStatus(err error) string {
 	}
 }
 
+type grafanaSession struct {
+	ctx    context.Context
+	client grafanaAPI
+	org    grafana.Organization
+	state  *grafanaLiveState
+}
+
+func prepareGrafanaWithOrg(options GrafanaOptions, opName string) (*grafanaSession, *output.Result) {
+	prepared, err := prepareGrafana(options)
+	if err != nil {
+		return nil, grafanaSetupFailure("Grafana "+opName+" setup failed", err)
+	}
+	ctx := grafanaContext(options)
+	org, err := preflightGrafanaOrganization(ctx, prepared.client)
+	if err != nil {
+		return nil, grafanaAPIFailure("Grafana "+opName+" preflight failed", prepared.client, err)
+	}
+	return &grafanaSession{ctx: ctx, client: prepared.client, org: org}, nil
+}
+
+func prepareGrafanaWithState(options GrafanaOptions, opName string) (*grafanaSession, *output.Result) {
+	session, failure := prepareGrafanaWithOrg(options, opName)
+	if failure != nil {
+		return nil, failure
+	}
+	state, err := fetchGrafanaLiveState(session.ctx, session.client)
+	if err != nil {
+		return nil, grafanaAPIFailure("Grafana "+opName+" preflight failed", session.client, err)
+	}
+	session.state = state
+	return session, nil
+}
+
+func loadGrafanaScope(options GrafanaOptions, action grafanaAction, opName string, requireRoot bool) (*grafanaScope, *output.Result) {
+	scope, err := resolveGrafanaScope(options, action)
+	if err != nil {
+		return nil, grafanaSetupFailure("Grafana "+opName+" scope is invalid", err)
+	}
+	defer scope.anchor.Close()
+	if requireRoot && scope.Kind != grafanaScopeRoot {
+		return nil, grafanaSetupFailure("Grafana "+opName+" scope is invalid", errors.New("init requires a complete grafana root; use load for a folder or dashboard"))
+	}
+	if err := loadGrafanaScopeAssets(scope); err != nil {
+		return nil, grafanaSetupFailure("Grafana "+opName+" source is invalid", err)
+	}
+	return scope, nil
+}
+
 // GrafanaList returns a stable, read-only inventory of all dashboards visible
 // in the active Grafana organization.
 func GrafanaList(options GrafanaOptions) *output.Result {
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana list setup failed", err)
+	session, failure := prepareGrafanaWithState(options, "list")
+	if failure != nil {
+		return failure
 	}
-	organization, state, err := preflightGrafana(grafanaContext(options), prepared.client)
-	if err != nil {
-		return grafanaAPIFailure("Grafana list preflight failed", prepared.client, err)
-	}
-	dashboards := make([]GrafanaDashboardListItem, 0, len(state.Dashboards))
-	for _, item := range state.Dashboards {
+	dashboards := make([]GrafanaDashboardListItem, 0, len(session.state.Dashboards))
+	for _, item := range session.state.Dashboards {
 		dashboards = append(dashboards, GrafanaDashboardListItem{
 			UID: item.UID, Title: item.Title, FolderUID: item.FolderUID,
 			FolderTitle: item.FolderTitle, URL: item.URL,
@@ -549,8 +588,8 @@ func GrafanaList(options GrafanaOptions) *output.Result {
 		return dashboards[i].UID < dashboards[j].UID
 	})
 	data := &GrafanaListData{
-		Kind: GrafanaListKind, Endpoint: prepared.client.Endpoint(),
-		Organization: organization.Name, Count: len(dashboards), Dashboards: dashboards,
+		Kind: GrafanaListKind, Endpoint: session.client.Endpoint(),
+		Organization: session.org.Name, Count: len(dashboards), Dashboards: dashboards,
 	}
 	return output.OK("Grafana dashboards listed", data)
 }
@@ -559,24 +598,16 @@ func GrafanaList(options GrafanaOptions) *output.Result {
 // at compile time so loading cannot rename an organization, star a dashboard,
 // or alter preferences.
 func GrafanaLoad(options GrafanaOptions) *output.Result {
-	scope, err := resolveGrafanaScope(options, grafanaActionLoad)
-	if err != nil {
-		return grafanaSetupFailure("Grafana load scope is invalid", err)
+	scope, failure := loadGrafanaScope(options, grafanaActionLoad, "load", false)
+	if failure != nil {
+		return failure
 	}
-	if err := loadGrafanaScopeAssets(scope); err != nil {
-		return grafanaSetupFailure("Grafana load source is invalid", err)
+	session, failure := prepareGrafanaWithState(options, "load")
+	if failure != nil {
+		return failure
 	}
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana load setup failed", err)
-	}
-	ctx := grafanaContext(options)
-	organization, state, err := preflightGrafana(ctx, prepared.client)
-	if err != nil {
-		return grafanaAPIFailure("Grafana load preflight failed", prepared.client, err)
-	}
-	data := newGrafanaActionData(GrafanaLoadKind, prepared.client, organization, scope)
-	applyGrafanaLoad(ctx, prepared.client, state, scope, data, "load")
+	data := newGrafanaActionData(GrafanaLoadKind, session.client, session.org, scope)
+	applyGrafanaLoad(session.ctx, session.client, session.state, scope, data, "load")
 	return finishGrafanaAction("Grafana dashboards loaded", data)
 }
 
@@ -628,21 +659,16 @@ func applyGrafanaLoad(ctx context.Context, client grafanaLoadAPI, state *grafana
 // GrafanaBoot applies only the instance-level Pigsty bootstrap. It verifies the
 // home dashboard before making any mutation and PATCHes only the home UID.
 func GrafanaBoot(options GrafanaOptions) *output.Result {
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana boot setup failed", err)
+	session, failure := prepareGrafanaWithOrg(options, "boot")
+	if failure != nil {
+		return failure
 	}
-	ctx := grafanaContext(options)
-	organization, err := preflightGrafanaOrganization(ctx, prepared.client)
-	if err != nil {
-		return grafanaAPIFailure("Grafana boot preflight failed", prepared.client, err)
-	}
-	data := newGrafanaActionData(GrafanaBootKind, prepared.client, organization, nil)
+	data := newGrafanaActionData(GrafanaBootKind, session.client, session.org, nil)
 	data.Scope = "instance"
-	if err := verifyGrafanaHomeDashboard(ctx, prepared.client); err != nil {
-		return grafanaAPIFailure("Grafana boot requires dashboard UID pigsty", prepared.client, err).WithData(data)
+	if err := verifyGrafanaHomeDashboard(session.ctx, session.client); err != nil {
+		return grafanaAPIFailure("Grafana boot requires dashboard UID pigsty", session.client, err).WithData(data)
 	}
-	applyGrafanaBoot(ctx, prepared.client, organization, data, "boot")
+	applyGrafanaBoot(session.ctx, session.client, session.org, data, "boot")
 	return finishGrafanaAction("Grafana instance bootstrapped", data)
 }
 
@@ -678,27 +704,16 @@ func applyGrafanaBoot(ctx context.Context, client grafanaAPI, organization grafa
 // GrafanaInit is the root-only composition load then boot. A failed or skipped
 // load phase prevents every boot mutation.
 func GrafanaInit(options GrafanaOptions) *output.Result {
-	scope, err := resolveGrafanaScope(options, grafanaActionLoad)
-	if err != nil {
-		return grafanaSetupFailure("Grafana init scope is invalid", err)
+	scope, failure := loadGrafanaScope(options, grafanaActionLoad, "init", true)
+	if failure != nil {
+		return failure
 	}
-	if scope.Kind != grafanaScopeRoot {
-		return grafanaSetupFailure("Grafana init scope is invalid", errors.New("init requires a complete grafana root; use load for a folder or dashboard"))
+	session, failure := prepareGrafanaWithState(options, "init")
+	if failure != nil {
+		return failure
 	}
-	if err := loadGrafanaScopeAssets(scope); err != nil {
-		return grafanaSetupFailure("Grafana init source is invalid", err)
-	}
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana init setup failed", err)
-	}
-	ctx := grafanaContext(options)
-	organization, state, err := preflightGrafana(ctx, prepared.client)
-	if err != nil {
-		return grafanaAPIFailure("Grafana init preflight failed", prepared.client, err)
-	}
-	data := newGrafanaActionData(GrafanaInitKind, prepared.client, organization, scope)
-	applyGrafanaLoad(ctx, prepared.client, state, scope, data, "load")
+	data := newGrafanaActionData(GrafanaInitKind, session.client, session.org, scope)
+	applyGrafanaLoad(session.ctx, session.client, session.state, scope, data, "load")
 	if grafanaResultsPreventBoot(data.Results) {
 		data.Results = append(data.Results, GrafanaObjectResult{
 			Phase: "boot", ObjectKind: "instance", UID: "pigsty", Action: "boot", Status: "skipped",
@@ -706,11 +721,11 @@ func GrafanaInit(options GrafanaOptions) *output.Result {
 		})
 		return finishGrafanaAction("Grafana init stopped before boot", data)
 	}
-	if err := verifyGrafanaHomeDashboard(ctx, prepared.client); err != nil {
+	if err := verifyGrafanaHomeDashboard(session.ctx, session.client); err != nil {
 		data.Results = append(data.Results, withGrafanaPhase(grafanaMutationResult("preference", "pigsty", "", "verify-home", err), "boot"))
 		return finishGrafanaAction("Grafana dashboards loaded but boot failed", data)
 	}
-	applyGrafanaBoot(ctx, prepared.client, organization, data, "boot")
+	applyGrafanaBoot(session.ctx, session.client, session.org, data, "boot")
 	return finishGrafanaAction("Grafana dashboards initialized", data)
 }
 
@@ -752,21 +767,16 @@ func GrafanaStyle(options GrafanaOptions, style string) *output.Result {
 }
 
 func patchGrafanaPreference(options GrafanaOptions, kind, setting, value string, patch func(string) grafana.PreferencesPatch) *output.Result {
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana "+setting+" setup failed", err)
+	session, failure := prepareGrafanaWithOrg(options, setting)
+	if failure != nil {
+		return failure
 	}
-	ctx := grafanaContext(options)
-	organization, err := preflightGrafanaOrganization(ctx, prepared.client)
-	if err != nil {
-		return grafanaAPIFailure("Grafana "+setting+" preflight failed", prepared.client, err)
-	}
-	data := newGrafanaActionData(kind, prepared.client, organization, nil)
+	data := newGrafanaActionData(kind, session.client, session.org, nil)
 	data.Scope, data.Setting, data.Value = "instance", setting, value
 	payload := patch(value)
-	orgErr := prepared.client.PatchOrganizationPreferences(ctx, payload)
+	orgErr := session.client.PatchOrganizationPreferences(session.ctx, payload)
 	data.Results = append(data.Results, grafanaMutationResult("preference", "org", "", "set-"+setting, orgErr))
-	userErr := prepared.client.PatchUserPreferences(ctx, payload)
+	userErr := session.client.PatchUserPreferences(session.ctx, payload)
 	data.Results = append(data.Results, grafanaMutationResult("preference", "user", "", "set-"+setting, userErr))
 	return finishGrafanaAction("Grafana "+setting+" updated", data)
 }
@@ -784,21 +794,24 @@ func normalizeGrafanaStyle(value string) (string, error) {
 	}
 }
 
-func normalizeGrafanaLanguage(value string) (string, error) {
-	normalized := strings.ToLower(strings.TrimSpace(value))
-	aliases := map[string]string{
+var (
+	grafanaLanguageAliases = map[string]string{
 		"en": "en-US", "en-us": "en-US",
 		"zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-hans": "zh-Hans",
 		"zh-tw": "zh-Hant", "zh-hk": "zh-Hant", "zh-hant": "zh-Hant",
 	}
-	if canonical, exists := aliases[normalized]; exists {
-		return canonical, nil
-	}
-	languages := []string{
+	grafanaSupportedLanguages = []string{
 		"cs-CZ", "de-DE", "es-ES", "fr-FR", "hu-HU", "id-ID", "it-IT", "ja-JP",
 		"ko-KR", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "ru-RU", "sv-SE", "tr-TR",
 	}
-	for _, language := range languages {
+)
+
+func normalizeGrafanaLanguage(value string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if canonical, exists := grafanaLanguageAliases[normalized]; exists {
+		return canonical, nil
+	}
+	for _, language := range grafanaSupportedLanguages {
 		if strings.EqualFold(language, normalized) {
 			return language, nil
 		}
@@ -814,26 +827,18 @@ func GrafanaClean(options GrafanaOptions) *output.Result {
 		return grafanaSetupFailure("Grafana clean arguments are invalid", errors.New("--all and PATH are mutually exclusive"))
 	}
 	var scope *grafanaScope
-	var err error
 	if !options.All {
-		scope, err = resolveGrafanaScope(options, grafanaActionClean)
-		if err != nil {
-			return grafanaSetupFailure("Grafana clean scope is invalid", err)
-		}
-		if err := loadGrafanaScopeAssets(scope); err != nil {
-			return grafanaSetupFailure("Grafana clean source is invalid", err)
+		var failure *output.Result
+		scope, failure = loadGrafanaScope(options, grafanaActionClean, "clean", false)
+		if failure != nil {
+			return failure
 		}
 	}
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana clean setup failed", err)
+	session, failure := prepareGrafanaWithState(options, "clean")
+	if failure != nil {
+		return failure
 	}
-	ctx := grafanaContext(options)
-	organization, state, err := preflightGrafana(ctx, prepared.client)
-	if err != nil {
-		return grafanaAPIFailure("Grafana clean preflight failed", prepared.client, err)
-	}
-	data := grafanaCleanPlan(prepared.client, organization, state, scope, options.All)
+	data := grafanaCleanPlan(session.client, session.org, session.state, scope, options.All)
 	data.DryRun = options.DryRun || !options.Yes
 	data.PlanDigest = digestGrafanaPlan(data)
 	if options.DryRun {
@@ -847,7 +852,7 @@ func GrafanaClean(options GrafanaOptions) *output.Result {
 		return output.Fail(output.CodeStyGrafanaPlanChanged, "Grafana clean plan changed before confirmation could be applied").WithData(data)
 	}
 	data.DryRun = false
-	if result := applyGrafanaClean(ctx, prepared.client, state, data); result != nil {
+	if result := applyGrafanaClean(session.ctx, session.client, session.state, data); result != nil {
 		return result
 	}
 	return finishGrafanaAction("Grafana dashboards cleaned", data)
@@ -861,25 +866,21 @@ func GrafanaDump(options GrafanaOptions) *output.Result {
 	if err != nil {
 		return grafanaSetupFailure("Grafana dump scope is invalid", err)
 	}
-	prepared, err := prepareGrafana(options)
-	if err != nil {
-		return grafanaSetupFailure("Grafana dump setup failed", err)
+	defer scope.anchor.Close()
+	session, failure := prepareGrafanaWithState(options, "dump")
+	if failure != nil {
+		return failure
 	}
-	ctx := grafanaContext(options)
-	organization, state, err := preflightGrafana(ctx, prepared.client)
+	data := newGrafanaActionData(GrafanaDumpKind, session.client, session.org, scope)
+	items, err := selectGrafanaDumpItems(session.ctx, session.client, session.state, scope)
 	if err != nil {
-		return grafanaAPIFailure("Grafana dump preflight failed", prepared.client, err)
-	}
-	data := newGrafanaActionData(GrafanaDumpKind, prepared.client, organization, scope)
-	items, err := selectGrafanaDumpItems(ctx, prepared.client, state, scope)
-	if err != nil {
-		return grafanaAPIFailure("Grafana dump selection failed", prepared.client, err).WithData(data)
+		return grafanaAPIFailure("Grafana dump selection failed", session.client, err).WithData(data)
 	}
 	staged := make([]grafanaDumpFile, 0, len(items))
 	remoteUIDs := make(map[string]struct{}, len(items))
 	targets := make(map[string]string, len(items))
 	for _, item := range items {
-		file, changed, failure := prepareGrafanaDumpFile(ctx, prepared.client, scope, item, targets, data)
+		file, changed, failure := prepareGrafanaDumpFile(session.ctx, session.client, scope, item, targets, data)
 		if failure != nil {
 			return failure
 		}
@@ -891,7 +892,7 @@ func GrafanaDump(options GrafanaOptions) *output.Result {
 	if failure := preserveLocalGrafanaDumpAssets(scope, remoteUIDs, data); failure != nil {
 		return failure
 	}
-	if failure := applyGrafanaDumpFiles(staged, data); failure != nil {
+	if failure := applyGrafanaDumpFiles(scope, staged, data); failure != nil {
 		return failure
 	}
 	return finishGrafanaAction("Grafana dashboards dumped; local-only files were preserved", data)
@@ -922,7 +923,11 @@ func prepareGrafanaDumpFile(ctx context.Context, client grafanaAPI, scope *grafa
 		return grafanaDumpFile{}, false, failure
 	}
 	target := grafanaDumpTarget(scope, item.UID, remoteFolder)
-	dashboard, failure := loadGrafanaDumpDashboard(ctx, client, item.UID, remoteFolder, target, envelope.Dashboard, data)
+	existing, err := scope.readFile(target)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return grafanaDumpFile{}, false, grafanaSetupFailure("Grafana dump target could not be read", err).WithData(data)
+	}
+	dashboard, failure := loadGrafanaDumpDashboard(ctx, client, item.UID, remoteFolder, target, existing, envelope.Dashboard, data)
 	if failure != nil {
 		return grafanaDumpFile{}, false, failure
 	}
@@ -930,13 +935,9 @@ func prepareGrafanaDumpFile(ctx context.Context, client grafanaAPI, scope *grafa
 	if err != nil {
 		return grafanaDumpFile{}, false, grafanaSetupFailure("Grafana dashboard could not be encoded for dump", err).WithData(data)
 	}
-	existing, readErr := os.ReadFile(target)
-	if readErr == nil && bytes.Equal(existing, raw) {
+	if bytes.Equal(existing, raw) {
 		data.Results = append(data.Results, GrafanaObjectResult{ObjectKind: "dashboard", UID: item.UID, FolderUID: remoteFolder, Action: "dump", Status: "unchanged"})
 		return grafanaDumpFile{}, false, nil
-	}
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return grafanaDumpFile{}, false, grafanaSetupFailure("Grafana dump target could not be read", readErr).WithData(data)
 	}
 	data.Results = append(data.Results, GrafanaObjectResult{ObjectKind: "dashboard", UID: item.UID, FolderUID: remoteFolder, Action: "dump", Status: "staged"})
 	return grafanaDumpFile{target: target, raw: raw, uid: item.UID, folder: remoteFolder}, true, nil
@@ -957,14 +958,11 @@ func validateGrafanaDumpTarget(scope *grafanaScope, item grafana.SearchItem, rem
 		return grafanaSetupFailure("Grafana dump target collision", fmt.Errorf("dashboards %s and %s map to %s", previous, item.UID, target)).WithData(data)
 	}
 	targets[target] = item.UID
-	if err := rejectGrafanaSymlinkPath(scope.Root, target); err != nil {
-		return grafanaSetupFailure("Grafana dump target is unsafe", err).WithData(data)
-	}
 	return nil
 }
 
-func loadGrafanaDumpDashboard(ctx context.Context, client grafanaAPI, uid, remoteFolder, target string, legacy map[string]interface{}, data *GrafanaActionData) (map[string]interface{}, *output.Result) {
-	format, namespace, failure := localGrafanaDumpFormat(target, remoteFolder, data)
+func loadGrafanaDumpDashboard(ctx context.Context, client grafanaAPI, uid, remoteFolder, target string, existing []byte, legacy map[string]interface{}, data *GrafanaActionData) (map[string]interface{}, *output.Result) {
+	format, namespace, failure := localGrafanaDumpFormat(target, remoteFolder, existing, data)
 	if failure != nil {
 		return nil, failure
 	}
@@ -997,13 +995,11 @@ func loadGrafanaDumpDashboard(ctx context.Context, client grafanaAPI, uid, remot
 	return dashboard, nil
 }
 
-func localGrafanaDumpFormat(target, remoteFolder string, data *GrafanaActionData) (grafanaDashboardFormat, string, *output.Result) {
-	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+func localGrafanaDumpFormat(target, remoteFolder string, existing []byte, data *GrafanaActionData) (grafanaDashboardFormat, string, *output.Result) {
+	if existing == nil {
 		return grafanaDashboardLegacy, "", nil
-	} else if err != nil {
-		return 0, "", grafanaSetupFailure("Grafana dump target could not be inspected", err).WithData(data)
 	}
-	asset, err := readGrafanaAsset(target, remoteFolder)
+	asset, err := parseGrafanaAsset(target, remoteFolder, existing)
 	if err != nil {
 		return 0, "", grafanaSetupFailure("Grafana dump target is invalid", err).WithData(data)
 	}
@@ -1011,7 +1007,7 @@ func localGrafanaDumpFormat(target, remoteFolder string, data *GrafanaActionData
 }
 
 func preserveLocalGrafanaDumpAssets(scope *grafanaScope, remoteUIDs map[string]struct{}, data *GrafanaActionData) *output.Result {
-	if _, err := os.Lstat(scope.Path); err != nil {
+	if _, err := scope.lstat(scope.Path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	localScope := *scope
@@ -1029,9 +1025,9 @@ func preserveLocalGrafanaDumpAssets(scope *grafanaScope, remoteUIDs map[string]s
 	return nil
 }
 
-func applyGrafanaDumpFiles(files []grafanaDumpFile, data *GrafanaActionData) *output.Result {
+func applyGrafanaDumpFiles(scope *grafanaScope, files []grafanaDumpFile, data *GrafanaActionData) *output.Result {
 	for _, file := range files {
-		if err := writeAtomicGrafanaFile(file.target, file.raw); err != nil {
+		if err := scope.writeAtomicFile(file.target, file.raw); err != nil {
 			data.Results = append(data.Results, grafanaInternalFailure("dashboard", file.uid, file.folder, "dump", err))
 			return finishGrafanaAction("Grafana dump stopped after a local write failure", data)
 		}
@@ -1044,15 +1040,6 @@ func applyGrafanaDumpFiles(files []grafanaDumpFile, data *GrafanaActionData) *ou
 		}
 	}
 	return nil
-}
-
-func preflightGrafana(ctx context.Context, client grafanaAPI) (grafana.Organization, *grafanaLiveState, error) {
-	organization, err := preflightGrafanaOrganization(ctx, client)
-	if err != nil {
-		return grafana.Organization{}, nil, err
-	}
-	state, err := fetchGrafanaLiveState(ctx, client)
-	return organization, state, err
 }
 
 func preflightGrafanaOrganization(ctx context.Context, client grafanaAPI) (grafana.Organization, error) {

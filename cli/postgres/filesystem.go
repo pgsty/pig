@@ -17,6 +17,10 @@ type filesystemProbe struct {
 	SizeGB int
 }
 
+var xfsInfoOutput = func(bin, mount string) ([]byte, error) {
+	return exec.Command(bin, mount).Output()
+}
+
 var filesystemDFOutput = func(args ...string) (string, error) {
 	out, err := exec.Command("df", args...).Output()
 	return string(out), err
@@ -113,4 +117,33 @@ func existingParent(path string) string {
 		candidate = next
 	}
 	return ""
+}
+
+// fsSupportsCOW reports whether the filesystem at mount supports copy-on-write
+// cloning. allowAPFS is true for PostgreSQL 18 database cloning (which uses
+// macOS clonefile()) and false for physical instance forking (which relies on
+// GNU cp --reflink=auto).
+func fsSupportsCOW(mount, fs string, allowAPFS bool) bool {
+	switch strings.ToLower(fs) {
+	case "xfs":
+		return xfsReflinkEnabled(mount)
+	case "btrfs", "bcachefs", "ocfs2":
+		return true
+	case "apfs":
+		return allowAPFS
+	default:
+		return false
+	}
+}
+
+func xfsReflinkEnabled(mount string) bool {
+	for _, bin := range []string{"xfs_info", "/usr/sbin/xfs_info", "/sbin/xfs_info"} {
+		out, err := xfsInfoOutput(bin, mount)
+		if err == nil {
+			logrus.Debugf("xfs reflink probe: bin=%s mount=%s reflink=%v", bin, mount, strings.Contains(string(out), "reflink=1"))
+			return strings.Contains(string(out), "reflink=1")
+		}
+		logrus.Debugf("xfs reflink probe failed: bin=%s mount=%s err=%v", bin, mount, err)
+	}
+	return false
 }

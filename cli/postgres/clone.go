@@ -127,6 +127,22 @@ func (e *CloneError) Unwrap() error {
 	return e.Err
 }
 
+func (e *CloneError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
+}
+
+func validateCloneDatabaseNames(opts *CloneOptions) error {
+	for _, db := range []string{opts.SourceDB, opts.DestDB, opts.ConnDB} {
+		if err := ValidateMaintenanceDatabase(db); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func NormalizeCloneOptions(opts *CloneOptions) (*CloneOptions, error) {
 	if opts == nil {
 		return nil, fmt.Errorf("clone options are required")
@@ -137,6 +153,9 @@ func NormalizeCloneOptions(opts *CloneOptions) (*CloneOptions, error) {
 	n.DestDB = strings.TrimSpace(n.DestDB)
 	n.Owner = strings.TrimSpace(n.Owner)
 	n.ConnDB = strings.TrimSpace(n.ConnDB)
+	if err := validateCloneDatabaseNames(&n); err != nil {
+		return nil, err
+	}
 	if n.SourceDB == "" {
 		return nil, fmt.Errorf("source database is required")
 	}
@@ -179,7 +198,7 @@ func NormalizeCloneOptions(opts *CloneOptions) (*CloneOptions, error) {
 	if n.Port == 0 {
 		n.Port = 5432
 	}
-	if !validClonePort(n.Port) {
+	if !validPort(n.Port) {
 		return nil, fmt.Errorf("invalid PostgreSQL port %d (must be 1-65535)", n.Port)
 	}
 	if n.ConnLimitSet && n.ConnLimit < -1 {
@@ -207,6 +226,9 @@ func ExecuteClone(opts *CloneOptions) error {
 	if err := prepareClone(n); err != nil {
 		return cloneExitError(err)
 	}
+	if n.Plan {
+		return output.RenderPlan(BuildClonePlan(n))
+	}
 	printClonePreflight(n.Preflight, n.Warnings)
 	if !n.Yes {
 		if err := confirmCloneWarnings(n.Warnings, "CLONE"); err != nil {
@@ -221,23 +243,30 @@ func ExecuteClone(opts *CloneOptions) error {
 	return nil
 }
 
+func cloneFailResult(err error) *output.Result {
+	if cloneErr, ok := err.(*CloneError); ok {
+		return output.Fail(cloneErr.Code, cloneErr.Error())
+	}
+	return output.Fail(output.CodeForkPrecheckFailed, err.Error())
+}
+
 func ExecuteCloneResult(opts *CloneOptions) *output.Result {
 	n, err := NormalizeCloneOptions(opts)
 	if err != nil {
 		return output.Fail(output.CodeForkInvalidArgs, err.Error())
 	}
+	if !n.Plan && !n.Yes {
+		return output.Fail(output.CodeForkConfirmationRequired, "pg clone requires explicit confirmation")
+	}
 	if err := prepareClone(n); err != nil {
-		if cloneErr, ok := err.(*CloneError); ok {
-			return output.Fail(cloneErr.Code, cloneErr.Error())
-		}
-		return output.Fail(output.CodeForkPrecheckFailed, err.Error())
+		return cloneFailResult(err)
+	}
+	if n.Plan {
+		return output.OK("database clone plan", BuildClonePlan(n))
 	}
 	data, err := executePreparedClone(n)
 	if err != nil {
-		if cloneErr, ok := err.(*CloneError); ok {
-			return output.Fail(cloneErr.Code, cloneErr.Error())
-		}
-		return output.Fail(output.CodeForkPrecheckFailed, err.Error())
+		return cloneFailResult(err)
 	}
 	return output.OK("database clone completed", data)
 }
@@ -245,6 +274,9 @@ func ExecuteCloneResult(opts *CloneOptions) *output.Result {
 func BuildClonePlan(opts *CloneOptions) *output.Plan {
 	if opts == nil {
 		return &output.Plan{Command: "pig pg clone"}
+	}
+	if err := validateCloneDatabaseNames(opts); err != nil {
+		return &output.Plan{Command: "pig pg clone", Preconditions: []output.Check{{Name: "database names", Status: "blocked", Detail: err.Error()}}}
 	}
 	strategy := cloneStrategyForVersion(opts.Preflight.ServerVersion)
 	actions := []output.Action{
@@ -281,15 +313,23 @@ func BuildClonePlan(opts *CloneOptions) *output.Plan {
 }
 
 func BuildCloneCommand(opts *CloneOptions) string {
-	if opts == nil {
+	if opts == nil || validateCloneDatabaseNames(opts) != nil {
 		return "pig pg clone"
 	}
-	args := []string{"pig", "pg", "clone", opts.SourceDB}
+	args := []string{"pig", "pg", "clone"}
+	names := []string{opts.SourceDB}
 	if opts.DestDB != "" {
-		args = append(args, opts.DestDB)
+		names = append(names, opts.DestDB)
 	}
-	if opts.Port != 0 && opts.Port != 5432 {
-		args = append(args, "--port", fmt.Sprintf("%d", opts.Port))
+	flagLike := strings.HasPrefix(opts.SourceDB, "-") || strings.HasPrefix(opts.DestDB, "-")
+	if !flagLike {
+		args = append(args, names...)
+	}
+	if opts.Port != 0 {
+		args = append(args, "--port", strconv.Itoa(opts.Port))
+	}
+	if opts.DbSU != "" {
+		args = append(args, "--dbsu", opts.DbSU)
 	}
 	if opts.ConnDB != "" && opts.ConnDB != "postgres" {
 		args = append(args, "--conn-db", opts.ConnDB)
@@ -298,13 +338,17 @@ func BuildCloneCommand(opts *CloneOptions) string {
 		args = append(args, "--owner", opts.Owner)
 	}
 	if opts.ConnLimitSet {
-		args = append(args, "--conn-limit", fmt.Sprintf("%d", opts.ConnLimit))
+		args = append(args, "--conn-limit", strconv.Itoa(opts.ConnLimit))
 	}
 	if opts.Yes {
-		args = append(args, "-y")
+		args = append(args, "--yes")
 	}
 	if opts.Plan {
 		args = append(args, "--plan")
+	}
+	if flagLike {
+		args = append(args, "--")
+		args = append(args, names...)
 	}
 	return utils.ShellQuoteArgs(args)
 }
@@ -613,22 +657,19 @@ func detectDatabaseCloneModeAs(dbsu, path string) (DatabaseCloneMode, string, er
 	if mount == "" || fs == "" {
 		return DatabaseCloneModeCopy, "", fmt.Errorf("unable to detect filesystem for %s", path)
 	}
-	switch strings.ToLower(fs) {
-	case "xfs":
-		if xfsReflinkEnabled(mount) {
-			return DatabaseCloneModeCOW, fs, nil
-		}
-		return DatabaseCloneModeCopy, fs, nil
-	case "btrfs", "bcachefs", "ocfs2", "apfs":
+	if fsSupportsCOW(mount, fs, true) {
 		return DatabaseCloneModeCOW, fs, nil
-	default:
-		return DatabaseCloneModeCopy, fs, nil
 	}
+	return DatabaseCloneModeCopy, fs, nil
 }
 
 func cloneResult(opts *CloneOptions, elapsed time.Duration) CloneResult {
 	warnings := append([]string{}, opts.Warnings...)
 	preflight := opts.Preflight
+	dropTarget := []string{opts.DestDB}
+	if strings.HasPrefix(opts.DestDB, "-") {
+		dropTarget = []string{"--", opts.DestDB}
+	}
 	data := CloneResult{
 		Kind:           "database",
 		Source:         opts.SourceDB,
@@ -638,7 +679,7 @@ func cloneResult(opts *CloneOptions, elapsed time.Duration) CloneResult {
 		CloneMode:      cloneStrategyForVersion(preflight.ServerVersion),
 		Started:        true,
 		ConnectCommand: utils.ShellQuoteArgs([]string{"psql", "-p", fmt.Sprintf("%d", opts.Port), "-d", opts.DestDB}),
-		CleanupCommand: utils.ShellQuoteArgs([]string{"dropdb", "-p", fmt.Sprintf("%d", opts.Port), opts.DestDB}),
+		CleanupCommand: utils.ShellQuoteArgs(append([]string{"dropdb", "-p", strconv.Itoa(opts.Port)}, dropTarget...)),
 		Duration:       elapsed.Seconds(),
 		Preflight:      &preflight,
 		Warnings:       warnings,
@@ -684,10 +725,6 @@ func valueOrUnknown(value string) string {
 		return "unknown"
 	}
 	return value
-}
-
-func validClonePort(port int) bool {
-	return port >= 1 && port <= 65535
 }
 
 func exitCloneError(code int, err error) error {

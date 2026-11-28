@@ -36,6 +36,7 @@ type RestoreOptions struct {
 	ExtraArgs      []string
 	Yes            bool // Skip confirmation and countdown
 
+	Quiet         bool // Capture native diagnostics during structured recovery
 	SuppressHints bool // Suppress post-restore hints when restore is orchestrated by another command
 }
 
@@ -70,7 +71,9 @@ func Restore(cfg *Config, opts *RestoreOptions) error {
 	}
 
 	args := buildRestoreArgs(effCfg, opts, normalizedTime)
-	printRestorePlan(effCfg, opts, normalizedTime)
+	if !opts.Quiet {
+		printRestorePlan(effCfg, opts, normalizedTime)
+	}
 
 	// Confirmation with signal handling
 	if !opts.Yes {
@@ -82,6 +85,16 @@ func Restore(cfg *Config, opts *RestoreOptions) error {
 		}
 	}
 
+	if opts.Quiet {
+		out, err := RunPgBackRestOutput(effCfg, "restore", args)
+		if err != nil {
+			if IsBackupNotFoundError(combineCommandError(out, err)) {
+				return fmt.Errorf("backup set not found: %w", commandFailure("restore", err))
+			}
+			return commandFailure("restore", err)
+		}
+		return nil
+	}
 	if err := RunPgBackRest(effCfg, "restore", args, true); err != nil {
 		return err
 	}
@@ -444,24 +457,23 @@ func restoreTargetAction(opts *RestoreOptions) (string, error) {
 	return opts.TargetAction, nil
 }
 
-// checkPostgresStopped verifies PostgreSQL is not running.
-// Prints a WARNING and returns error if PostgreSQL is running.
-// Uses DBSU privilege escalation to read postmaster.pid file.
-func checkPostgresStopped(cfg *Config, dataDir string) error {
-	dir := getDataDir(cfg, dataDir)
+func checkPostgresRunningForRestore(cfg *Config, dataDir string) (running bool, pid int, dir string) {
+	dir = getDataDir(cfg, dataDir)
 	dbsu := cfg.DbSU
 	if dbsu == "" {
 		dbsu = utils.GetDBSU("")
 	}
-
 	logrus.Debugf("checking PostgreSQL status: dataDir=%s, dbsu=%s, currentUser=%s",
 		dir, dbsu, config.CurrentUser)
-
-	// Use DBSU-aware function to check PostgreSQL status
-	running, pid := postgres.CheckPostgresRunningAsDBSU(dbsu, dir)
+	running, pid = postgres.CheckPostgresRunningAsDBSU(dbsu, dir)
 	logrus.Debugf("PostgreSQL check result: running=%v, pid=%d", running, pid)
+	return running, pid, dir
+}
 
-	if running {
+// checkPostgresStopped verifies PostgreSQL is not running.
+// Prints a WARNING and returns error if PostgreSQL is running.
+func checkPostgresStopped(cfg *Config, dataDir string) error {
+	if running, pid, dir := checkPostgresRunningForRestore(cfg, dataDir); running {
 		fmt.Fprintf(os.Stderr, "\n%sWARNING: PostgreSQL is running (PID: %d) in %s%s\n", utils.ColorYellow, pid, dir, utils.ColorReset)
 		fmt.Fprintf(os.Stderr, "%sPlease stop PostgreSQL first: pig pg stop%s\n\n", utils.ColorYellow, utils.ColorReset)
 		return fmt.Errorf("cannot restore while PostgreSQL is running")

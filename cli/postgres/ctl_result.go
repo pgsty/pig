@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/utils"
 
@@ -50,32 +49,29 @@ type PgInitResultData struct {
 	Warnings       []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
-// InitOK creates a successful result for pg init operation.
-func InitOK(dataDir string, version int, settings InitDBSettings) *output.Result {
-	return output.OK("PostgreSQL cluster initialized successfully", &PgInitResultData{
+func initResultData(dataDir string, version int, settings InitDBSettings, force bool) *PgInitResultData {
+	return &PgInitResultData{
 		DataDir:        dataDir,
 		Version:        version,
 		LocaleProvider: settings.LocaleProvider,
 		Locale:         settings.Locale,
 		Encoding:       settings.Encoding,
 		Checksum:       settings.DataChecksums,
+		Force:          force,
 		Warnings:       settings.Warnings,
-	})
+	}
+}
+
+// InitOK creates a successful result for pg init operation.
+func InitOK(dataDir string, version int, settings InitDBSettings) *output.Result {
+	return output.OK("PostgreSQL cluster initialized successfully", initResultData(dataDir, version, settings, false))
 }
 
 // InitOKForce creates a successful result for pg init operation with --force flag.
 // When --force is used, an existing data directory was removed before initialization.
 func InitOKForce(dataDir string, version int, settings InitDBSettings) *output.Result {
-	return output.OK("PostgreSQL cluster initialized (force mode)", &PgInitResultData{
-		DataDir:        dataDir,
-		Version:        version,
-		LocaleProvider: settings.LocaleProvider,
-		Locale:         settings.Locale,
-		Encoding:       settings.Encoding,
-		Checksum:       settings.DataChecksums,
-		Force:          true,
-		Warnings:       settings.Warnings,
-	}).WithDetail("Previous data directory was removed")
+	return output.OK("PostgreSQL cluster initialized (force mode)", initResultData(dataDir, version, settings, true)).
+		WithDetail("Previous data directory was removed")
 }
 
 // ============================================================================
@@ -229,62 +225,60 @@ var (
 	ctlCheckRunningState = checkPostgresRunningAsDBSUWithError
 )
 
+func checkCtlDataDir(dbsu, dataDir string, data any, check func(string, string) (bool, bool, error)) *output.Result {
+	exists, initialized, err := check(dbsu, dataDir)
+	if err != nil {
+		return output.Fail(output.CodePgPermissionDenied, "Permission denied checking PostgreSQL data directory").
+			WithData(data).WithDetail(err.Error())
+	}
+	if !exists {
+		return output.Fail(output.CodePgStatusDataDirNotFound, "PostgreSQL data directory not found").
+			WithData(data).WithDetail("data_dir=" + dataDir)
+	}
+	if !initialized {
+		return output.Fail(output.CodePgStatusNotInitialized, "Data directory not initialized").
+			WithData(data).WithDetail(fmt.Sprintf("data_dir=%s (run 'pig pg init' first)", dataDir))
+	}
+	return nil
+}
+
+func checkCtlRunning(dbsu, dataDir string, data any, check func(string, string) (bool, int, string, error)) (bool, int, *output.Result) {
+	running, pid, _, err := check(dbsu, dataDir)
+	if err != nil {
+		return false, 0, output.Fail(output.CodePgPermissionDenied, "Permission denied checking PostgreSQL status").
+			WithData(data).WithDetail(err.Error())
+	}
+	return running, pid, nil
+}
+
 // StartResult executes pg start and returns a structured result.
 // It captures the PID before/after and handles errors with appropriate codes.
 func StartResult(cfg *Config, opts *StartOptions) *output.Result {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
+	emptyData := &PgStartResultData{DataDir: dataDir}
 
-	// Pre-check: data directory initialization (permission-aware)
-	exists, initialized, err := ctlCheckDataDirState(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL data directory").
-			WithData(&PgStartResultData{DataDir: dataDir}).
-			WithDetail(err.Error())
+	if fail := checkCtlDataDir(dbsu, dataDir, emptyData, ctlCheckDataDirState); fail != nil {
+		return fail
 	}
-	if !exists {
-		return output.Fail(output.CodePgStatusDataDirNotFound,
-			"PostgreSQL data directory not found").
-			WithData(&PgStartResultData{DataDir: dataDir}).
-			WithDetail(fmt.Sprintf("data_dir=%s", dataDir))
-	}
-	if !initialized {
-		return output.Fail(output.CodePgStatusNotInitialized,
-			"Data directory not initialized").
-			WithData(&PgStartResultData{DataDir: dataDir}).
-			WithDetail(fmt.Sprintf("data_dir=%s (run 'pig pg init' first)", dataDir))
-	}
-
-	// Pre-check: already running? (permission-aware)
-	// Idempotent success (B06/B22): already running is not an error.
-	running, pid, _, err := ctlCheckRunningState(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL status").
-			WithData(&PgStartResultData{DataDir: dataDir}).
-			WithDetail(err.Error())
+	running, pid, fail := checkCtlRunning(dbsu, dataDir, emptyData, ctlCheckRunningState)
+	if fail != nil {
+		return fail
 	}
 	if running {
 		return StartOKAlready(pid, dataDir)
 	}
 
-	// Execute the start operation
-	err = Start(cfg, opts)
-	if err != nil {
+	if err := Start(cfg, opts); err != nil {
 		code := classifyCtlError(err, output.CodePgStartFailed)
 		return output.Fail(code, "Failed to start PostgreSQL").
-			WithData(&PgStartResultData{DataDir: dataDir}).
-			WithDetail(err.Error())
+			WithData(emptyData).WithDetail(err.Error())
 	}
 
-	// Handle no-wait mode
-	noWait := opts != nil && opts.NoWait
-	if noWait {
+	if opts != nil && opts.NoWait {
 		return StartOKNoWait(dataDir)
 	}
 
-	// Post-check: get new PID (with retry for race conditions)
 	newPID := waitForPID(dbsu, dataDir, defaultPidWaitTimeout)
 	if newPID == 0 {
 		return output.Fail(output.CodePgTimeout, "Timed out waiting for PostgreSQL PID").
@@ -299,41 +293,29 @@ func StartResult(cfg *Config, opts *StartOptions) *output.Result {
 func StopResult(cfg *Config, opts *StopOptions) *output.Result {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
-
-	// Get stop mode
 	mode := DefaultStopMode
 	if opts != nil && opts.Mode != "" {
 		mode = strings.ToLower(opts.Mode)
 	}
 
-	// Pre-check: get current PID (permission-aware)
-	// Idempotent success (B22): already stopped is not an error.
-	running, stoppedPID, _, err := ctlCheckRunningState(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL status").
-			WithData(&PgStopResultData{StoppedPID: 0, DataDir: dataDir, Mode: mode}).
-			WithDetail(err.Error())
+	running, stoppedPID, fail := checkCtlRunning(dbsu, dataDir, &PgStopResultData{StoppedPID: 0, DataDir: dataDir, Mode: mode}, ctlCheckRunningState)
+	if fail != nil {
+		return fail
 	}
 	if !running {
 		return StopOKAlready(dataDir, mode)
 	}
 
-	// Execute the stop operation
-	err = Stop(cfg, opts)
-	if err != nil {
+	if err := Stop(cfg, opts); err != nil {
 		code := classifyCtlError(err, output.CodePgStopFailed)
 		return output.Fail(code, "Failed to stop PostgreSQL").
 			WithData(&PgStopResultData{StoppedPID: stoppedPID, DataDir: dataDir, Mode: mode}).
 			WithDetail(err.Error())
 	}
 
-	// Handle no-wait mode
-	noWait := opts != nil && opts.NoWait
-	if noWait {
+	if opts != nil && opts.NoWait {
 		return StopOKNoWait(stoppedPID, dataDir, mode)
 	}
-
 	return StopOK(stoppedPID, dataDir, mode)
 }
 
@@ -342,44 +324,32 @@ func StopResult(cfg *Config, opts *StopOptions) *output.Result {
 func RestartResult(cfg *Config, opts *RestartOptions) *output.Result {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
-
-	// Get restart mode
 	mode := DefaultStopMode
 	if opts != nil && opts.Mode != "" {
 		mode = strings.ToLower(opts.Mode)
 	}
 
-	// Pre-check: get current PID (permission-aware)
-	running, oldPID, _, err := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL status").
-			WithData(&PgRestartResultData{OldPID: 0, DataDir: dataDir, Mode: mode}).
-			WithDetail(err.Error())
+	running, oldPID, fail := checkCtlRunning(dbsu, dataDir, &PgRestartResultData{OldPID: 0, DataDir: dataDir, Mode: mode}, checkPostgresRunningAsDBSUWithError)
+	if fail != nil {
+		return fail
 	}
 	if !running {
-		return output.Fail(output.CodePgNotRunning,
-			"PostgreSQL is not running").
+		return output.Fail(output.CodePgNotRunning, "PostgreSQL is not running").
 			WithData(&PgRestartResultData{OldPID: oldPID, DataDir: dataDir, Mode: mode}).
 			WithDetail("Cannot restart a stopped server")
 	}
 
-	// Execute the restart operation
-	err = Restart(cfg, opts)
-	if err != nil {
+	if err := Restart(cfg, opts); err != nil {
 		code := classifyCtlError(err, output.CodePgRestartFailed)
 		return output.Fail(code, "Failed to restart PostgreSQL").
 			WithData(&PgRestartResultData{OldPID: oldPID, DataDir: dataDir, Mode: mode}).
 			WithDetail(err.Error())
 	}
 
-	// Handle no-wait mode
-	noWait := opts != nil && opts.NoWait
-	if noWait {
+	if opts != nil && opts.NoWait {
 		return RestartOKNoWait(oldPID, dataDir, mode)
 	}
 
-	// Post-check: get new PID (with retry for race conditions)
 	newPID := waitForPID(dbsu, dataDir, defaultPidWaitTimeout)
 	if newPID == 0 {
 		return output.Fail(output.CodePgTimeout, "Timed out waiting for PostgreSQL PID after restart").
@@ -394,24 +364,17 @@ func ReloadResult(cfg *Config) *output.Result {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
-	// Pre-check: PostgreSQL must be running (permission-aware)
-	running, pid, _, err := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL status").
-			WithData(&PgReloadResultData{Reloaded: false, DataDir: dataDir}).
-			WithDetail(err.Error())
+	running, pid, fail := checkCtlRunning(dbsu, dataDir, &PgReloadResultData{Reloaded: false, DataDir: dataDir}, checkPostgresRunningAsDBSUWithError)
+	if fail != nil {
+		return fail
 	}
 	if !running {
-		return output.Fail(output.CodePgNotRunning,
-			"PostgreSQL is not running").
+		return output.Fail(output.CodePgNotRunning, "PostgreSQL is not running").
 			WithData(&PgReloadResultData{Reloaded: false, DataDir: dataDir}).
 			WithDetail("Cannot reload configuration on stopped server")
 	}
 
-	// Execute the reload operation
-	err = Reload(cfg)
-	if err != nil {
+	if err := Reload(cfg); err != nil {
 		code := classifyCtlError(err, output.CodePgReloadFailed)
 		return output.Fail(code, "Failed to reload PostgreSQL configuration").
 			WithData(&PgReloadResultData{Reloaded: false, PID: pid, DataDir: dataDir}).
@@ -428,90 +391,19 @@ func ReloadResult(cfg *Config) *output.Result {
 // InitResult executes pg init and returns a structured result.
 // It validates the data directory state and handles errors with appropriate codes.
 func InitResult(cfg *Config, opts *InitOptions) *output.Result {
-	dataDir := GetPgData(cfg)
-	dbsu := GetDbSU(cfg)
-
-	if err := ValidateInitOptions(opts); err != nil {
-		return output.Fail(output.GenericParamError(output.MODULE_PG), "invalid pg init parameters").
-			WithData(&PgInitResultData{DataDir: dataDir}).
-			WithDetail(err.Error())
+	op, failure := prepareInitDB(cfg, opts)
+	if failure != nil {
+		return failure
 	}
-
-	force := false
-
-	if opts != nil {
-		force = opts.Force
-	}
-
-	// Pre-check: data directory state (permission-aware)
-	exists, initialized, err := checkDataDirStateAsDBSU(dbsu, dataDir)
+	removed, err := op.run()
 	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL data directory").
-			WithData(&PgInitResultData{DataDir: dataDir}).
-			WithDetail(err.Error())
+		return output.Fail(classifyCtlError(err, output.CodePgInitFailed), "Failed to initialize PostgreSQL cluster").
+			WithData(initResultData(op.dataDir, op.version, op.settings, removed)).WithDetail(err.Error())
 	}
-	if initialized {
-		if !force {
-			return output.Fail(output.CodePgInitDirExists,
-				"Data directory already initialized").
-				WithData(&PgInitResultData{DataDir: dataDir}).
-				WithDetail(fmt.Sprintf("data_dir=%s exists with PG_VERSION; use --force to overwrite (DANGEROUS)", dataDir))
-		}
-
-		// Force mode: check if PostgreSQL is running (NEVER allow overwrite if running)
-		running, pid, _, err := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-		if err != nil {
-			return output.Fail(classifyCtlError(err, output.CodePgInitFailed),
-				"Cannot determine PostgreSQL running state; initialization not attempted").
-				WithData(&PgInitResultData{DataDir: dataDir}).
-				WithDetail(err.Error())
-		}
-		if running {
-			return output.Fail(output.CodePgInitRunningConflict,
-				"PostgreSQL is running, cannot overwrite").
-				WithData(&PgInitResultData{DataDir: dataDir}).
-				WithDetail(fmt.Sprintf("PID=%d; stop PostgreSQL before using --force", pid))
-		}
+	if removed {
+		return InitOKForce(op.dataDir, op.version, op.settings)
 	}
-
-	// Find PostgreSQL to get version
-	pgVer := 0
-	if cfg != nil {
-		pgVer = cfg.PgVersion
-	}
-	pg, err := ext.FindPostgres(pgVer)
-	if err != nil {
-		return output.Fail(output.CodePgNotFound,
-			"PostgreSQL not found").
-			WithData(&PgInitResultData{DataDir: dataDir}).
-			WithDetail(err.Error())
-	}
-	version := pg.MajorVersion
-	_, settings := buildInitDBArgs(pg.Initdb(), dataDir, version, opts, detectInitDBLocaleAvailable())
-
-	// Execute the init operation
-	err = InitDB(cfg, opts)
-	if err != nil {
-		code := classifyCtlError(err, output.CodePgInitFailed)
-		return output.Fail(code, "Failed to initialize PostgreSQL cluster").
-			WithData(&PgInitResultData{
-				DataDir:        dataDir,
-				Version:        version,
-				LocaleProvider: settings.LocaleProvider,
-				Locale:         settings.Locale,
-				Encoding:       settings.Encoding,
-				Checksum:       settings.DataChecksums,
-				Warnings:       settings.Warnings,
-			}).
-			WithDetail(err.Error())
-	}
-
-	// Success
-	if force && exists {
-		return InitOKForce(dataDir, version, settings)
-	}
-	return InitOK(dataDir, version, settings)
+	return InitOK(op.dataDir, op.version, op.settings)
 }
 
 // ============================================================================
@@ -542,152 +434,71 @@ func PromoteOK(timeline int, previousRole, currentRole, dataDir string, pid int)
 	})
 }
 
+func promoteResultData(dataDir, prevRole, curRole string, pid int) *PgPromoteResultData {
+	return &PgPromoteResultData{
+		Promoted:     false,
+		PreviousRole: prevRole,
+		CurrentRole:  curRole,
+		DataDir:      dataDir,
+		PID:          pid,
+	}
+}
+
 // PromoteResult executes pg promote and returns a structured result.
 // It validates the instance role before/after promotion and handles errors with appropriate codes.
 func PromoteResult(cfg *Config, opts *PromoteOptions) *output.Result {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
+	unknownData := promoteResultData(dataDir, "unknown", "unknown", 0)
 
-	// Pre-check: data directory initialization (permission-aware)
-	exists, initialized, err := checkDataDirStateAsDBSU(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL data directory").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: "unknown",
-				CurrentRole:  "unknown",
-				DataDir:      dataDir,
-			}).
-			WithDetail(err.Error())
+	if fail := checkCtlDataDir(dbsu, dataDir, unknownData, checkDataDirStateAsDBSU); fail != nil {
+		return fail
 	}
-	if !exists {
-		return output.Fail(output.CodePgStatusDataDirNotFound,
-			"PostgreSQL data directory not found").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: "unknown",
-				CurrentRole:  "unknown",
-				DataDir:      dataDir,
-			}).
-			WithDetail(fmt.Sprintf("data_dir=%s", dataDir))
-	}
-	if !initialized {
-		return output.Fail(output.CodePgStatusNotInitialized,
-			"Data directory not initialized").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: "unknown",
-				CurrentRole:  "unknown",
-				DataDir:      dataDir,
-			}).
-			WithDetail(fmt.Sprintf("data_dir=%s (run 'pig pg init' first)", dataDir))
-	}
-
-	// Pre-check: PostgreSQL must be running (permission-aware)
-	running, pid, _, err := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-	if err != nil {
-		return output.Fail(output.CodePgPermissionDenied,
-			"Permission denied checking PostgreSQL status").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: "unknown",
-				CurrentRole:  "unknown",
-				DataDir:      dataDir,
-			}).
-			WithDetail(err.Error())
+	running, pid, fail := checkCtlRunning(dbsu, dataDir, unknownData, checkPostgresRunningAsDBSUWithError)
+	if fail != nil {
+		return fail
 	}
 	if !running {
-		return output.Fail(output.CodePgNotRunning,
-			"PostgreSQL is not running").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: "unknown",
-				CurrentRole:  "unknown",
-				DataDir:      dataDir,
-			}).
-			WithDetail("Cannot promote a stopped instance")
+		return output.Fail(output.CodePgNotRunning, "PostgreSQL is not running").
+			WithData(unknownData).WithDetail("Cannot promote a stopped instance")
 	}
 
-	// Get previous role before promotion
 	previousRole := detectRoleString(cfg)
-
-	// Pre-check: if already primary, return state error
 	if previousRole == "primary" {
-		return output.Fail(output.CodePgAlreadyPrimary,
-			"PostgreSQL is already primary").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: previousRole,
-				CurrentRole:  previousRole,
-				DataDir:      dataDir,
-				PID:          pid,
-			}).
+		return output.Fail(output.CodePgAlreadyPrimary, "PostgreSQL is already primary").
+			WithData(promoteResultData(dataDir, previousRole, previousRole, pid)).
 			WithDetail("Instance is already primary, no promotion needed")
 	}
-
-	// Pre-check: if role is unknown, might be misconfigured for replication
 	if previousRole == "unknown" {
-		return output.Fail(output.CodePgReplicationNotConfigured,
-			"Cannot determine instance role").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: previousRole,
-				CurrentRole:  "unknown",
-				DataDir:      dataDir,
-				PID:          pid,
-			}).
+		return output.Fail(output.CodePgReplicationNotConfigured, "Cannot determine instance role").
+			WithData(promoteResultData(dataDir, previousRole, "unknown", pid)).
 			WithDetail("Unable to detect if instance is primary or standby; replication may not be configured")
 	}
 
-	// Execute the promote operation
-	err = Promote(cfg, opts)
-	if err != nil {
+	if err := Promote(cfg, opts); err != nil {
 		code := classifyCtlError(err, output.CodePgPromoteFailed)
 		return output.Fail(code, "Failed to promote PostgreSQL standby").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				PreviousRole: previousRole,
-				CurrentRole:  previousRole,
-				DataDir:      dataDir,
-				PID:          pid,
-			}).
+			WithData(promoteResultData(dataDir, previousRole, previousRole, pid)).
 			WithDetail(err.Error())
 	}
 
-	// No-wait mode: do not wait for role change
 	if opts != nil && opts.NoWait {
-		return output.OK("Promotion initiated (no-wait mode)", &PgPromoteResultData{
-			Promoted:     false,
-			PreviousRole: previousRole,
-			CurrentRole:  "unknown",
-			DataDir:      dataDir,
-			PID:          pid,
-			NoWait:       true,
-		}).WithDetail("Role change not verified; check 'pig pg role' or 'pig pg status'")
+		data := promoteResultData(dataDir, previousRole, "unknown", pid)
+		data.NoWait = true
+		return output.OK("Promotion initiated (no-wait mode)", data).
+			WithDetail("Role change not verified; check 'pig pg role' or 'pig pg status'")
 	}
 
-	// Post-check: get current role after promotion (with retry for role change propagation)
 	currentRole := waitForRoleChange(cfg, "primary", defaultRoleWaitTimeout)
 	if currentRole == "" {
 		currentRole = detectRoleString(cfg)
 	}
-
-	// Get timeline after promotion
 	timeline := getTimeline(cfg, dbsu)
-
-	// Verify promotion succeeded
 	if currentRole != "primary" {
-		return output.Fail(output.CodePgPromoteFailed,
-			"Promotion completed but role did not change to primary").
-			WithData(&PgPromoteResultData{
-				Promoted:     false,
-				Timeline:     timeline,
-				PreviousRole: previousRole,
-				CurrentRole:  currentRole,
-				DataDir:      dataDir,
-				PID:          pid,
-			}).
+		data := promoteResultData(dataDir, previousRole, currentRole, pid)
+		data.Timeline = timeline
+		return output.Fail(output.CodePgPromoteFailed, "Promotion completed but role did not change to primary").
+			WithData(data).
 			WithDetail(fmt.Sprintf("Expected role 'primary', got '%s'", currentRole))
 	}
 

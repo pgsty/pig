@@ -204,9 +204,10 @@ func fetchLatestPigVersion(latestURL string) (string, error) {
 	return version, nil
 }
 
+var pigSemverRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
+
 func ValidVersion(version string) bool {
-	re := regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
-	return re.MatchString(version)
+	return pigSemverRe.MatchString(version)
 }
 
 func PrintInstallMethod() {

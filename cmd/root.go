@@ -152,26 +152,15 @@ func commandSkipsEnvironment(cmd *cobra.Command) bool {
 // validateOutputFormat validates and normalizes the output format.
 // Returns the normalized format (lowercase) if valid, otherwise returns "text".
 func validateOutputFormat(format string) string {
-	normalized, valid := normalizeOutputFormat(format)
-	if valid {
+	if normalized, valid := config.NormalizeOutputFormat(format); valid {
 		return normalized
 	}
 	return config.OUTPUT_TEXT
 }
 
-func normalizeOutputFormat(format string) (string, bool) {
-	normalized := strings.ToLower(strings.TrimSpace(format))
-	for _, valid := range config.ValidOutputFormats {
-		if normalized == valid {
-			return normalized, true
-		}
-	}
-	return normalized, false
-}
-
 // initOutputFormat validates the outputFormat flag and syncs it to config.OutputFormat.
 func initOutputFormat() error {
-	validated, valid := normalizeOutputFormat(outputFormat)
+	validated, valid := config.NormalizeOutputFormat(outputFormat)
 	if !valid {
 		return fmt.Errorf("invalid output format %q (expected one of: %s)", outputFormat, strings.Join(config.ValidOutputFormats, ", "))
 	}

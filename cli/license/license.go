@@ -289,6 +289,8 @@ func (lm *LicenseManager) Register(license string) error {
 	return nil
 }
 
+var licenseTypePattern = regexp.MustCompile(`type=(\w+)`)
+
 // LicenseType returns the license type from claim subject.
 func (lm *LicenseManager) LicenseType() string {
 	if !lm.Valid {
@@ -298,8 +300,7 @@ func (lm *LicenseManager) LicenseType() string {
 	if err != nil {
 		return ""
 	}
-	re := regexp.MustCompile(`type=(\w+)`)
-	matches := re.FindStringSubmatch(sub)
+	matches := licenseTypePattern.FindStringSubmatch(sub)
 	if len(matches) > 1 {
 		return matches[1]
 	}

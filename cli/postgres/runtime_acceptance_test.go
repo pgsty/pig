@@ -48,14 +48,14 @@ func TestRuntimePermissionDenialBlocksForcedInitAndLifecycle(t *testing.T) {
 	}
 	cfg := runtimeFixture(t, dbsu, 1, "")
 	// This goes through the actual destructive caller, using only a temporary directory.
-	err := InitDB(cfg, &InitOptions{Force: true})
+	err := InitDB(cfg, &InitOptions{Force: true, Yes: true})
 	if _, statErr := os.Stat(filepath.Join(cfg.PgData, "PG_VERSION")); statErr != nil {
 		t.Fatalf("EPERM allowed forced init to remove PGDATA: err=%v stat=%v", err, statErr)
 	}
 	if err == nil {
 		t.Fatal("forced init accepted an unknown running state")
 	}
-	if result := InitResult(cfg, &InitOptions{Force: true}); result.Success || result.Code != output.CodePgPermissionDenied {
+	if result := InitResult(cfg, &InitOptions{Force: true, Yes: true}); result.Success || result.Code != output.CodePgPermissionDenied {
 		t.Fatalf("permission failure reported as a running conflict: %+v", result)
 	}
 	if role, err := DetectRole(cfg, nil); err == nil || role != nil {
@@ -147,7 +147,7 @@ func TestRuntimeInitDistinguishesUnknownAndRunning(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			result := InitResult(cfg, &InitOptions{Force: true})
+			result := InitResult(cfg, &InitOptions{Force: true, Yes: true})
 			if result.Success || result.Code != want {
 				t.Fatalf("unexpected init result: %+v", result)
 			}
@@ -244,7 +244,7 @@ exec "$@"
 			if result := StatusResult(cfg); result.Success || result.Code == output.CodePgStatusNotRunning {
 				t.Fatalf("probe error became stopped: %+v", result)
 			}
-			if err := InitDB(cfg, &InitOptions{Force: true}); err == nil {
+			if err := InitDB(cfg, &InitOptions{Force: true, Yes: true}); err == nil {
 				t.Fatal("forced init accepted unknown state")
 			}
 			if _, err := os.Stat(filepath.Join(cfg.PgData, "PG_VERSION")); err != nil {

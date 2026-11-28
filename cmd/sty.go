@@ -413,12 +413,8 @@ var pigstyGrafanaStyleCmd = &cobra.Command{
 }
 
 func styGrafanaOptions(args []string) stycli.GrafanaOptions {
-	path := ""
-	if len(args) > 0 {
-		path = args[0]
-	}
 	return stycli.GrafanaOptions{
-		Home: config.PigstyHome, Inventory: config.PigstyConfig, Path: path, DumpDir: pigstyGrafanaDumpDir,
+		Home: config.PigstyHome, Inventory: config.PigstyConfig, Path: firstArg(args), DumpDir: pigstyGrafanaDumpDir,
 		Endpoint: pigstyGrafanaEndpoint, Username: pigstyGrafanaUsername,
 		Password: pigstyGrafanaPassword, PasswordFile: pigstyGrafanaPasswordFile, All: pigstyGrafanaAll,
 		Yes: pigstyGrafanaYes, DryRun: pigstyGrafanaDryRun,

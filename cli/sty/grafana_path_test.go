@@ -40,6 +40,7 @@ func TestResolveGrafanaScopeShapes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer scope.anchor.Close()
 			if scope.Root != root || scope.Kind != test.kind || scope.FolderUID != test.folderUID || scope.UID != test.uid {
 				t.Fatalf("scope = %+v", scope)
 			}
@@ -99,6 +100,7 @@ func TestResolveGrafanaDumpScopeAllowsArbitraryDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer scope.anchor.Close()
 	if scope.Kind != grafanaScopeRoot || scope.Root != destination || scope.Path != destination {
 		t.Fatalf("scope = %+v", scope)
 	}
@@ -158,6 +160,7 @@ func TestLoadGrafanaScopeAssetsIsDeterministicAndStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer scope.anchor.Close()
 	if err := loadGrafanaScopeAssets(scope); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +198,7 @@ func TestLoadGrafanaScopeAcceptsDashboardV2Resource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer scope.anchor.Close()
 	if err := loadGrafanaScopeAssets(scope); err != nil {
 		t.Fatal(err)
 	}
@@ -236,6 +240,7 @@ func TestLoadGrafanaScopeRejectsUnsupportedDashboardResourceVersion(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer scope.anchor.Close()
 	if err := loadGrafanaScopeAssets(scope); err == nil || !strings.Contains(err.Error(), "unsupported Grafana dashboard resource") {
 		t.Fatalf("unsupported resource error = %v", err)
 	}
@@ -249,5 +254,49 @@ func writeGrafanaTestDashboard(t *testing.T, filename, uid string) {
 	raw := []byte(`{"id":null,"uid":"` + uid + `","title":"` + uid + `","version":1}`)
 	if err := os.WriteFile(filename, raw, 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGrafanaDumpRejectsSubstitutedDirectory(t *testing.T) {
+	home, outside := t.TempDir(), t.TempDir()
+	parent := filepath.Join(home, "files")
+	if err := os.Symlink(outside, parent); err != nil {
+		t.Fatal(err)
+	}
+	options := GrafanaOptions{Home: home}
+	if _, err := resolveGrafanaDumpScope(options); err == nil {
+		t.Fatal("accepted symlink above the default corpus")
+	}
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(parent, "grafana", "db")
+	if err := os.MkdirAll(folder, 0755); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := resolveGrafanaDumpScope(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scope.anchor.Close()
+	if err := os.Rename(folder, folder+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, folder); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(folder, "dash.json")
+	external := filepath.Join(outside, "dash.json")
+	if err := os.WriteFile(external, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scope.readFile(target); err == nil {
+		t.Fatal("read through a replaced folder")
+	}
+	if err := scope.writeAtomicFile(target, []byte("changed")); err == nil {
+		t.Fatal("wrote through a replaced folder")
+	}
+	if got, err := os.ReadFile(external); err != nil || string(got) != "original" {
+		t.Fatalf("external file changed: %q, %v", got, err)
 	}
 }

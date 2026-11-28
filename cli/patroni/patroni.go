@@ -430,14 +430,22 @@ func currentLogFile(logDirOverride, dbsu string) (string, error) {
 	return path, nil
 }
 
-func LogTail(logDirOverride, dbsu string, lines int) error {
-	if lines <= 0 {
-		return fmt.Errorf("lines must be positive")
+func preparePatroniLogFile(logDirOverride, dbsu string, lines int, allowZeroLines bool) (logFile, effDBSU string, err error) {
+	if lines < 0 || (!allowZeroLines && lines == 0) {
+		return "", "", fmt.Errorf("lines must be positive")
 	}
 	if dbsu == "" {
 		dbsu = utils.GetDBSU("")
 	}
-	logFile, err := currentLogFile(logDirOverride, dbsu)
+	logFile, err = currentLogFile(logDirOverride, dbsu)
+	if err != nil {
+		return "", "", err
+	}
+	return logFile, dbsu, nil
+}
+
+func LogTail(logDirOverride, dbsu string, lines int) error {
+	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
 		return err
 	}
@@ -447,13 +455,7 @@ func LogTail(logDirOverride, dbsu string, lines int) error {
 }
 
 func LogCat(logDirOverride, dbsu string, lines int) error {
-	if lines <= 0 {
-		return fmt.Errorf("lines must be positive")
-	}
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-	logFile, err := currentLogFile(logDirOverride, dbsu)
+	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
 		return err
 	}
@@ -463,13 +465,7 @@ func LogCat(logDirOverride, dbsu string, lines int) error {
 }
 
 func LogShowJSONL(logDirOverride, dbsu string, lines int) error {
-	if lines <= 0 {
-		return fmt.Errorf("lines must be positive")
-	}
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-	logFile, err := currentLogFile(logDirOverride, dbsu)
+	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
 		return err
 	}
@@ -481,13 +477,7 @@ func LogShowJSONL(logDirOverride, dbsu string, lines int) error {
 }
 
 func LogGrep(logDirOverride, dbsu, pattern string, lines int) error {
-	if lines < 0 {
-		return fmt.Errorf("lines must be positive")
-	}
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-	logFile, err := currentLogFile(logDirOverride, dbsu)
+	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, true)
 	if err != nil {
 		return err
 	}

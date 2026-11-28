@@ -79,6 +79,26 @@ type RepoStatusData struct {
  * Text Methods for DTOs
  ********************/
 
+func writeRepoSummaryLine(sb *strings.Builder, prefix string, repo *RepoSummary) {
+	fmt.Fprintf(sb, "  %s { name: %-14s ,description: %-20s ,module: %-8s ,releases: %-19s ,arch: %-17s ,baseurl: '%s' }\n",
+		prefix, repo.Name, fmt.Sprintf("'%s'", repo.Description), repo.Module,
+		formatIntSlice(repo.Releases), formatStrSlice(repo.Arch), repo.BaseURL)
+}
+
+func formatRollbackText(info *RollbackInfo, reason string) string {
+	if info.Success {
+		return fmt.Sprintf("Restored %d original repository files %s", len(info.RestoredFiles), reason)
+	}
+	return fmt.Sprintf("Repository rollback failed: %s", info.Error)
+}
+
+func formatCacheUpdateText(success bool, command, errMsg string) string {
+	if success {
+		return fmt.Sprintf("Cache updated successfully (command: %s)", command)
+	}
+	return fmt.Sprintf("Cache update failed: %s (command: %s)", errMsg, command)
+}
+
 // Text returns a human-readable representation of RepoListData
 // that matches the output quality of the old List()/ListAll() functions.
 func (r *RepoListData) Text() string {
@@ -87,15 +107,13 @@ func (r *RepoListData) Text() string {
 	}
 	var sb strings.Builder
 
-	// OS environment header
 	if r.OSEnv != nil {
-		sb.WriteString(fmt.Sprintf("os_environment: {code: %s, arch: %s, type: %s, major: %d}\n",
-			r.OSEnv.Code, r.OSEnv.Arch, r.OSEnv.Type, r.OSEnv.Major))
+		fmt.Fprintf(&sb, "os_environment: {code: %s, arch: %s, type: %s, major: %d}\n",
+			r.OSEnv.Code, r.OSEnv.Arch, r.OSEnv.Type, r.OSEnv.Major)
 	}
 
 	if r.ShowAll {
-		// Show all repos with available/unavailable markers
-		sb.WriteString(fmt.Sprintf("repo_rawdata:  # {total: %d}\n", r.RepoCount))
+		fmt.Fprintf(&sb, "repo_rawdata:  # {total: %d}\n", r.RepoCount)
 		for _, repo := range r.Repos {
 			if repo == nil {
 				continue
@@ -104,33 +122,26 @@ func (r *RepoListData) Text() string {
 			if !repo.Available {
 				marker = "x"
 			}
-			sb.WriteString(fmt.Sprintf("  %s { name: %-14s ,description: %-20s ,module: %-8s ,releases: %-19s ,arch: %-17s ,baseurl: '%s' }\n",
-				marker, repo.Name, fmt.Sprintf("'%s'", repo.Description), repo.Module,
-				formatIntSlice(repo.Releases), formatStrSlice(repo.Arch), repo.BaseURL))
+			writeRepoSummaryLine(&sb, marker, repo)
 		}
 	} else {
-		// Show available repos
-		sb.WriteString(fmt.Sprintf("repo_upstream:  # Available Repo: %d\n", r.RepoCount))
+		fmt.Fprintf(&sb, "repo_upstream:  # Available Repo: %d\n", r.RepoCount)
 		for _, repo := range r.Repos {
 			if repo == nil {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("  - { name: %-14s ,description: %-20s ,module: %-8s ,releases: %-19s ,arch: %-17s ,baseurl: '%s' }\n",
-				repo.Name, fmt.Sprintf("'%s'", repo.Description), repo.Module,
-				formatIntSlice(repo.Releases), formatStrSlice(repo.Arch), repo.BaseURL))
+			writeRepoSummaryLine(&sb, "-", repo)
 		}
 
-		// Modules section
 		if len(r.Modules) > 0 {
-			// Sort module names for deterministic output
 			moduleNames := make([]string, 0, len(r.Modules))
 			for name := range r.Modules {
 				moduleNames = append(moduleNames, name)
 			}
 			sort.Strings(moduleNames)
-			sb.WriteString(fmt.Sprintf("repo_modules:   # Available Modules: %d\n", len(r.Modules)))
+			fmt.Fprintf(&sb, "repo_modules:   # Available Modules: %d\n", len(r.Modules))
 			for _, name := range moduleNames {
-				sb.WriteString(fmt.Sprintf("  - %-10s: %s\n", name, strings.Join(r.Modules[name], ", ")))
+				fmt.Fprintf(&sb, "  - %-10s: %s\n", name, strings.Join(r.Modules[name], ", "))
 			}
 		}
 	}
@@ -228,11 +239,7 @@ func (r *RepoAddData) Text() string {
 		sb.WriteString(fmt.Sprintf("Backed up %d files to %s\n", len(r.BackupInfo.BackedUpFiles), r.BackupInfo.BackupDir))
 	}
 	if r.RollbackInfo != nil {
-		if r.RollbackInfo.Success {
-			sb.WriteString(fmt.Sprintf("Restored %d original repository files after failure\n", len(r.RollbackInfo.RestoredFiles)))
-		} else {
-			sb.WriteString(fmt.Sprintf("Repository rollback failed: %s\n", r.RollbackInfo.Error))
-		}
+		fmt.Fprintln(&sb, formatRollbackText(r.RollbackInfo, "after failure"))
 	}
 	for _, item := range r.AddedRepos {
 		if item == nil {
@@ -724,10 +731,7 @@ func (r *RepoRmData) Text() string {
 		return ""
 	}
 	if r.RollbackInfo != nil {
-		if r.RollbackInfo.Success {
-			return fmt.Sprintf("Restored %d original repository files after backup failure", len(r.RollbackInfo.RestoredFiles))
-		}
-		return fmt.Sprintf("Repository rollback failed: %s", r.RollbackInfo.Error)
+		return formatRollbackText(r.RollbackInfo, "after backup failure")
 	}
 	var msg string
 	if r.BackupInfo != nil {
@@ -745,11 +749,7 @@ func (r *RepoRmData) Text() string {
 		msg = fmt.Sprintf("Ensured %d module(s) absent", successCount)
 	}
 	if r.UpdateResult != nil {
-		if r.UpdateResult.Success {
-			msg += fmt.Sprintf("\nCache updated successfully (command: %s)", r.UpdateResult.Command)
-		} else {
-			msg += fmt.Sprintf("\nCache update failed: %s (command: %s)", r.UpdateResult.Error, r.UpdateResult.Command)
-		}
+		msg += "\n" + formatCacheUpdateText(r.UpdateResult.Success, r.UpdateResult.Command, r.UpdateResult.Error)
 	}
 	return msg
 }
@@ -759,10 +759,7 @@ func (r *RepoUpdateData) Text() string {
 	if r == nil {
 		return ""
 	}
-	if r.Success {
-		return fmt.Sprintf("Cache updated successfully (command: %s)", r.Command)
-	}
-	return fmt.Sprintf("Cache update failed: %s (command: %s)", r.Error, r.Command)
+	return formatCacheUpdateText(r.Success, r.Command, r.Error)
 }
 
 /********************

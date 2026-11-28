@@ -2,17 +2,19 @@ package sty
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
-	"pig/internal/utils"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -61,6 +63,7 @@ type grafanaAsset struct {
 }
 
 type grafanaScope struct {
+	anchor    *os.Root
 	Root      string
 	Path      string
 	Kind      grafanaScopeKind
@@ -108,15 +111,12 @@ func resolveGrafanaScope(options GrafanaOptions, action grafanaAction) (*grafana
 	if err != nil {
 		return nil, err
 	}
-	if err := inspectGrafanaScopePath(scope, action); err != nil {
-		return nil, err
-	}
-	return scope, nil
+	return openGrafanaScope(scope, options.Home, action)
 }
 
 func classifyGrafanaScope(root, selected string) (*grafanaScope, error) {
-	relative, err := filepath.Rel(root, selected)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
+	relative, ok := relativeWithinRoot(root, selected)
+	if !ok {
 		return nil, errors.New("grafana path escapes its root")
 	}
 	scope := &grafanaScope{Root: root, Path: selected}
@@ -171,10 +171,7 @@ func resolveGrafanaDumpScope(options GrafanaOptions) (*grafanaScope, error) {
 		return nil, fmt.Errorf("resolve Grafana dump directory: %w", err)
 	}
 	scope := &grafanaScope{Root: root, Path: root, Kind: grafanaScopeRoot}
-	if err := inspectGrafanaScopePath(scope, grafanaActionDump); err != nil {
-		return nil, err
-	}
-	return scope, nil
+	return openGrafanaScope(scope, options.Home, grafanaActionDump)
 }
 
 func absoluteGrafanaPath(value string) (string, error) {
@@ -210,9 +207,20 @@ func nearestGrafanaRoot(selected string) string {
 	}
 }
 
-func pathWithin(root, selected string) bool {
+func relativeWithinRoot(root, selected string) (string, bool) {
+	if root == "" || selected == "" {
+		return "", false
+	}
 	relative, err := filepath.Rel(root, selected)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) && !filepath.IsAbs(relative)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
+		return "", false
+	}
+	return relative, true
+}
+
+func pathWithin(root, selected string) bool {
+	_, ok := relativeWithinRoot(root, selected)
+	return ok
 }
 
 func splitGrafanaRelative(relative string) []string {
@@ -229,17 +237,92 @@ func validateGrafanaUID(kind, uid string) error {
 	return nil
 }
 
+// Anchor relative lookups at the selected home, or at the parent of an external corpus.
+func openGrafanaScope(scope *grafanaScope, home string, action grafanaAction) (*grafanaScope, error) {
+	anchor := filepath.Dir(scope.Root)
+	if strings.TrimSpace(home) != "" {
+		path, err := absoluteGrafanaPath(home)
+		if err != nil {
+			return nil, err
+		}
+		if pathWithin(path, anchor) {
+			anchor = path
+		}
+	}
+	root, err := os.OpenRoot(anchor)
+	if err != nil {
+		return nil, err
+	}
+	scope.anchor = root
+	if err := inspectGrafanaScopePath(scope, action); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return scope, nil
+}
+
+// Open each directory from its pinned parent. OpenRoot confines lookup, and
+// SameFile ensures a symlink substitution cannot select a different directory.
+func (s *grafanaScope) openDir(path string, create bool) (*os.Root, error) {
+	relative, ok := relativeWithinRoot(s.anchor.Name(), path)
+	if !ok {
+		return nil, errors.New("grafana path escapes its root")
+	}
+	dir, err := s.anchor.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	for _, part := range splitGrafanaRelative(relative) {
+		next, err := openGrafanaSubdir(dir, part, create && pathWithin(s.Root, filepath.Join(dir.Name(), part)))
+		dir.Close()
+		if err != nil {
+			return nil, err
+		}
+		dir = next
+	}
+	return dir, nil
+}
+
+func openGrafanaSubdir(parent *os.Root, name string, create bool) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) && create {
+		if err := parent.Mkdir(name, 0755); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		info, err = parent.Lstat(name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("grafana path must be a non-symlink directory: %s", name)
+	}
+	child, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := child.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		child.Close()
+		return nil, fmt.Errorf("grafana directory changed during lookup: %s", name)
+	}
+	return child, nil
+}
+
+func (s *grafanaScope) lstat(path string) (os.FileInfo, error) {
+	if path == s.anchor.Name() {
+		return s.anchor.Stat(".")
+	}
+	dir, err := s.openDir(filepath.Dir(path), false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Lstat(filepath.Base(path))
+}
+
 func inspectGrafanaScopePath(scope *grafanaScope, action grafanaAction) error {
-	if scope == nil {
-		return errors.New("grafana scope is nil")
-	}
-	if err := rejectGrafanaSymlink(scope.Root); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := rejectGrafanaSymlinkPath(scope.Root, scope.Path); err != nil {
-		return err
-	}
-	info, err := os.Lstat(scope.Path)
+	info, err := scope.lstat(scope.Path)
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("grafana scope must not be a symlink: %s", scope.Path)
@@ -258,47 +341,20 @@ func inspectGrafanaScopePath(scope *grafanaScope, action grafanaAction) error {
 	if action != grafanaActionDump {
 		return fmt.Errorf("grafana scope does not exist: %s", scope.Path)
 	}
-	parent := filepath.Dir(scope.Path)
-	if scope.Kind == grafanaScopeRoot {
-		parent = filepath.Dir(scope.Root)
-	}
-	parentInfo, parentErr := os.Stat(parent)
-	if parentErr != nil || !parentInfo.IsDir() {
-		return fmt.Errorf("grafana scope parent is unavailable: %s", parent)
-	}
-	return nil
-}
-
-func rejectGrafanaSymlinkPath(root, selected string) error {
-	if !pathWithin(root, selected) {
-		return errors.New("grafana path escapes its root")
-	}
-	current := root
-	if err := rejectGrafanaSymlink(current); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	relative, _ := filepath.Rel(root, selected)
-	for _, part := range splitGrafanaRelative(relative) {
-		current = filepath.Join(current, part)
-		if err := rejectGrafanaSymlink(current); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-	}
-	return nil
-}
-
-func rejectGrafanaSymlink(path string) error {
-	info, err := os.Lstat(path)
+	parent, err := scope.openDir(filepath.Dir(scope.Path), false)
 	if err != nil {
-		return err
+		return fmt.Errorf("grafana scope parent is unavailable: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("grafana paths must not contain symlinks: %s", path)
+	return parent.Close()
+}
+
+func (s *grafanaScope) readDir(path string) ([]os.DirEntry, error) {
+	dir, err := s.openDir(path, false)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	defer dir.Close()
+	return fs.ReadDir(dir.FS(), ".")
 }
 
 func loadGrafanaScopeAssets(scope *grafanaScope) error {
@@ -327,30 +383,29 @@ func loadGrafanaScopeAssets(scope *grafanaScope) error {
 func readGrafanaScopeAssets(scope *grafanaScope) ([]grafanaAsset, []string, error) {
 	switch scope.Kind {
 	case grafanaScopeFile:
-		asset, err := readGrafanaAsset(scope.Path, scope.FolderUID)
+		asset, err := scope.readGrafanaAsset(scope.Path, scope.FolderUID)
 		if err != nil {
 			return nil, nil, err
 		}
 		return []grafanaAsset{asset}, nil, nil
 	case grafanaScopeFolder:
-		assets, err := readGrafanaDirectory(scope.Path, scope.FolderUID)
+		assets, err := scope.readGrafanaDirectory(scope.Path, scope.FolderUID)
 		if err != nil {
 			return nil, nil, err
 		}
 		return assets, []string{scope.FolderUID}, nil
 	case grafanaScopeRoot:
-		return readGrafanaRoot(scope.Root)
+		return scope.readGrafanaRoot(scope.Root)
 	default:
 		return nil, nil, errors.New("unsupported Grafana scope")
 	}
 }
 
-func readGrafanaRoot(root string) ([]grafanaAsset, []string, error) {
-	entries, err := os.ReadDir(root)
+func (scope *grafanaScope) readGrafanaRoot(root string) ([]grafanaAsset, []string, error) {
+	entries, err := scope.readDir(root)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read Grafana root: %w", err)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var assets []grafanaAsset
 	var folders []string
 	for _, entry := range entries {
@@ -366,14 +421,14 @@ func readGrafanaRoot(root string) ([]grafanaAsset, []string, error) {
 			if err := validateGrafanaUID("folder", name); err != nil {
 				return nil, nil, err
 			}
-			folderAssets, err := readGrafanaDirectory(path, name)
+			folderAssets, err := scope.readGrafanaDirectory(path, name)
 			if err != nil {
 				return nil, nil, err
 			}
 			folders = append(folders, name)
 			assets = append(assets, folderAssets...)
 		} else if strings.EqualFold(filepath.Ext(name), ".json") {
-			asset, err := readGrafanaAsset(path, "")
+			asset, err := scope.readGrafanaAsset(path, "")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -394,12 +449,11 @@ func rejectDuplicateGrafanaAssets(assets []grafanaAsset) error {
 	return nil
 }
 
-func readGrafanaDirectory(directory, folderUID string) ([]grafanaAsset, error) {
-	entries, err := os.ReadDir(directory)
+func (scope *grafanaScope) readGrafanaDirectory(directory, folderUID string) ([]grafanaAsset, error) {
+	entries, err := scope.readDir(directory)
 	if err != nil {
 		return nil, fmt.Errorf("read Grafana directory %s: %w", directory, err)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	assets := make([]grafanaAsset, 0)
 	for _, entry := range entries {
 		name := entry.Name()
@@ -416,7 +470,7 @@ func readGrafanaDirectory(directory, folderUID string) ([]grafanaAsset, error) {
 		if !strings.EqualFold(filepath.Ext(name), ".json") {
 			continue
 		}
-		asset, readErr := readGrafanaAsset(path, folderUID)
+		asset, readErr := scope.readGrafanaAsset(path, folderUID)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -425,21 +479,51 @@ func readGrafanaDirectory(directory, folderUID string) ([]grafanaAsset, error) {
 	return assets, nil
 }
 
-func readGrafanaAsset(path, folderUID string) (grafanaAsset, error) {
-	info, err := os.Lstat(path)
+func (scope *grafanaScope) readGrafanaAsset(path, folderUID string) (grafanaAsset, error) {
+	raw, err := scope.readFile(path)
 	if err != nil {
-		return grafanaAsset{}, fmt.Errorf("inspect dashboard %s: %w", path, err)
+		return grafanaAsset{}, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return grafanaAsset{}, fmt.Errorf("dashboard must be a regular non-symlink file: %s", path)
+	return parseGrafanaAsset(path, folderUID, raw)
+}
+
+func (s *grafanaScope) readFile(path string) ([]byte, error) {
+	if !pathWithin(s.Root, path) {
+		return nil, errors.New("grafana dashboard escapes its root")
+	}
+	dir, err := s.openDir(filepath.Dir(path), false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	name := filepath.Base(path)
+	info, err := dir.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("dashboard must be a regular non-symlink file: %s", path)
 	}
 	if info.Size() > maxGrafanaDashboardBytes {
-		return grafanaAsset{}, fmt.Errorf("dashboard exceeds %d bytes: %s", maxGrafanaDashboardBytes, path)
+		return nil, fmt.Errorf("dashboard exceeds %d bytes: %s", maxGrafanaDashboardBytes, path)
 	}
-	raw, err := os.ReadFile(path)
+	file, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return grafanaAsset{}, fmt.Errorf("read dashboard %s: %w", path, err)
+		return nil, err
 	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("dashboard changed during lookup: %s", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxGrafanaDashboardBytes+1))
+	if len(raw) > maxGrafanaDashboardBytes {
+		return nil, fmt.Errorf("dashboard exceeds %d bytes: %s", maxGrafanaDashboardBytes, path)
+	}
+	return raw, err
+}
+
+func parseGrafanaAsset(path, folderUID string, raw []byte) (grafanaAsset, error) {
 	dashboard, err := decodeGrafanaDashboard(raw)
 	if err != nil {
 		return grafanaAsset{}, fmt.Errorf("parse dashboard %s: %w", path, err)
@@ -670,28 +754,30 @@ func writeGrafanaJSONIndent(buffer *bytes.Buffer, depth int) {
 	}
 }
 
-func writeAtomicGrafanaFile(filename string, raw []byte) error {
-	directory := filepath.Dir(filename)
-	if err := os.MkdirAll(directory, 0755); err != nil {
-		return err
+func (s *grafanaScope) writeAtomicFile(filename string, raw []byte) error {
+	if !pathWithin(s.Root, filename) {
+		return errors.New("grafana dump target escapes its root")
 	}
-	if err := rejectGrafanaSymlink(directory); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(directory, ".pig-grafana-*.tmp")
+	dir, err := s.openDir(filepath.Dir(filename), true)
 	if err != nil {
 		return err
 	}
-	temporaryName := temporary.Name()
+	defer dir.Close()
+	name := filepath.Base(filename)
+	tempName := ".pig-grafana-" + rand.Text() + ".tmp"
+	temporary, err := dir.OpenFile(tempName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
 	committed := false
 	defer func() {
-		_ = temporary.Close()
+		temporary.Close()
 		if !committed {
-			_ = os.Remove(temporaryName)
+			dir.Remove(tempName)
 		}
 	}()
 	mode := os.FileMode(0644)
-	if info, statErr := os.Lstat(filename); statErr == nil {
+	if info, statErr := dir.Lstat(name); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return fmt.Errorf("grafana dump target must be a regular non-symlink file: %s", filename)
 		}
@@ -711,9 +797,14 @@ func writeAtomicGrafanaFile(filename string, raw []byte) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryName, filename); err != nil {
+	if err := dir.Rename(tempName, name); err != nil {
 		return err
 	}
 	committed = true
-	return utils.SyncDirectory(directory)
+	parent, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
 }
