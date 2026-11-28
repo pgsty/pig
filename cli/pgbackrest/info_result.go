@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 // InfoResult creates a structured result for pb info command.
@@ -32,7 +33,7 @@ func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
 	// Execute pgbackrest info and capture JSON output
 	jsonOutput, err := runPgBackRestStdout(effCfg, "info", args)
 	if err != nil {
-		errMsg := combineCommandError(jsonOutput, err)
+		errMsg := utils.CombineCommandError(jsonOutput, err)
 		return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").
 			WithDetail(errMsg)
 	}
@@ -78,25 +79,6 @@ func containsAny(s string, substrings ...string) bool {
 		}
 	}
 	return false
-}
-
-// combineCommandError merges command output and error message for better diagnostics.
-func combineCommandError(output string, err error) string {
-	outMsg := strings.TrimSpace(output)
-	if err == nil {
-		return outMsg
-	}
-	errMsg := strings.TrimSpace(err.Error())
-	if outMsg == "" {
-		return errMsg
-	}
-	if errMsg == "" {
-		return outMsg
-	}
-	if strings.Contains(errMsg, outMsg) {
-		return errMsg
-	}
-	return outMsg + "\n" + errMsg
 }
 
 // isStanzaNotFoundMessage checks if a status message indicates stanza is missing.

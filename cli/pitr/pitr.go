@@ -104,7 +104,7 @@ var (
 	pitrLoadPgBackRestInfo         = pgbackrest.LoadInfo
 	pitrQueryRecoveryState         = queryRecoveryState
 	pitrQueryPostRestoreState      = queryPostRestoreState
-	pitrResolvePathAsDBSU          = resolvePathAsDBSU
+	pitrResolvePathAsDBSU          = utils.ResolvePathAsDBSU
 	pitrRestore                    = pgbackrest.Restore
 	pitrStartPostgres              = postgres.Start
 	pitrPostgresCompactStatus      = postgres.PrintCompactStatusSummary
@@ -499,14 +499,6 @@ func classifyPITRSideRestore(dataDir string, managedDataDir string, resolver fun
 	return true, nil
 }
 
-func resolvePathAsDBSU(dbsu string, path string) (string, error) {
-	out, err := utils.DBSUCommandStdout(dbsu, []string{"readlink", "-f", path})
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
-}
-
 func validatePITRDataDir(dataDir string, explicitCustom bool, exists bool, initialized bool) error {
 	if !exists {
 		return fmt.Errorf("data directory %s does not exist", dataDir)
@@ -555,11 +547,11 @@ func dataDirOwnerAsDBSU(dbsu string, dataDir string) (string, error) {
 }
 
 func dataDirEmptyAsDBSU(dbsu string, dataDir string) (bool, error) {
-	out, err := utils.DBSUCommandStdout(dbsu, []string{"find", dataDir, "-mindepth", "1", "-maxdepth", "1", "-print", "-quit"})
+	empty, err := utils.IsDirEmptyAsDBSU(dbsu, dataDir)
 	if err != nil {
 		return false, fmt.Errorf("check data directory empty: %w", err)
 	}
-	return strings.TrimSpace(out) == "", nil
+	return empty, nil
 }
 
 func validatePITRDataDirOwner(dataDir string, dbsu string, owner string) error {
@@ -568,14 +560,14 @@ func validatePITRDataDirOwner(dataDir string, dbsu string, owner string) error {
 
 func validatePITRDataDirOwnerFor(dataDir string, dbsu string, owner string, kind string) error {
 	if owner != dbsu {
-		quotedDataDir := pgbackrest.QuoteShellArg(dataDir)
+		quotedDataDir := utils.ShellQuoteArg(dataDir)
 		return fmt.Errorf("%s data directory %s is owned by %s; run: chown %s %s && chmod 700 %s", kind, dataDir, owner, dbsu, quotedDataDir, quotedDataDir)
 	}
 	return nil
 }
 
 func sideRestorePrepareCommand(dbsu string, dataDir string) string {
-	quotedDataDir := pgbackrest.QuoteShellArg(dataDir)
+	quotedDataDir := utils.ShellQuoteArg(dataDir)
 	return fmt.Sprintf("install -d -m 700 -o %s -g %s %s", dbsu, dbsu, quotedDataDir)
 }
 
@@ -1049,7 +1041,7 @@ func buildCommandWith(opts *Options, includePlan bool, includeYes bool) string {
 	if len(opts.ExtraArgs) > 0 {
 		args = append(args, "--")
 		for _, arg := range opts.ExtraArgs {
-			args = append(args, pgbackrest.QuoteShellArg(arg))
+			args = append(args, utils.ShellQuoteArg(arg))
 		}
 	}
 	return strings.Join(args, " ")
@@ -1062,20 +1054,20 @@ func appendPITRTarget(args []string, opts *Options) []string {
 	case opts.Immediate:
 		return append(args, "-I")
 	case opts.Time != "":
-		return append(args, "-t", pgbackrest.QuoteShellArg(pgbackrest.NormalizeRestoreTime(opts.Time)))
+		return append(args, "-t", utils.ShellQuoteArg(pgbackrest.NormalizeRestoreTime(opts.Time)))
 	case opts.Name != "":
-		return append(args, "--name", pgbackrest.QuoteShellArg(opts.Name))
+		return append(args, "--name", utils.ShellQuoteArg(opts.Name))
 	case opts.LSN != "":
-		return append(args, "--lsn", pgbackrest.QuoteShellArg(opts.LSN))
+		return append(args, "--lsn", utils.ShellQuoteArg(opts.LSN))
 	case opts.XID != "":
-		return append(args, "--xid", pgbackrest.QuoteShellArg(opts.XID))
+		return append(args, "--xid", utils.ShellQuoteArg(opts.XID))
 	}
 	return args
 }
 
 func appendPITROptions(args []string, opts *Options) []string {
 	if opts.Set != "" {
-		args = append(args, "-b", pgbackrest.QuoteShellArg(opts.Set))
+		args = append(args, "-b", utils.ShellQuoteArg(opts.Set))
 	}
 	if opts.NoRestart {
 		args = append(args, "--no-restart")
@@ -1084,10 +1076,10 @@ func appendPITROptions(args []string, opts *Options) []string {
 		args = append(args, "-X")
 	}
 	if opts.TargetAction != "" {
-		args = append(args, "--target-action", pgbackrest.QuoteShellArg(opts.TargetAction))
+		args = append(args, "--target-action", utils.ShellQuoteArg(opts.TargetAction))
 	}
 	if opts.TargetTimeline != "" {
-		args = append(args, "-T", pgbackrest.QuoteShellArg(opts.TargetTimeline))
+		args = append(args, "-T", utils.ShellQuoteArg(opts.TargetTimeline))
 	}
 	if opts.ForceStop {
 		args = append(args, "--force-stop")
@@ -1096,19 +1088,19 @@ func appendPITROptions(args []string, opts *Options) []string {
 		args = append(args, "--timeout", strconv.Itoa(opts.Timeout))
 	}
 	if opts.Stanza != "" {
-		args = append(args, "-s", pgbackrest.QuoteShellArg(opts.Stanza))
+		args = append(args, "-s", utils.ShellQuoteArg(opts.Stanza))
 	}
 	if opts.ConfigPath != "" {
-		args = append(args, "-c", pgbackrest.QuoteShellArg(opts.ConfigPath))
+		args = append(args, "-c", utils.ShellQuoteArg(opts.ConfigPath))
 	}
 	if opts.Repo != "" {
-		args = append(args, "-r", pgbackrest.QuoteShellArg(opts.Repo))
+		args = append(args, "-r", utils.ShellQuoteArg(opts.Repo))
 	}
 	if opts.DbSU != "" {
-		args = append(args, "-U", pgbackrest.QuoteShellArg(opts.DbSU))
+		args = append(args, "-U", utils.ShellQuoteArg(opts.DbSU))
 	}
 	if opts.DataDir != "" {
-		args = append(args, "-D", pgbackrest.QuoteShellArg(opts.DataDir))
+		args = append(args, "-D", utils.ShellQuoteArg(opts.DataDir))
 	}
 	return args
 }
@@ -1634,7 +1626,7 @@ func buildPostRestoreNextActions(state *SystemState, opts *Options, patroniWasSt
 
 func buildSideRestoreNextActions(dataDir string, pbConfig *pgbackrest.Config, opts *Options, shutdownTarget bool, needsManualPromote bool) []output.NextAction {
 	actions := []output.NextAction{}
-	quotedDataDir := pgbackrest.QuoteShellArg(dataDir)
+	quotedDataDir := utils.ShellQuoteArg(dataDir)
 	if shutdownTarget {
 		if opts.NoRestart {
 			actions = append(actions, output.NextAction{
@@ -1716,7 +1708,7 @@ func statePBConfig(state *SystemState) *pgbackrest.Config {
 func pigPgCommand(subcommand string, dataDir string) string {
 	parts := []string{"pig", "pg", subcommand}
 	if !isDefaultManagedDataDir(dataDir) {
-		parts = append(parts, "-D", pgbackrest.QuoteShellArg(dataDir))
+		parts = append(parts, "-D", utils.ShellQuoteArg(dataDir))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1744,16 +1736,16 @@ func pigPBCommand(subcommand string, cfg *pgbackrest.Config) string {
 	parts := []string{"pig", "pb", subcommand}
 	if cfg != nil {
 		if cfg.Stanza != "" {
-			parts = append(parts, "-s", pgbackrest.QuoteShellArg(cfg.Stanza))
+			parts = append(parts, "-s", utils.ShellQuoteArg(cfg.Stanza))
 		}
 		if cfg.ConfigPath != "" && cfg.ConfigPath != pgbackrest.DefaultConfigPath {
-			parts = append(parts, "-c", pgbackrest.QuoteShellArg(cfg.ConfigPath))
+			parts = append(parts, "-c", utils.ShellQuoteArg(cfg.ConfigPath))
 		}
 		if cfg.Repo != "" {
-			parts = append(parts, "-r", pgbackrest.QuoteShellArg(cfg.Repo))
+			parts = append(parts, "-r", utils.ShellQuoteArg(cfg.Repo))
 		}
 		if cfg.DbSU != "" {
-			parts = append(parts, "-U", pgbackrest.QuoteShellArg(cfg.DbSU))
+			parts = append(parts, "-U", utils.ShellQuoteArg(cfg.DbSU))
 		}
 	}
 	return strings.Join(parts, " ")
@@ -1765,7 +1757,7 @@ func postgresLogInspectAction(dataDir string, sideRestore bool) output.NextActio
 	}
 	if sideRestore {
 		logDir := filepath.Join(dataDir, "log")
-		quotedLogDir := pgbackrest.QuoteShellArg(logDir)
+		quotedLogDir := utils.ShellQuoteArg(logDir)
 		return output.NextAction{
 			Command:  fmt.Sprintf("tail -100 %s/*.csv %s/*.log", quotedLogDir, quotedLogDir),
 			Reason:   "Inspect PostgreSQL logs in the side restore data directory",
@@ -1776,7 +1768,7 @@ func postgresLogInspectAction(dataDir string, sideRestore bool) output.NextActio
 		return output.NextAction{Command: "pig pg log show", Reason: "Inspect PostgreSQL logs before next start", Required: false}
 	}
 	return output.NextAction{
-		Command:  "pig pg log show --log-dir " + pgbackrest.QuoteShellArg(filepath.Join(dataDir, "log")),
+		Command:  "pig pg log show --log-dir " + utils.ShellQuoteArg(filepath.Join(dataDir, "log")),
 		Reason:   "Inspect PostgreSQL logs before next start; adjust --log-dir if restored config uses an absolute log_directory",
 		Required: false,
 	}

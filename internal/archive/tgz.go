@@ -36,6 +36,241 @@ func ExtractTarGzRoot(filename, dst, requiredRoot string) error {
 	return extractTarGzFile(filename, dst, extractionPolicy{label: "archive", requiredRoot: requiredRoot, preserveTimes: true})
 }
 
+// ValidateTarGz consumes the complete gzip+tar stream (bounded against
+// decompression bombs), requires at least one tar entry, and validates the
+// gzip trailer checksum.
+func ValidateTarGz(filename string) error {
+	f, err := os.Open(filename)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("invalid gzip stream: %w", err)
+	}
+	limited := &io.LimitedReader{R: gz, N: maxStream + 1}
+	entries := 0
+	reader := tar.NewReader(limited)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			_ = gz.Close()
+			return fmt.Errorf("invalid tar stream: %w", err)
+		}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		entries++
+		if entries > maxEntries {
+			_ = gz.Close()
+			return fmt.Errorf("archive has more than %d entries", maxEntries)
+		}
+	}
+	if entries == 0 {
+		_ = gz.Close()
+		return fmt.Errorf("empty tar archive")
+	}
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		_ = gz.Close()
+		return fmt.Errorf("invalid gzip trailer: %w", err)
+	}
+	if limited.N == 0 {
+		_ = gz.Close()
+		return fmt.Errorf("archive expands beyond %d bytes", maxStream)
+	}
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("invalid gzip trailer: %w", err)
+	}
+	return nil
+}
+
+// ExtractTarGzOverlay extracts a release tarball into dst while stripping the
+// archive's single top-level directory component. Protected paths may be skipped
+// via skip(relPath). Regular files, directories, and validated intra-root
+// symlinks are supported under the same decompression-bomb limits as ExtractTarGz.
+func ExtractTarGzOverlay(r io.Reader, dst string, skip func(relPath string) bool) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return fmt.Errorf("failed to create gzip reader: %w", err)
+	}
+	dstAbs, err := filepath.Abs(dst)
+	if err != nil {
+		_ = gz.Close()
+		return fmt.Errorf("failed to resolve destination path: %w", err)
+	}
+	limited := &io.LimitedReader{R: gz, N: maxStream + 1}
+	tr := tar.NewReader(limited)
+	entries := 0
+	var total int64
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			_ = gz.Close()
+			return fmt.Errorf("failed to read tar entry: %w", err)
+		}
+		if header == nil || header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		entries++
+		if entries > maxEntries {
+			_ = gz.Close()
+			return fmt.Errorf("archive has more than %d entries", maxEntries)
+		}
+		relPath, target, err := resolveOverlayTargetPath(dstAbs, header.Name)
+		if err != nil {
+			_ = gz.Close()
+			return err
+		}
+		if relPath == "" {
+			continue
+		}
+		if skip != nil && skip(relPath) {
+			continue
+		}
+		if err := rejectSymlinkParents(dstAbs, target); err != nil {
+			_ = gz.Close()
+			return err
+		}
+		if err := extractOverlayEntry(header, target, dstAbs, tr, &total); err != nil {
+			_ = gz.Close()
+			return fmt.Errorf("failed to extract %s: %w", target, err)
+		}
+	}
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		_ = gz.Close()
+		return fmt.Errorf("failed to validate gzip trailer: %w", err)
+	}
+	if limited.N == 0 {
+		_ = gz.Close()
+		return fmt.Errorf("archive expands beyond %d bytes", maxStream)
+	}
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("failed to validate gzip trailer: %w", err)
+	}
+	return nil
+}
+
+func resolveOverlayTargetPath(dstAbs, archivePath string) (string, string, error) {
+	normalized := strings.TrimPrefix(strings.ReplaceAll(archivePath, "\\", "/"), "/")
+	parts := strings.SplitN(normalized, "/", 2)
+	if len(parts) <= 1 {
+		return "", "", nil
+	}
+	relPath := filepath.Clean(strings.TrimLeft(parts[1], "/"))
+	if relPath == "." || relPath == "" {
+		return "", "", nil
+	}
+	if filepath.IsAbs(relPath) || relPath == ".." || strings.HasPrefix(relPath, ".."+string(os.PathSeparator)) {
+		return "", "", fmt.Errorf("invalid archive entry path: %s", archivePath)
+	}
+	targetAbs, err := filepath.Abs(filepath.Join(dstAbs, relPath))
+	if err != nil {
+		return "", "", fmt.Errorf("failed to resolve target path: %w", err)
+	}
+	if !pathWithin(dstAbs, targetAbs) {
+		return "", "", fmt.Errorf("archive entry escapes destination: %s", archivePath)
+	}
+	return relPath, targetAbs, nil
+}
+
+func extractOverlayEntry(header *tar.Header, target, dstAbs string, reader *tar.Reader, total *int64) error {
+	switch header.Typeflag {
+	case tar.TypeDir:
+		return os.MkdirAll(target, os.FileMode(header.Mode))
+	case tar.TypeReg, 0:
+		if header.Size < 0 || header.Size > maxFile || *total > maxTotal-header.Size {
+			return fmt.Errorf("archive entry is too large: %s", header.Name)
+		}
+		*total += header.Size
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return fmt.Errorf("failed to create parent directory: %w", err)
+		}
+		if err := ensureOverlayRegularTarget(target); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, os.FileMode(header.Mode))
+		if err != nil {
+			return fmt.Errorf("failed to create file: %w", err)
+		}
+		if _, err := io.CopyN(f, reader, header.Size); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("failed to write file: %w", err)
+		}
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("failed to sync file: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("failed to close file: %w", err)
+		}
+	case tar.TypeSymlink:
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return fmt.Errorf("failed to create parent directory for symlink: %w", err)
+		}
+		if err := validateOverlaySymlink(dstAbs, target, header.Linkname); err != nil {
+			return err
+		}
+		if err := ensureOverlaySymlinkTarget(target); err != nil {
+			return err
+		}
+		_ = os.Remove(target)
+		if err := os.Symlink(header.Linkname, target); err != nil {
+			return fmt.Errorf("failed to create symlink: %w", err)
+		}
+	}
+	return nil
+}
+
+func validateOverlaySymlink(base, linkPath, linkname string) error {
+	if linkname == "" || filepath.IsAbs(linkname) {
+		return fmt.Errorf("invalid symlink target: %s", linkname)
+	}
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(linkPath), linkname))
+	if !pathWithin(base, resolved) {
+		return fmt.Errorf("symlink target escapes destination: %s -> %s", linkPath, linkname)
+	}
+	return nil
+}
+
+func ensureOverlayRegularTarget(target string) error {
+	info, err := os.Lstat(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to inspect target file %s: %w", target, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to overwrite symlink target: %s", target)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("refusing to overwrite directory with file: %s", target)
+	}
+	return nil
+}
+
+func ensureOverlaySymlinkTarget(target string) error {
+	info, err := os.Lstat(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to inspect symlink target path %s: %w", target, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("refusing to replace directory with symlink: %s", target)
+	}
+	return nil
+}
+
 type extractionPolicy struct {
 	label         string
 	requiredRoot  string
@@ -244,5 +479,5 @@ func archiveTarget(root, name string, policy extractionPolicy) (string, error) {
 
 func pathWithin(root, target string) bool {
 	relative, err := filepath.Rel(root, target)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) && !filepath.IsAbs(relative)
 }

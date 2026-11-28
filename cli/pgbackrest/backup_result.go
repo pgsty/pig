@@ -15,6 +15,7 @@ import (
 
 	"pig/cli/postgres"
 	"pig/internal/output"
+	"pig/internal/utils"
 
 	"github.com/sirupsen/logrus"
 )
@@ -77,7 +78,7 @@ func BackupResult(cfg *Config, opts *BackupOptions) *output.Result {
 	backupOutput, err := RunPgBackRestOutput(effCfg, "backup", args)
 	stopTime := time.Now()
 	if err != nil {
-		errMsg := combineCommandError(backupOutput, err)
+		errMsg := utils.CombineCommandError(backupOutput, err)
 		// Check for specific error conditions
 		if containsAny(errMsg, "no prior backup exists", "unable to find backup") {
 			return output.Fail(output.CodePbNoBaseBackup, "No base backup exists for incremental backup").

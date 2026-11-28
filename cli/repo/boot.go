@@ -110,7 +110,7 @@ func bootWithResult(offlinePkg, targetDir string, configureLocal bool) *output.R
 
 	pigstyDir := filepath.Join(targetDir, "pigsty")
 	reuseCommitted := false
-	if info, err := os.Lstat(pigstyDir); err == nil && info.IsDir() && regularFileAt(filepath.Join(pigstyDir, "repo_complete")) {
+	if info, err := os.Lstat(pigstyDir); err == nil && info.IsDir() && utils.IsRegularFileNoFollow(filepath.Join(pigstyDir, "repo_complete")) {
 		reuseCommitted = true
 	}
 
@@ -171,7 +171,7 @@ func extractOfflineRepo(offlinePkg, targetDir, pigstyDir string, reuseCommitted 
 		return true, nil, nil
 	}
 	if info, err := os.Lstat(pigstyDir); err == nil {
-		if info.IsDir() && regularFileAt(filepath.Join(pigstyDir, "repo_complete")) {
+		if info.IsDir() && utils.IsRegularFileNoFollow(filepath.Join(pigstyDir, "repo_complete")) {
 			return true, nil, nil
 		}
 		return false, nil, fmt.Errorf("target already exists without a valid repo; remove or move it before retrying: %s", pigstyDir)
@@ -187,7 +187,7 @@ func extractOfflineRepo(offlinePkg, targetDir, pigstyDir string, reuseCommitted 
 		return false, nil, err
 	}
 	stagedRepo := filepath.Join(stage, "pigsty")
-	if !regularFileAt(filepath.Join(stagedRepo, "repo_complete")) {
+	if !utils.IsRegularFileNoFollow(filepath.Join(stagedRepo, "repo_complete")) {
 		return false, nil, fmt.Errorf("offline package is missing pigsty/repo_complete")
 	}
 	moved, err := commitStagedRepoTree(stage, targetDir)
@@ -256,7 +256,7 @@ func repoCommitOrder(entries []os.DirEntry) []os.DirEntry {
 
 func finishRepoBoot(data *RepoBootData, offlinePkg, targetDir, pigstyDir string, configureLocal, reusedExisting bool, startTime time.Time) *output.Result {
 	repoCompleteFile := filepath.Join(pigstyDir, "repo_complete")
-	if !regularFileAt(repoCompleteFile) {
+	if !utils.IsRegularFileNoFollow(repoCompleteFile) {
 		data.DurationMs = time.Since(startTime).Milliseconds()
 		return output.Fail(output.CodeRepoBootFailed, fmt.Sprintf("offline package is missing %s", repoCompleteFile)).WithData(data)
 	}
@@ -345,9 +345,4 @@ func validateRepoHome(repoHome string, info os.FileInfo) error {
 		}
 	}
 	return fmt.Errorf("repository home %s exists but is not a directory or directory symlink", repoHome)
-}
-
-func regularFileAt(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
 }

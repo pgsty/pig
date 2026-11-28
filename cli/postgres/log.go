@@ -553,18 +553,13 @@ func runPostgresLogCommand(dbsu string, args []string, passthrough bool) error {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err == nil {
 		return nil
-	} else if !isPermissionDiagnostic(stderr.String()) {
+	} else if !utils.IsPermissionError(nil, stderr.String()) {
 		if stderr.Len() > 0 {
 			fmt.Fprint(os.Stderr, stderr.String())
 		}
 		return err
 	}
 	return runAsDBSU()
-}
-
-func isPermissionDiagnostic(value string) bool {
-	value = strings.ToLower(value)
-	return strings.Contains(value, "permission denied") || strings.Contains(value, "operation not permitted")
 }
 
 func isGrepNoMatch(err error) bool {

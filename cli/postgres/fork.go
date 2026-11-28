@@ -618,13 +618,13 @@ func BuildCommand(opts *Options) string {
 	case KindInstance:
 		args = append(args, "fork", "init", opts.Instance.Name)
 		if opts.Instance.SourceData != "" && opts.Instance.SourceData != "/pg/data" {
-			args = append(args, "-D", quoteArg(opts.Instance.SourceData))
+			args = append(args, "-D", utils.ShellQuoteArg(opts.Instance.SourceData))
 		}
 		if opts.Instance.SourcePort != 0 && opts.Instance.SourcePort != 5432 {
 			args = append(args, "--src-port", fmt.Sprintf("%d", opts.Instance.SourcePort))
 		}
 		if opts.Instance.DestData != "" && !opts.Instance.Managed {
-			args = append(args, "--dst-data", quoteArg(opts.Instance.DestData))
+			args = append(args, "--dst-data", utils.ShellQuoteArg(opts.Instance.DestData))
 		}
 		if opts.Instance.DestPort != 0 && opts.Instance.DestPort != 15432 {
 			args = append(args, "--dst-port", fmt.Sprintf("%d", opts.Instance.DestPort))
@@ -979,7 +979,7 @@ func requireForkInfo(dbsu, dataDir string) (ForkInfo, error) {
 	if info.Kind != "pg_fork" {
 		return ForkInfo{}, &ForkError{Code: output.CodeForkPrecheckFailed, Err: fmt.Errorf("invalid fork kind %q in %s/fork.json", info.Kind, dataDir)}
 	}
-	if !forkDataDirMatches(dbsu, info.Target.Data, dataDir) {
+	if !sameDataDirAsDBSU(dbsu, info.Target.Data, dataDir) {
 		return ForkInfo{}, &ForkError{Code: output.CodeForkPrecheckFailed, Err: fmt.Errorf("fork metadata target %s does not match data directory %s", info.Target.Data, dataDir)}
 	}
 	return info, nil
@@ -1030,21 +1030,6 @@ func validateUnmanagedForkRemovalPath(dbsu, dataDir string) error {
 		return fmt.Errorf("refusing to remove symlink fork data directory: %s", dataDir)
 	}
 	return nil
-}
-
-func forkDataDirMatches(dbsu, metadataDataDir, dataDir string) bool {
-	if metadataDataDir == "" || dataDir == "" {
-		return false
-	}
-	if filepath.Clean(metadataDataDir) == filepath.Clean(dataDir) {
-		return true
-	}
-	left, leftErr := resolvePathAsDBSU(dbsu, metadataDataDir)
-	right, rightErr := resolvePathAsDBSU(dbsu, dataDir)
-	if leftErr != nil || rightErr != nil || left == "" || right == "" {
-		return false
-	}
-	return filepath.Clean(left) == filepath.Clean(right)
 }
 
 func forcedManagedOrphanInfo(dbsu string, opts ForkTargetOptions, dataDir string) (ForkInfo, bool) {
@@ -1666,7 +1651,7 @@ func sourcePortMatchesDataDir(dbsu string, port int, sourceData string) (bool, e
 	if err != nil {
 		return false, nil
 	}
-	if !forkDataDirMatches(dbsu, probedDataDir, sourceData) {
+	if !sameDataDirAsDBSU(dbsu, probedDataDir, sourceData) {
 		return true, fmt.Errorf("source port %d data directory %s does not match source data directory %s\nHint: pass matching --src-data and --src-port, or omit both to use the default source", port, probedDataDir, sourceData)
 	}
 	return true, nil
@@ -1734,7 +1719,7 @@ func reservedForkPortsAs(dbsu string, forks []ForkInfo, excludeDataDir string) m
 		if !validPort(port) {
 			continue
 		}
-		if exclude != "" && forkDataDirMatches(dbsu, fork.Target.Data, exclude) {
+		if exclude != "" && sameDataDirAsDBSU(dbsu, fork.Target.Data, exclude) {
 			continue
 		}
 		reserved[port] = true
@@ -1853,7 +1838,7 @@ func managedForkPortOwner(dbsu string, port int, excludeDataDir string) (ForkInf
 		if fork.Target.Port != port {
 			continue
 		}
-		if excludeDataDir != "" && forkDataDirMatches(dbsu, fork.Target.Data, excludeDataDir) {
+		if excludeDataDir != "" && sameDataDirAsDBSU(dbsu, fork.Target.Data, excludeDataDir) {
 			continue
 		}
 		return fork, true
@@ -2065,11 +2050,4 @@ func instanceResult(opts *Options, state *State, elapsed time.Duration) ResultDa
 
 func EscapeSQLString(value string) string {
 	return utils.EscapeSQLString(value)
-}
-
-func quoteArg(value string) string {
-	if strings.ContainsAny(value, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
-		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
-	}
-	return value
 }

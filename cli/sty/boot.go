@@ -199,7 +199,7 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 
 func resolveBootstrapOfflineSource(requested string, data *BootData) (string, bool, *output.Result) {
 	requested = strings.TrimSpace(requested)
-	hasLocalRepo := regularFile(filepath.Join(bootRepoDir, "repo_complete"))
+	hasLocalRepo := utils.IsRegularFileNoFollow(filepath.Join(bootRepoDir, "repo_complete"))
 	if hasLocalRepo && requested != "" {
 		return requested, true, nil
 	}
@@ -635,7 +635,7 @@ func resolveBootPackage(requested string) (string, error) {
 		return dst, nil
 	}
 	abs, err := filepath.Abs(requested)
-	if err != nil || !regularFile(abs) {
+	if err != nil || !utils.IsRegularFileNoFollow(abs) {
 		return "", fmt.Errorf("offline package not found: %s", requested)
 	}
 	return abs, nil
@@ -643,11 +643,6 @@ func resolveBootPackage(requested string) (string, error) {
 
 func trustedAutomaticPackage(info os.FileInfo) bool {
 	return config.TrustedAutomaticPackage(info)
-}
-
-func regularFile(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
 }
 
 type ReexecOutcome struct {
@@ -713,7 +708,7 @@ func ReexecBootstrapAsRoot(args []string, stderr io.Writer) ReexecOutcome {
 
 func prepareBootstrapArgs(args []string) ([]string, error) {
 	result := append([]string(nil), args...)
-	if regularFile(filepath.Join(bootRepoDir, "repo_complete")) {
+	if utils.IsRegularFileNoFollow(filepath.Join(bootRepoDir, "repo_complete")) {
 		return result, nil
 	}
 	for i := 0; i < len(result); i++ {

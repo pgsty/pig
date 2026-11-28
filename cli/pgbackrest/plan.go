@@ -2,10 +2,10 @@ package pgbackrest
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 const pgBackRestBoundary = "pb:pgbackrest-only"
@@ -189,7 +189,7 @@ func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
 			Name: "dry run", Status: "ok", Detail: "native pgbackrest expire --dry-run output embedded"})
 	} else {
 		plan.Verifications = append(plan.Verifications, output.Check{
-			Name: "dry run", Status: "unavailable", Detail: strings.TrimSpace(combineCommandError(out, err))})
+			Name: "dry run", Status: "unavailable", Detail: strings.TrimSpace(utils.CombineCommandError(out, err))})
 	}
 	return plan
 }
@@ -306,16 +306,16 @@ func commandPrefix(cfg *Config, subcommand string) []string {
 		return parts
 	}
 	if cfg.Stanza != "" {
-		parts = append(parts, "--stanza", quoteArg(cfg.Stanza))
+		parts = append(parts, "--stanza", utils.ShellQuoteArg(cfg.Stanza))
 	}
 	if cfg.ConfigPath != "" && cfg.ConfigPath != DefaultConfigPath {
-		parts = append(parts, "--config", quoteArg(cfg.ConfigPath))
+		parts = append(parts, "--config", utils.ShellQuoteArg(cfg.ConfigPath))
 	}
 	if cfg.Repo != "" {
-		parts = append(parts, "--repo", quoteArg(cfg.Repo))
+		parts = append(parts, "--repo", utils.ShellQuoteArg(cfg.Repo))
 	}
 	if cfg.DbSU != "" {
-		parts = append(parts, "--dbsu", quoteArg(cfg.DbSU))
+		parts = append(parts, "--dbsu", utils.ShellQuoteArg(cfg.DbSU))
 	}
 	return parts
 }
@@ -336,31 +336,31 @@ func buildRestoreCommand(cfg *Config, opts *RestoreOptions, includePlan bool, in
 		// Normalized (timezone-completed, date-anchored) so replaying the
 		// command later or elsewhere hits the same recovery point: a bare
 		// "12:00:00" would otherwise re-resolve to the replay day.
-		parts = append(parts, "--time", quoteArg(normalizeTime(opts.Time)))
+		parts = append(parts, "--time", utils.ShellQuoteArg(normalizeTime(opts.Time)))
 	}
 	if opts.Name != "" {
-		parts = append(parts, "--name", quoteArg(opts.Name))
+		parts = append(parts, "--name", utils.ShellQuoteArg(opts.Name))
 	}
 	if opts.LSN != "" {
-		parts = append(parts, "--lsn", quoteArg(opts.LSN))
+		parts = append(parts, "--lsn", utils.ShellQuoteArg(opts.LSN))
 	}
 	if opts.XID != "" {
-		parts = append(parts, "--xid", quoteArg(opts.XID))
+		parts = append(parts, "--xid", utils.ShellQuoteArg(opts.XID))
 	}
 	if opts.Set != "" {
-		parts = append(parts, "--set", quoteArg(opts.Set))
+		parts = append(parts, "--set", utils.ShellQuoteArg(opts.Set))
 	}
 	if opts.DataDir != "" {
-		parts = append(parts, "--data", quoteArg(opts.DataDir))
+		parts = append(parts, "--data", utils.ShellQuoteArg(opts.DataDir))
 	}
 	if opts.Exclusive {
 		parts = append(parts, "--exclusive")
 	}
 	if opts.TargetAction != "" {
-		parts = append(parts, "--target-action", quoteArg(opts.TargetAction))
+		parts = append(parts, "--target-action", utils.ShellQuoteArg(opts.TargetAction))
 	}
 	if opts.TargetTimeline != "" {
-		parts = append(parts, "--target-timeline", quoteArg(opts.TargetTimeline))
+		parts = append(parts, "--target-timeline", utils.ShellQuoteArg(opts.TargetTimeline))
 	}
 	if includeYes {
 		parts = append(parts, "--yes")
@@ -371,7 +371,7 @@ func buildRestoreCommand(cfg *Config, opts *RestoreOptions, includePlan bool, in
 	if len(opts.ExtraArgs) > 0 {
 		parts = append(parts, "--")
 		for _, arg := range opts.ExtraArgs {
-			parts = append(parts, quoteArg(arg))
+			parts = append(parts, utils.ShellQuoteArg(arg))
 		}
 	}
 	return strings.Join(parts, " ")
@@ -380,7 +380,7 @@ func buildRestoreCommand(cfg *Config, opts *RestoreOptions, includePlan bool, in
 func buildExpireCommand(cfg *Config, opts *ExpireOptions, includePlan bool, includeYes bool) string {
 	parts := commandPrefix(cfg, "expire")
 	if opts != nil && opts.Set != "" {
-		parts = append(parts, "--set", quoteArg(opts.Set))
+		parts = append(parts, "--set", utils.ShellQuoteArg(opts.Set))
 	}
 	if includeYes {
 		parts = append(parts, "--yes")
@@ -400,27 +400,6 @@ func buildDeleteCommand(cfg *Config, includePlan bool, includeYes bool) string {
 		parts = append(parts, "--plan")
 	}
 	return strings.Join(parts, " ")
-}
-
-// shellSafeArgRegex matches arguments that need no quoting in a replayable
-// shell command.
-var shellSafeArgRegex = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
-
-// quoteArg renders one argument shell-safe for replayable commands using
-// POSIX single-quote escaping. Double quotes are not enough: globs (*),
-// $-expansion, and backticks would still be interpreted on replay (the docs
-// showcase --set 20250101-* which must survive verbatim).
-func quoteArg(arg string) string {
-	if shellSafeArgRegex.MatchString(arg) {
-		return arg
-	}
-	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
-}
-
-// QuoteShellArg renders one shell-safe argument using the same POSIX quoting
-// contract as replayable pgBackRest plans.
-func QuoteShellArg(value string) string {
-	return quoteArg(value)
 }
 
 func restoreRepoName(cfg *Config) string {

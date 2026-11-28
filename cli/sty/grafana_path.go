@@ -204,8 +204,8 @@ func nearestGrafanaRoot(selected string) string {
 }
 
 func pathWithin(root, selected string) bool {
-	relative, err := filepath.Rel(root, selected)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) && !filepath.IsAbs(relative)
+	ok, err := utils.IsPathWithin(root, selected)
+	return err == nil && ok
 }
 
 func splitGrafanaRelative(relative string) []string {
@@ -266,19 +266,11 @@ func rejectGrafanaSymlinkPath(root, selected string) error {
 	if !pathWithin(root, selected) {
 		return errors.New("grafana path escapes its root")
 	}
-	current := root
-	if err := rejectGrafanaSymlink(current); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	relative, _ := filepath.Rel(root, selected)
-	for _, part := range splitGrafanaRelative(relative) {
-		current = filepath.Join(current, part)
-		if err := rejectGrafanaSymlink(current); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
+	if err := utils.RejectSymlinkComponents(root, selected); err != nil {
+		if strings.Contains(err.Error(), "symlink") {
+			return fmt.Errorf("grafana paths must not contain symlinks: %w", err)
 		}
+		return err
 	}
 	return nil
 }
@@ -671,42 +663,5 @@ func writeAtomicGrafanaFile(filename string, raw []byte) error {
 	if err := rejectGrafanaSymlink(directory); err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(directory, ".pig-grafana-*.tmp")
-	if err != nil {
-		return err
-	}
-	temporaryName := temporary.Name()
-	committed := false
-	defer func() {
-		_ = temporary.Close()
-		if !committed {
-			_ = os.Remove(temporaryName)
-		}
-	}()
-	mode := os.FileMode(0644)
-	if info, statErr := os.Lstat(filename); statErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("grafana dump target must be a regular non-symlink file: %s", filename)
-		}
-		mode = info.Mode().Perm()
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return statErr
-	}
-	if err := temporary.Chmod(mode); err != nil {
-		return err
-	}
-	if _, err := temporary.Write(raw); err != nil {
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(temporaryName, filename); err != nil {
-		return err
-	}
-	committed = true
-	return utils.SyncDirectory(directory)
+	return utils.AtomicWriteFilePreserveMode(filename, raw, 0644)
 }

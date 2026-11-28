@@ -119,7 +119,7 @@ func RestoreResult(cfg *Config, opts *RestoreOptions) *output.Result {
 	durationSeconds := int64(stopTime.Sub(startTime).Seconds())
 
 	if restoreErr != nil {
-		errMsg := combineCommandError(restoreOutput, restoreErr)
+		errMsg := utils.CombineCommandError(restoreOutput, restoreErr)
 
 		// Check for specific error conditions
 		if IsBackupNotFoundError(errMsg) {
@@ -202,7 +202,7 @@ func restoreNextActions(cfg *Config, opts *RestoreOptions) []output.NextAction {
 	isCustomDataDir := sameErr != nil || !sameDataDir
 
 	if isCustomDataDir {
-		quotedDataDir := QuoteShellArg(dataDir)
+		quotedDataDir := utils.ShellQuoteArg(dataDir)
 		actions := []output.NextAction{
 			{Command: fmt.Sprintf("pg_ctl -D %s -o \"-p 5433\" start", quotedDataDir), Reason: "start PostgreSQL with the restored data directory on an alternate port", Required: true},
 			{Command: fmt.Sprintf("pg_ctl -D %s status", quotedDataDir), Reason: "verify PostgreSQL is running on the side restore directory", Required: false},
@@ -227,30 +227,21 @@ func restoreNextActions(cfg *Config, opts *RestoreOptions) []output.NextAction {
 }
 
 func sameRestoreDataDir(cfg *Config, targetDir string, managedDir string) (bool, error) {
-	if filepath.Clean(targetDir) == filepath.Clean(managedDir) {
-		return true, nil
-	}
-	targetResolved, targetErr := resolveRestorePathAsDBSU(cfg, targetDir)
-	managedResolved, managedErr := resolveRestorePathAsDBSU(cfg, managedDir)
-	if targetErr != nil || managedErr != nil || targetResolved == "" || managedResolved == "" {
-		return false, fmt.Errorf("cannot determine whether restore target %s is managed PGDATA %s", targetDir, managedDir)
-	}
-	return filepath.Clean(targetResolved) == filepath.Clean(managedResolved), nil
-}
-
-func resolveRestorePathAsDBSU(cfg *Config, path string) (string, error) {
 	dbsu := utils.GetDBSU("")
 	if cfg != nil && cfg.DbSU != "" {
 		dbsu = cfg.DbSU
 	}
-	out, err := utils.DBSUCommandStdout(dbsu, []string{"readlink", "-f", path})
-	return strings.TrimSpace(out), err
+	same, err := utils.SamePathAsDBSU(dbsu, targetDir, managedDir)
+	if err != nil {
+		return false, fmt.Errorf("cannot determine whether restore target %s is managed PGDATA %s", targetDir, managedDir)
+	}
+	return same, nil
 }
 
 func restorePigPgCommand(subcommand string, dataDir string) string {
 	parts := []string{"pig", "pg", subcommand}
 	if dataDir != "" && filepath.Clean(dataDir) != filepath.Clean(postgres.DefaultPgData) {
-		parts = append(parts, "-D", QuoteShellArg(dataDir))
+		parts = append(parts, "-D", utils.ShellQuoteArg(dataDir))
 	}
 	return strings.Join(parts, " ")
 }
@@ -261,13 +252,13 @@ func SideRestoreStanzaCreateCommand(cfg *Config, dataDir string) string {
 	parts := []string{"pgbackrest"}
 	if cfg != nil {
 		if cfg.Stanza != "" {
-			parts = append(parts, "--stanza="+QuoteShellArg(cfg.Stanza))
+			parts = append(parts, "--stanza="+utils.ShellQuoteArg(cfg.Stanza))
 		}
 		if cfg.ConfigPath != "" && cfg.ConfigPath != DefaultConfigPath {
-			parts = append(parts, "--config="+QuoteShellArg(cfg.ConfigPath))
+			parts = append(parts, "--config="+utils.ShellQuoteArg(cfg.ConfigPath))
 		}
 	}
-	parts = append(parts, "--pg1-path="+QuoteShellArg(dataDir), "stanza-create")
+	parts = append(parts, "--pg1-path="+utils.ShellQuoteArg(dataDir), "stanza-create")
 	return strings.Join(parts, " ")
 }
 

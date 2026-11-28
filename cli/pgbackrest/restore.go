@@ -544,17 +544,17 @@ func printPostRestoreHints(cfg *Config, opts *RestoreOptions) {
 	if isCustomDataDir {
 		// Simplified hints for custom data directory
 		fmt.Fprintln(os.Stderr, "1. Start PostgreSQL with custom data directory:")
-		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s -o \"-p 5433\" start\n", QuoteShellArg(dataDir))
+		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s -o \"-p 5433\" start\n", utils.ShellQuoteArg(dataDir))
 		fmt.Fprintln(os.Stderr)
 
 		fmt.Fprintln(os.Stderr, "2. Verify side restore status:")
-		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s status\n", QuoteShellArg(dataDir))
+		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s status\n", utils.ShellQuoteArg(dataDir))
 		fmt.Fprintln(os.Stderr)
 
 		nextStep := 3
 		if needsSideManualPromote {
 			fmt.Fprintf(os.Stderr, "%d. If satisfied, promote to primary:\n", nextStep)
-			fmt.Fprintf(os.Stderr, "   pg_ctl -D %s promote\n", QuoteShellArg(dataDir))
+			fmt.Fprintf(os.Stderr, "   pg_ctl -D %s promote\n", utils.ShellQuoteArg(dataDir))
 			fmt.Fprintln(os.Stderr)
 			nextStep++
 		}

@@ -1,8 +1,6 @@
 package get
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"pig/internal/archive"
 	"pig/internal/config"
 	"pig/internal/utils"
 	"regexp"
@@ -184,51 +183,12 @@ func shouldSkipExistingFile(targetPath string, expectedChecksum string) (bool, e
 		return false, nil
 	}
 
-	if err := validateTarGzip(targetPath); err == nil {
+	if err := archive.ValidateTarGz(targetPath); err == nil {
 		logrus.Infof("complete source archive exists, skipping download: %s", targetPath)
 		return true, nil
 	}
 	logrus.Warnf("existing source archive is incomplete or invalid; preserving it until replacement is verified: %s", targetPath)
 	return false, nil
-}
-
-// validateTarGzip consumes the complete gzip stream, including its checksum,
-// and requires at least one tar entry. It is the integrity fallback for
-// releases whose checksum metadata is unavailable.
-func validateTarGzip(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return fmt.Errorf("invalid gzip stream: %w", err)
-	}
-	defer gz.Close()
-
-	entries := 0
-	reader := tar.NewReader(gz)
-	for {
-		_, err := reader.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("invalid tar stream: %w", err)
-		}
-		entries++
-	}
-	if entries == 0 {
-		return fmt.Errorf("empty tar archive")
-	}
-	// tar.Reader stops after the archive terminator. Draining gzip validates
-	// the trailer checksum and catches a truncated compressed stream.
-	if _, err := io.Copy(io.Discard, gz); err != nil {
-		return fmt.Errorf("invalid gzip trailer: %w", err)
-	}
-	return nil
 }
 
 func downloadToTemp(url, targetDir, filename string) (tempPath, checksum string, sizeMiB float64, err error) {
@@ -347,7 +307,7 @@ func DownloadSrc(version string, targetDir string) error {
 			return fmt.Errorf("checksum mismatch: expected %s, got %s", verInfo.Checksum, downloadedChecksum)
 		}
 	}
-	if err := validateTarGzip(tempPath); err != nil {
+	if err := archive.ValidateTarGz(tempPath); err != nil {
 		return fmt.Errorf("downloaded source archive is invalid: %w", err)
 	}
 	if err := commitDownload(tempPath, targetPath); err != nil {

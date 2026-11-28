@@ -293,3 +293,42 @@ func TestExtractTarGzRejectsTruncatedStream(t *testing.T) {
 		t.Fatal("truncated gzip stream was accepted")
 	}
 }
+
+func TestValidateTarGz(t *testing.T) {
+	pkg := makeTarGz(t, "pigsty/", "pigsty/repo_complete")
+	if err := ValidateTarGz(pkg); err != nil {
+		t.Fatalf("ValidateTarGz valid archive: %v", err)
+	}
+	content, err := os.ReadFile(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := filepath.Join(t.TempDir(), "truncated.tgz")
+	if err := os.WriteFile(truncated, content[:len(content)-8], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTarGz(truncated); err == nil {
+		t.Fatal("ValidateTarGz accepted truncated archive")
+	}
+}
+
+func TestExtractTarGzOverlayStripsRootAndSkipsProtected(t *testing.T) {
+	pkg := makeTarGz(t, "pigsty/", "pigsty//files/readme.txt", "pigsty/pigsty.yml")
+	f, err := os.Open(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dst := t.TempDir()
+	if err := ExtractTarGzOverlay(f, dst, func(relPath string) bool {
+		return relPath == "pigsty.yml"
+	}); err != nil {
+		t.Fatalf("ExtractTarGzOverlay: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "files", "readme.txt")); err != nil {
+		t.Fatalf("expected files/readme.txt: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "pigsty.yml")); !os.IsNotExist(err) {
+		t.Fatalf("skipped pigsty.yml should not exist, err=%v", err)
+	}
+}

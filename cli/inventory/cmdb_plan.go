@@ -113,13 +113,8 @@ func validCMDBSnapshotRead(observation cmdbSnapshotObservation) bool {
 	}
 	return observation.before.Mode().IsRegular() && (!observation.allowSymlink || observation.before.Mode().Perm()&0o111 == 0) &&
 		observation.before.Size() <= maxCMDBSourceSize && len(observation.body) > 0 && len(observation.body) <= maxCMDBSourceSize &&
-		sameCMDBFileRevision(observation.before, observation.after) && sameCMDBFileRevision(observation.linkBefore, observation.linkAfter) &&
+		utils.SameFileRevision(observation.before, observation.after) && utils.SameFileRevision(observation.linkBefore, observation.linkAfter) &&
 		observation.linkTarget == observation.linkTargetAfter
-}
-
-func sameCMDBFileRevision(left, right os.FileInfo) bool {
-	return left != nil && right != nil && os.SameFile(left, right) && left.Mode() == right.Mode() &&
-		left.Size() == right.Size() && left.ModTime().Equal(right.ModTime())
 }
 
 func cmdbSourceSnapshotCurrent(snapshot *cmdbSourceSnapshot) bool {
@@ -128,7 +123,7 @@ func cmdbSourceSnapshotCurrent(snapshot *cmdbSourceSnapshot) bool {
 	}
 	current, err := readRegularCMDBSnapshot(snapshot.Path, "CMDB_SOURCE_CHANGED", snapshot.LinkInfo.Mode()&os.ModeSymlink != 0)
 	return err == nil && current.Digest == snapshot.Digest && bytes.Equal(current.Body, snapshot.Body) &&
-		sameCMDBFileRevision(snapshot.Info, current.Info) && sameCMDBFileRevision(snapshot.LinkInfo, current.LinkInfo) &&
+		utils.SameFileRevision(snapshot.Info, current.Info) && utils.SameFileRevision(snapshot.LinkInfo, current.LinkInfo) &&
 		snapshot.LinkTarget == current.LinkTarget
 }
 
@@ -241,7 +236,7 @@ func buildCMDBLoadPlan(data *InventoryCMDBData) *output.Plan {
 			{Name: "source declarations", Status: "pass", Detail: data.SourceDigest},
 			{Name: "target declarations", Status: "pass", Detail: data.TargetDigest},
 		}
-		command := "pig inventory cmdb load " + shellCommandQuote(data.SourcePath)
+		command := "pig inventory cmdb load " + utils.ShellQuoteArg(data.SourcePath)
 		if data.Strict {
 			command += " --strict"
 		}
@@ -525,7 +520,7 @@ func cmdbDumpDestinationCurrent(path string, snapshot *cmdbDumpSnapshot, state c
 		return false
 	}
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !sameCMDBFileRevision(snapshot.Info, info) {
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !utils.SameFileRevision(snapshot.Info, info) {
 		return false
 	}
 	body, err := os.ReadFile(path)
@@ -539,7 +534,7 @@ func cmdbSourceGuardFailure(message string, err error, data *InventoryCMDBData, 
 	case "CMDB_INVENTORY_SCRIPT_UNMANAGED":
 		path := filepath.Join(strings.TrimSpace(home), "inventory.sh")
 		result.WithNextActions(output.NextAction{
-			Command: "mv -n -- " + shellCommandQuote(path) + " " + shellCommandQuote(path+".pig-backup"),
+			Command: "mv -n -- " + utils.ShellQuoteArg(path) + " " + utils.ShellQuoteArg(path+".pig-backup"),
 			Reason:  "move the user-owned script aside before retrying " + operation, Required: true,
 		})
 	case "CMDB_INVENTORY_DIRECTIVE_UNMANAGED":
@@ -548,8 +543,4 @@ func cmdbSourceGuardFailure(message string, err error, data *InventoryCMDBData, 
 		})
 	}
 	return result
-}
-
-func shellCommandQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

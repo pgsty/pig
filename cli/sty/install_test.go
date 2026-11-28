@@ -289,17 +289,15 @@ func TestExtractPigstyRejectsPathTraversal(t *testing.T) {
 	}
 }
 
-func TestResolveArchiveTargetPathAcceptsDoubleSlash(t *testing.T) {
+func TestExtractPigstyAcceptsDoubleSlash(t *testing.T) {
 	dst := t.TempDir()
-	rel, target, err := resolveArchiveTargetPath(dst, "pigsty//files/readme.txt")
-	if err != nil {
-		t.Fatalf("resolveArchiveTargetPath returned error: %v", err)
+	payload := createCustomTarball(t, "pigsty//files/readme.txt", []byte("hello"))
+	if err := extractPigsty(payload, dst); err != nil {
+		t.Fatalf("extractPigsty returned error: %v", err)
 	}
-	if rel != filepath.Clean("files/readme.txt") {
-		t.Fatalf("unexpected rel path: %s", rel)
-	}
-	if filepath.Dir(target) != filepath.Join(dst, "files") {
-		t.Fatalf("unexpected target path: %s", target)
+	got, err := os.ReadFile(filepath.Join(dst, "files", "readme.txt"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("extracted double-slash file = %q, err = %v", got, err)
 	}
 }
 

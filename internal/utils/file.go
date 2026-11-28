@@ -106,6 +106,101 @@ func AtomicWriteFile(path string, content []byte, mode os.FileMode) error {
 	})
 }
 
+// AtomicWriteFilePreserveMode atomically replaces path with content, preserving
+// the existing regular file's permission mode or using fallback when absent.
+func AtomicWriteFilePreserveMode(path string, content []byte, fallback os.FileMode) error {
+	mode, err := existingFileMode(path, fallback)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteFile(path, content, mode)
+}
+
+// IsRegularFileNoFollow reports whether path exists and is a regular file (not a symlink).
+func IsRegularFileNoFollow(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+}
+
+// SameFileRevision reports whether two FileInfo values represent the same
+// unchanged file identity, mode, size, and modification time.
+func SameFileRevision(left, right os.FileInfo) bool {
+	return left != nil && right != nil && os.SameFile(left, right) && left.Mode() == right.Mode() &&
+		left.Size() == right.Size() && left.ModTime().Equal(right.ModTime())
+}
+
+// PathIsSymlinkFree reports whether every existing path component of absolute
+// exists and is not a symbolic link.
+func PathIsSymlinkFree(absolute string) bool {
+	volume := filepath.VolumeName(absolute)
+	remainder := strings.TrimPrefix(absolute, volume)
+	current := volume + string(filepath.Separator)
+	for _, component := range strings.Split(strings.TrimPrefix(remainder, string(filepath.Separator)), string(filepath.Separator)) {
+		if component == "" {
+			continue
+		}
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// RejectSymlinkComponents verifies target is within base and that no existing
+// path component from base down to target (inclusive) is a symbolic link.
+func RejectSymlinkComponents(base, target string) error {
+	ok, err := IsPathWithin(base, target)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("path %q escapes base %q", target, base)
+	}
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return err
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	check := func(p string) (bool, error) {
+		info, statErr := os.Lstat(p)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return false, nil
+			}
+			return false, statErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("path contains symlink component: %s", p)
+		}
+		return true, nil
+	}
+	exists, err := check(absBase)
+	if err != nil || !exists {
+		return err
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil || rel == "." {
+		return err
+	}
+	current := absBase
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		exists, err := check(current)
+		if err != nil || !exists {
+			return err
+		}
+	}
+	return nil
+}
+
 // existingFileMode returns the permission mode of an existing destination or
 // fallback when it does not exist. Symlinks are rejected so callers cannot
 // accidentally replace a link or write through it while inspecting its target.

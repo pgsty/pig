@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"pig/internal/output"
+	"pig/internal/utils"
 
 	"github.com/sirupsen/logrus"
 )
@@ -47,7 +48,7 @@ func CreateResult(cfg *Config, opts *CreateOptions) *output.Result {
 
 	cmdOutput, cmdErr := RunPgBackRestOutput(effCfg, "stanza-create", args)
 	if cmdErr != nil {
-		errMsg := combineCommandError(cmdOutput, cmdErr)
+		errMsg := utils.CombineCommandError(cmdOutput, cmdErr)
 		if isStanzaExistsMessage(errMsg) && !opts.Force {
 			return output.Fail(output.CodePbStanzaExists, "Stanza already exists").
 				WithDetail("Use --force to recreate the stanza")
@@ -92,7 +93,7 @@ func UpgradeResult(cfg *Config, opts *UpgradeOptions) *output.Result {
 
 	cmdOutput, cmdErr := RunPgBackRestOutput(effCfg, "stanza-upgrade", args)
 	if cmdErr != nil {
-		errMsg := combineCommandError(cmdOutput, cmdErr)
+		errMsg := utils.CombineCommandError(cmdOutput, cmdErr)
 		if isStanzaNotFoundMessage(errMsg) {
 			return output.Fail(output.CodePbStanzaNotFound, "Stanza does not exist").
 				WithDetail("Create stanza first with: pig pb create")
@@ -142,7 +143,7 @@ func DeleteResult(cfg *Config, opts *DeleteOptions) *output.Result {
 
 	cmdOutput, cmdErr := RunPgBackRestOutput(effCfg, "stanza-delete", []string{"--force"})
 	if cmdErr != nil {
-		errMsg := combineCommandError(cmdOutput, cmdErr)
+		errMsg := utils.CombineCommandError(cmdOutput, cmdErr)
 		if isStanzaNotFoundMessage(errMsg) {
 			return output.Fail(output.CodePbStanzaNotFound, "Stanza does not exist").
 				WithDetail("Cannot delete non-existent stanza")

@@ -14,6 +14,7 @@ import (
 	"pig/internal/cmdb"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 	"pig/inventory"
 
 	"go.yaml.in/yaml/v4"
@@ -430,7 +431,7 @@ func InventoryCMDBDump(ctx context.Context, options InventoryCMDBOptions) ([]byt
 			data.OutputPath = filepath.Clean(path)
 			return nil, output.Fail(output.CodeInventoryCMDBOutputFailed, "CMDB dump destination already contains different bytes").
 				WithData(data).
-				WithNextActions(safeCMDBNextAction(data, "pig inventory cmdb dump "+shellCommandQuote(data.OutputPath)+" --force", "replace the differing destination", true))
+				WithNextActions(safeCMDBNextAction(data, "pig inventory cmdb dump "+utils.ShellQuoteArg(data.OutputPath)+" --force", "replace the differing destination", true))
 		}
 		return nil, inventoryCMDBFailure("CMDB dump destination could not be committed", err, data)
 	}

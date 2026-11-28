@@ -43,7 +43,7 @@ func readAnsibleConfig(name string) (*ansibleConfigDocument, error) {
 		return nil, ansibleConfigFailure(name)
 	}
 	absolute = filepath.Clean(absolute)
-	if !pathIsSymlinkFree(absolute) {
+	if !utils.PathIsSymlinkFree(absolute) {
 		return nil, ansibleConfigFailure(absolute)
 	}
 	before, err := os.Lstat(absolute)
@@ -63,7 +63,7 @@ func readAnsibleConfig(name string) (*ansibleConfigDocument, error) {
 	closeErr := file.Close()
 	pathAfter, pathErr := os.Lstat(absolute)
 	if readErr != nil || statErr != nil || closeErr != nil || pathErr != nil || len(body) > maxAnsibleConfigSize ||
-		!sameSourceRevision(before, after) || !sameSourceRevision(after, pathAfter) {
+		!utils.SameFileRevision(before, after) || !utils.SameFileRevision(after, pathAfter) {
 		return nil, ansibleConfigFailure(absolute)
 	}
 	document, err := parseAnsibleConfig(absolute, body)
@@ -120,7 +120,7 @@ func commitAnsibleConfigPatch(patch *ansibleConfigPatch) error {
 	document := patch.document
 	path := document.path
 	parent := filepath.Dir(path)
-	if document.ownerUID != uint32(os.Geteuid()) || document.ownerGID != uint32(os.Getegid()) || !pathIsSymlinkFree(parent) {
+	if document.ownerUID != uint32(os.Geteuid()) || document.ownerGID != uint32(os.Getegid()) || !utils.PathIsSymlinkFree(parent) {
 		return failure("CMDB_SWITCH_PERMISSION", "ansible.cfg is not owner-controlled")
 	}
 	temporary, err := os.CreateTemp(parent, ".pig-ansible-cfg-*")
@@ -165,26 +165,4 @@ func commitAnsibleConfigPatch(patch *ansibleConfigPatch) error {
 
 func validLocalPath(path string) bool {
 	return path != "" && utf8.ValidString(path) && !strings.ContainsAny(path, "\x00\r\n")
-}
-
-func pathIsSymlinkFree(absolute string) bool {
-	volume := filepath.VolumeName(absolute)
-	remainder := strings.TrimPrefix(absolute, volume)
-	current := volume + string(filepath.Separator)
-	for _, component := range strings.Split(strings.TrimPrefix(remainder, string(filepath.Separator)), string(filepath.Separator)) {
-		if component == "" {
-			continue
-		}
-		current = filepath.Join(current, component)
-		info, err := os.Lstat(current)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func sameSourceRevision(left, right os.FileInfo) bool {
-	return left != nil && right != nil && os.SameFile(left, right) && left.Mode() == right.Mode() &&
-		left.Size() == right.Size() && left.ModTime().Equal(right.ModTime())
 }

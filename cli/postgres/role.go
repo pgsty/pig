@@ -298,6 +298,9 @@ func parseRoleSQLResult(output string) (string, Role, bool) {
 }
 
 func sameDataDirAsDBSU(dbsu, left, right string) bool {
+	if left == "" || right == "" {
+		return false
+	}
 	if filepath.Clean(left) == filepath.Clean(right) {
 		return true
 	}

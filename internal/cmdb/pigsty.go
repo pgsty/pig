@@ -802,7 +802,7 @@ func normalizedPigstyHome(home string) (string, error) {
 	}
 	home = filepath.Clean(home)
 	info, statErr := os.Lstat(home)
-	if statErr != nil || !info.IsDir() || !pathIsSymlinkFree(home) {
+	if statErr != nil || !info.IsDir() || !utils.PathIsSymlinkFree(home) {
 		return "", failure("CMDB_SOURCE_INVALID", "Pigsty home must be a symlink-free directory")
 	}
 	ownerUID, ownerGID, owned := fileOwner(info)

@@ -76,19 +76,7 @@ func normalizeRole(role string) string {
 
 // isPermissionDenied checks if an error/output indicates a permission issue.
 func isPermissionDenied(err error, output string) bool {
-	if err == nil && output == "" {
-		return false
-	}
-	msg := strings.ToLower(strings.TrimSpace(output + " " + errString(err)))
-	if msg == "" {
-		return false
-	}
-	return strings.Contains(msg, "permission denied") ||
-		strings.Contains(msg, "not in the sudoers") ||
-		strings.Contains(msg, "a password is required") ||
-		strings.Contains(msg, "no tty present") ||
-		strings.Contains(msg, "authentication failure") ||
-		strings.Contains(msg, "authentication is required")
+	return utils.IsPermissionError(err, output)
 }
 
 // isConfigNotFound checks if an error/output indicates Patroni config is missing.

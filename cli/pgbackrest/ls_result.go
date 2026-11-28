@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 // PbLsResultData contains typed data for `pig pb list` structured output.
@@ -82,7 +83,7 @@ func backupListResult(cfg *Config) *output.Result {
 	jsonOutput, err := runPgBackRestStdout(effCfg, "info", []string{"--output=json", "--log-level-console=error"})
 	if err != nil {
 		return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").
-			WithDetail(combineCommandError(jsonOutput, err))
+			WithDetail(utils.CombineCommandError(jsonOutput, err))
 	}
 
 	var infos []PgBackRestInfo

@@ -500,7 +500,7 @@ func TestBuildCommand(t *testing.T) {
 				Repo:       "2",
 				DbSU:       "postgres",
 			},
-			contains: []string{"-t", pgbackrest.QuoteShellArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")), "-D", "/data/pg", "-s", "pg-prod", "-c", "/etc/pgbackrest/custom.conf", "-r", "2", "-U", "postgres"},
+			contains: []string{"-t", utils.ShellQuoteArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")), "-D", "/data/pg", "-s", "pg-prod", "-c", "/etc/pgbackrest/custom.conf", "-r", "2", "-U", "postgres"},
 			excludes: []string{},
 		},
 		{
@@ -549,7 +549,7 @@ func TestBuildCommand(t *testing.T) {
 func TestBuildCommandUsesSharedQuotingAndNormalizedTime(t *testing.T) {
 	timeValue := "2025-01-01"
 	normalizedTime := pgbackrest.NormalizeRestoreTime(timeValue)
-	wantTime := pgbackrest.QuoteShellArg(normalizedTime)
+	wantTime := utils.ShellQuoteArg(normalizedTime)
 	cmd := buildCommand(&Options{
 		Time:    timeValue,
 		DataDir: "/data/pitr restore",
@@ -560,7 +560,7 @@ func TestBuildCommandUsesSharedQuotingAndNormalizedTime(t *testing.T) {
 	if !strings.Contains(cmd, "-t "+wantTime) {
 		t.Fatalf("command should use normalized, shell-safe time %q: %q", wantTime, cmd)
 	}
-	if !strings.Contains(cmd, "-D "+pgbackrest.QuoteShellArg("/data/pitr restore")) {
+	if !strings.Contains(cmd, "-D "+utils.ShellQuoteArg("/data/pitr restore")) {
 		t.Fatalf("command should shell-quote requested data dir: %q", cmd)
 	}
 	if !strings.Contains(cmd, "--plan") {
@@ -2095,7 +2095,7 @@ func TestBuildPlanNextActionsDoNotIncludePostRestoreRunbook(t *testing.T) {
 		DataDir:   "/var/lib/pgsql/18/data",
 	})
 	cmds := joinPITRActionCommands(actions)
-	wantExec := "pig pitr -t " + pgbackrest.QuoteShellArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")) +
+	wantExec := "pig pitr -t " + utils.ShellQuoteArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")) +
 		" --no-restart -D /var/lib/pgsql/18/data --yes"
 	for _, want := range []string{
 		wantExec,

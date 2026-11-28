@@ -365,27 +365,11 @@ func testPathAsDBSU(dbsu, flag, path string) (bool, error) {
 }
 
 func isPermissionErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "permission denied") ||
-		strings.Contains(msg, "operation not permitted") ||
-		strings.Contains(msg, "not permitted") ||
-		strings.Contains(msg, "not allowed") ||
-		strings.Contains(msg, "sudo")
+	return utils.IsPermissionError(err, "")
 }
 
 func isPermissionOutput(output string) bool {
-	msg := strings.ToLower(output)
-	return strings.Contains(msg, "permission denied") ||
-		strings.Contains(msg, "operation not permitted") ||
-		strings.Contains(msg, "not permitted") ||
-		strings.Contains(msg, "not allowed") ||
-		strings.Contains(msg, "sudo:") ||
-		strings.Contains(msg, "a password is required") ||
-		strings.Contains(msg, "no tty present") ||
-		strings.Contains(msg, "a terminal is required")
+	return utils.IsPermissionError(nil, output)
 }
 
 func isNotFoundOutput(output string) bool {

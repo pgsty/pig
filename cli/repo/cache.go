@@ -215,7 +215,7 @@ func resolveCacheRepos(absBase string, repos []string) ([]string, error) {
 		return nil, fmt.Errorf("offline package must include the pigsty repository")
 	}
 	marker := filepath.Join(absBase, "pigsty", "repo_complete")
-	if !regularFileAt(marker) {
+	if !utils.IsRegularFileNoFollow(marker) {
 		return nil, fmt.Errorf("pigsty repository is missing a regular repo_complete marker: %s", marker)
 	}
 	return included, nil

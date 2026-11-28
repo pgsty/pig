@@ -1,10 +1,8 @@
 package sty
 
 import (
-	"archive/tar"
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	_ "embed"
 	"fmt"
 	"io"
@@ -12,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"pig/cli/license"
+	"pig/internal/archive"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
@@ -290,102 +289,21 @@ func unusedSiblingPath(parent, pattern string) (string, error) {
 }
 
 // extractPigsty extracts pigsty source from embedded tarball to destination directory.
-// It handles files, directories and symlinks while preserving file modes.
-// Protected files like pigsty.yml and files/pki/* are not overwritten if they exist.
-// This source-overlay contract intentionally differs from internal/archive's
-// rooted offline/spec extraction: it strips the release archive's top-level
-// directory and preserves selected files from an existing installation.
+// It strips the release archive's top-level directory and preserves protected
+// files (pigsty.yml and files/pki/*) from an existing installation under
+// internal/archive's decompression-bomb and symlink safety limits.
 func extractPigsty(data []byte, dst string) error {
-	buf := bytes.NewReader(data)
-	gzr, err := gzip.NewReader(buf)
-	if err != nil {
-		return fmt.Errorf("failed to create gzip reader: %w", err)
-	}
-	defer gzr.Close()
-	dstAbs, err := filepath.Abs(dst)
-	if err != nil {
-		return fmt.Errorf("failed to resolve destination path: %w", err)
-	}
-
-	tarReader := tar.NewReader(gzr)
-	for {
-		header, err := tarReader.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("failed to read tar entry: %w", err)
-		}
-		if header == nil {
-			continue
-		}
-
-		// Resolve and validate archive path before extraction.
-		relPath, target, err := resolveArchiveTargetPath(dst, header.Name)
-		if err != nil {
-			return err
-		}
-		if relPath == "" {
-			continue
-		}
-
-		// Skip protected files and directories
+	return archive.ExtractTarGzOverlay(bytes.NewReader(data), dst, func(relPath string) bool {
 		if isProtectedFile(relPath, dst) {
 			logrus.Debugf("skipping protected file: %s", relPath)
-			continue
+			return true
 		}
-
-		if err := ensureNoSymlinkInPath(dstAbs, target); err != nil {
-			return err
-		}
-
-		if err := extractTarEntry(header, target, dstAbs, tarReader); err != nil {
-			return fmt.Errorf("failed to extract %s: %w", target, err)
-		}
-	}
-	if _, err := io.Copy(io.Discard, gzr); err != nil {
-		return fmt.Errorf("failed to validate gzip trailer: %w", err)
-	}
-	return nil
+		return false
+	})
 }
 
-func resolveArchiveTargetPath(dst, archivePath string) (string, string, error) {
-	normalized := strings.TrimPrefix(strings.ReplaceAll(archivePath, "\\", "/"), "/")
-	parts := strings.SplitN(normalized, "/", 2)
-	if len(parts) <= 1 {
-		return "", "", nil
-	}
-
-	relPath := filepath.Clean(strings.TrimLeft(parts[1], "/"))
-	if relPath == "." || relPath == "" {
-		return "", "", nil
-	}
-	if filepath.IsAbs(relPath) || relPath == ".." || strings.HasPrefix(relPath, ".."+string(os.PathSeparator)) {
-		return "", "", fmt.Errorf("invalid archive entry path: %s", archivePath)
-	}
-
-	dstAbs, err := filepath.Abs(dst)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to resolve destination path: %w", err)
-	}
-	target := filepath.Join(dstAbs, relPath)
-	targetAbs, err := filepath.Abs(target)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to resolve target path: %w", err)
-	}
-	relToBase, err := filepath.Rel(dstAbs, targetAbs)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to validate target path: %w", err)
-	}
-	if relToBase == ".." || strings.HasPrefix(relToBase, ".."+string(os.PathSeparator)) {
-		return "", "", fmt.Errorf("archive entry escapes destination: %s", archivePath)
-	}
-	return relPath, targetAbs, nil
-}
-
-// isProtectedFile checks if a file should be protected from overwriting
+// isProtectedFile checks if a file should be protected from overwriting.
 func isProtectedFile(relPath string, dst string) bool {
-	// fmt.Println(relPath)
 	switch {
 	case filepath.Base(relPath) == "pigsty.yml" && regularFileExists(filepath.Join(dst, "pigsty.yml")):
 		return true
@@ -394,134 +312,6 @@ func isProtectedFile(relPath string, dst string) bool {
 	default:
 		return false
 	}
-}
-
-// extractTarEntry handles extraction of a single tar entry
-func extractTarEntry(header *tar.Header, target, dstAbs string, reader *tar.Reader) error {
-	switch header.Typeflag {
-	case tar.TypeDir:
-		return os.MkdirAll(target, os.FileMode(header.Mode))
-
-	case tar.TypeReg:
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return fmt.Errorf("failed to create parent directory: %w", err)
-		}
-
-		if err := ensureRegularFileTarget(target); err != nil {
-			return err
-		}
-
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, os.FileMode(header.Mode))
-		if err != nil {
-			return fmt.Errorf("failed to create file: %w", err)
-		}
-		if _, err := io.Copy(f, reader); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("failed to write file: %w", err)
-		}
-		if err := f.Sync(); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("failed to sync file: %w", err)
-		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("failed to close file: %w", err)
-		}
-	case tar.TypeSymlink:
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return fmt.Errorf("failed to create parent directory for symlink: %w", err)
-		}
-		if err := validateSymlinkLinkname(dstAbs, target, header.Linkname); err != nil {
-			return err
-		}
-		if err := ensureSymlinkTargetPath(target); err != nil {
-			return err
-		}
-		os.Remove(target) // Remove existing symlink if any
-		if err := os.Symlink(header.Linkname, target); err != nil {
-			return fmt.Errorf("failed to create symlink: %w", err)
-		}
-
-	default:
-		logrus.Debugf("skipping unsupported file type %d: %s", header.Typeflag, target)
-	}
-
-	return nil
-}
-
-func validateSymlinkLinkname(base, linkPath, linkname string) error {
-	if linkname == "" || filepath.IsAbs(linkname) {
-		return fmt.Errorf("invalid symlink target: %s", linkname)
-	}
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(linkPath), linkname))
-	ok, err := utils.IsPathWithin(base, resolved)
-	if err != nil {
-		return fmt.Errorf("failed to validate symlink target: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("symlink target escapes destination: %s -> %s", linkPath, linkname)
-	}
-	return nil
-}
-
-func ensureNoSymlinkInPath(base, target string) error {
-	parent := filepath.Dir(target)
-	rel, err := filepath.Rel(base, parent)
-	if err != nil {
-		return fmt.Errorf("failed to validate extraction path: %w", err)
-	}
-	if rel == "." {
-		return nil
-	}
-
-	cur := base
-	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
-		if part == "" || part == "." {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return fmt.Errorf("failed to inspect extraction path %s: %w", cur, err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing to extract through symlink path component: %s", cur)
-		}
-	}
-	return nil
-}
-
-func ensureRegularFileTarget(target string) error {
-	info, err := os.Lstat(target)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to inspect target file %s: %w", target, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing to overwrite symlink target: %s", target)
-	}
-	if info.IsDir() {
-		return fmt.Errorf("refusing to overwrite directory with file: %s", target)
-	}
-	return nil
-}
-
-func ensureSymlinkTargetPath(target string) error {
-	info, err := os.Lstat(target)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to inspect symlink target path %s: %w", target, err)
-	}
-	if info.IsDir() {
-		return fmt.Errorf("refusing to replace directory with symlink: %s", target)
-	}
-	return nil
 }
 
 // regularFileExists checks if a path exists and is a regular file.
