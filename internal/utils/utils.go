@@ -19,7 +19,7 @@ var sudoCommandSummaryOut io.Writer = os.Stderr
 // configureCmdIO sets stdin/stdout/stderr for external commands.
 // In structured output mode, redirect stdout to stderr to keep stdout clean.
 func configureCmdIO(cmd *exec.Cmd) {
-	if os.Getenv("PIG_NON_INTERACTIVE") == "" && !config.IsStructuredOutput() {
+	if !IsNonInteractive() {
 		cmd.Stdin = os.Stdin
 	}
 	if config.IsStructuredOutput() {
@@ -32,25 +32,43 @@ func configureCmdIO(cmd *exec.Cmd) {
 }
 
 func prependSudoArgs(args []string) []string {
-	if os.Getenv("PIG_NON_INTERACTIVE") != "" || config.IsStructuredOutput() {
+	if IsNonInteractive() {
 		return append([]string{"sudo", "-n"}, args...)
 	}
 	return append([]string{"sudo"}, args...)
 }
 
-// Command runs a command with current user
-func Command(args []string) error {
-	return CommandInDir(args, "")
+func resolveSudoArgs(args []string, warnMissing bool) []string {
+	if nosudo := os.Getenv("PIG_NO_SUDO"); nosudo == "1" || nosudo == "true" {
+		logrus.Debugf("PIG_NO_SUDO set, executing without sudo: %v", args)
+		return append([]string(nil), args...)
+	}
+	if os.Geteuid() == 0 || config.CurrentUser == "root" {
+		logrus.Debugf("executing as root: %v", args)
+		return append([]string(nil), args...)
+	}
+	if _, err := exec.LookPath("sudo"); err != nil {
+		logrus.Debugf("sudo not found, attempting direct execution: %v", args)
+		if warnMissing {
+			logrus.Warnf("sudo command not available, trying to execute directly")
+		}
+		return append([]string(nil), args...)
+	}
+	sudoArgs := prependSudoArgs(args)
+	logrus.Debugf("executing sudo command: %v", sudoArgs)
+	return sudoArgs
 }
 
-// CommandInDir runs a command with current user in the given working directory.
-func CommandInDir(args []string, dir string) error {
+func runCommand(args []string, dir string, extraEnv []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command specified")
 	}
 	logrus.Debugf("executing command: %v", args)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = dir
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	configureCmdIO(cmd)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("command failed: %w", err)
@@ -58,19 +76,19 @@ func CommandInDir(args []string, dir string) error {
 	return nil
 }
 
+// Command runs a command with current user
+func Command(args []string) error {
+	return runCommand(args, "", nil)
+}
+
+// CommandInDir runs a command with current user in the given working directory.
+func CommandInDir(args []string, dir string) error {
+	return runCommand(args, dir, nil)
+}
+
 // CommandWithEnv runs a command with additional environment variables.
 func CommandWithEnv(args []string, env []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no command specified")
-	}
-	logrus.Debugf("executing command: %v", args)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), env...)
-	configureCmdIO(cmd)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("command failed: %w", err)
-	}
-	return nil
+	return runCommand(args, "", env)
 }
 
 // ShellOutput runs a command and returns the output
@@ -84,72 +102,25 @@ func ShellOutput(name string, args ...string) (string, error) {
 }
 
 // SudoCommand runs a command with sudo if the current user is not root
-// TODO: FineGrained control of which commands can be run with sudo
 func SudoCommand(args []string) error {
+	return SudoCommandInDir(args, "")
+}
+
+// SudoCommandInDir runs a command in dir with sudo if the current user is not root.
+func SudoCommandInDir(args []string, dir string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command specified")
 	}
-
-	// Check environment variable to force no sudo (useful in Docker)
-	if nosudoEnv := os.Getenv("PIG_NO_SUDO"); nosudoEnv == "1" || nosudoEnv == "true" {
-		logrus.Debugf("PIG_NO_SUDO set, executing without sudo: %v", args)
-		return Command(args)
-	}
-
-	if isRoot := os.Geteuid() == 0 || config.CurrentUser == "root"; !isRoot {
-		// Check if sudo exists before trying to use it
-		if _, err := exec.LookPath("sudo"); err != nil {
-			// sudo not found - common in Docker containers
-			// Try to execute directly as we might be root anyway
-			logrus.Debugf("sudo not found, attempting direct execution: %v", args)
-			logrus.Warnf("sudo command not available, trying to execute directly")
-		} else {
-			// sudo exists, prepend it to the command
-			args = prependSudoArgs(args)
-			logrus.Debugf("executing sudo command: %v", args)
-		}
-	} else {
-		logrus.Debugf("executing as root: %v", args)
-	}
-
-	// Execute the command
-	cmd := exec.Command(args[0], args[1:]...)
-	configureCmdIO(cmd)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("command failed: %w", err)
-	}
-	return nil
+	return runCommand(resolveSudoArgs(args, true), dir, nil)
 }
 
-// QuietSudoCommand runs a command with sudo if the current user is not root
+// QuietSudoCommand runs a command quietly with sudo if the current user is not root.
 func QuietSudoCommand(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command specified")
 	}
-
-	// Check environment variable to force no sudo (useful in Docker)
-	if nosudoEnv := os.Getenv("PIG_NO_SUDO"); nosudoEnv == "1" || nosudoEnv == "true" {
-		logrus.Debugf("PIG_NO_SUDO set, executing quietly without sudo: %v", args)
-		cmd := exec.Command(args[0], args[1:]...)
-		return cmd.Run()
-	}
-
-	if isRoot := os.Geteuid() == 0 || config.CurrentUser == "root"; !isRoot {
-		// Check if sudo exists before trying to use it
-		if _, err := exec.LookPath("sudo"); err != nil {
-			// sudo not found - common in Docker containers
-			logrus.Debugf("sudo not found, attempting quiet direct execution: %v", args)
-		} else {
-			// sudo exists, prepend it to the command
-			args = prependSudoArgs(args)
-			logrus.Debugf("executing quiet sudo command: %v", args)
-		}
-	} else {
-		logrus.Debugf("executing quietly as root: %v", args)
-	}
-
-	// Execute the command quietly
-	cmd := exec.Command(args[0], args[1:]...)
+	finalArgs := resolveSudoArgs(args, false)
+	cmd := exec.Command(finalArgs[0], finalArgs[1:]...)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("quiet command failed: %w", err)
 	}
@@ -163,14 +134,7 @@ func SudoCommandSummary(args []string, tailLines int) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command specified")
 	}
-	args = append([]string(nil), args...)
-	if nosudo := os.Getenv("PIG_NO_SUDO"); nosudo != "1" && nosudo != "true" {
-		if isRoot := os.Geteuid() == 0 || config.CurrentUser == "root"; !isRoot {
-			if _, err := exec.LookPath("sudo"); err == nil {
-				args = prependSudoArgs(args)
-			}
-		}
-	}
+	args = resolveSudoArgs(args, false)
 
 	logrus.Debugf("executing summarized command: %v", args)
 	tail := NewTailBuffer(64 * 1024)
@@ -182,7 +146,7 @@ func SudoCommandSummary(args []string, tailLines int) error {
 		progress.render([]byte(strings.Join(args, " ")))
 	}
 	cmd := exec.Command(args[0], args[1:]...)
-	if os.Getenv("PIG_NON_INTERACTIVE") == "" && !config.IsStructuredOutput() {
+	if !IsNonInteractive() {
 		cmd.Stdin = os.Stdin
 	}
 	cmd.Stdout = commandOutput
@@ -274,31 +238,6 @@ func Mkdir(path string) error {
 	}
 	// otherwise, try sudo
 	return SudoCommand([]string{"mkdir", "-p", path})
-}
-
-// PadKV pads a key-value pair with spaces to the right
-func PadKV(key string, value string) {
-	fmt.Printf("%-16s : %s\n", key, value)
-}
-
-// PadHeader formats a section header padded with '=' to the given length
-func PadHeader(str string, length int) string {
-	var buf strings.Builder
-	buf.WriteByte('#')
-	buf.WriteByte(' ')
-	buf.WriteByte('[')
-	buf.WriteString(str)
-	buf.WriteByte(']')
-	if buf.Len() >= length {
-		return buf.String()
-	}
-	// pad with '='
-	pad := length - buf.Len() - 1
-	buf.WriteByte(' ')
-	for i := 0; i < pad; i++ {
-		buf.WriteByte('=')
-	}
-	return buf.String()
 }
 
 func DownloadFile(srcURL, dstPath string) error {

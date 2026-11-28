@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"sort"
 	"strconv"
@@ -58,7 +59,7 @@ type Extension struct {
 
 // SummaryURL returns the URL to the Pigsty extension catalog summary page
 func (e *Extension) SummaryURL() string {
-	return fmt.Sprintf("https://pigsty.io/ext/e/%s", e.Name)
+	return fmt.Sprintf("%s/ext/e/%s", config.PigstyIO, e.Name)
 }
 
 // CompactVersion returns the compact version string like 15-19
@@ -98,7 +99,7 @@ func filterActivePGVersionStrings(pgVers []string) []string {
 			continue
 		}
 		verInt, err := strconv.Atoi(ver)
-		if err != nil || !IsActivePGMajor(verInt) || seen[verInt] {
+		if err != nil || !pgver.IsActive(verInt) || seen[verInt] {
 			continue
 		}
 		filtered = append(filtered, strconv.Itoa(verInt))
@@ -143,7 +144,7 @@ func (e *Extension) Availability(distroCode string) string {
 
 	filtered := make([]string, 0, len(vers))
 	for _, v := range vers {
-		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && SupportsOSPG(distroCode, verInt) {
+		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pgver.SupportsOS(distroCode, verInt) {
 			filtered = append(filtered, strconv.Itoa(verInt))
 		}
 	}
@@ -187,16 +188,6 @@ func (e *Extension) PackageName(pgVer int) string {
 	return ""
 }
 
-// GuessRpmNamePattern returns the guessed RPM package name pattern
-func (e *Extension) GuessRpmNamePattern(pgVer int) string {
-	return strings.Replace(e.Name, "-", "_", -1) + "_$v"
-}
-
-// GuessDebNamePattern returns the guessed DEB package name pattern
-func (e *Extension) GuessDebNamePattern(pgVer int) string {
-	return fmt.Sprintf("postgresql-$v-%s", strings.Replace(e.Name, "_", "-", -1))
-}
-
 // RepoName returns the repository name of the extension according to the OS type
 func (e *Extension) RepoName() string {
 	switch config.OSType {
@@ -216,45 +207,6 @@ func (e *Extension) RepoName() string {
 	return ""
 }
 
-// CreateSQL returns the SQL command to create the extension
-func (e *Extension) CreateSQL() string {
-	if len(e.Requires) > 0 {
-		return fmt.Sprintf("CREATE EXTENSION %s CASCADE;", e.Name)
-	} else {
-		return fmt.Sprintf("CREATE EXTENSION %s;", e.Name)
-	}
-}
-
-// SharedLib returns the shared library hint string according to the extension availability
-func (e *Extension) SharedLib() string {
-	if e.NeedLoad {
-		return fmt.Sprintf("SET shared_preload_libraries = '%s'", e.Name)
-	}
-	if e.HasLib {
-		return "no need to load shared libraries"
-	}
-	return "no shared library"
-}
-
-// SuperUser returns the superuser hint string according to the extension trust level
-func (e *Extension) SuperUser() string {
-	if e.Trusted == "t" {
-		return "TRUST   :  Yes │  does not require superuser to install"
-	}
-	if e.Trusted == "f" {
-		return "TRUST   :  No  │  require database superuser to install"
-	}
-	return "TRUST   :  N/A │ unknown, may require dbsu to install"
-}
-
-// SchemaStr returns the schema hint string according to the extension schema list
-func (e *Extension) SchemaStr() string {
-	if len(e.Schemas) == 0 {
-		return "Schemas: []"
-	}
-	return fmt.Sprintf("Schemas: [ %s ]", strings.Join(e.Schemas, ", "))
-}
-
 func yesNo(v bool) string {
 	if v {
 		return "Yes"
@@ -271,29 +223,6 @@ func triStateTF(v string) string {
 	default:
 		return "N/A"
 	}
-}
-
-// GetBool returns a string of "Yes" / "No" / "N/A" according to the boolean value
-func (e *Extension) GetBool(name string) string {
-	switch name {
-	case "ddl":
-		return yesNo(e.NeedDDL)
-	case "load":
-		return yesNo(e.NeedLoad)
-	case "has_bin":
-		return yesNo(e.HasBin)
-	case "has_lib":
-		return yesNo(e.HasLib)
-	case "contrib":
-		return yesNo(e.Contrib)
-	case "lead":
-		return yesNo(e.Lead)
-	case "relocatable":
-		return triStateTF(e.Relocatable)
-	case "trusted":
-		return triStateTF(e.Trusted)
-	}
-	return "N/A"
 }
 
 // GetFlag returns a string of flags for the extension
@@ -503,7 +432,7 @@ func (e *Extension) Available(pgVer int) bool {
 	// catalogs without a matrix retain the RPM/DEB metadata fallback below.
 	if validOSCodes[config.OSCode] && config.OSType != config.DistroMAC {
 		if matrix := lead.GetPkgMatrix(); matrix != nil {
-			if IsLegacyPGMajor(pgVer) && len(matrix.FilterByPG(pgVer)) == 0 {
+			if pgver.IsLegacy(pgVer) && len(matrix.FilterByPG(pgVer)) == 0 {
 				return e.AvailableByMetadata(pgVer)
 			}
 			return matrix.IsAvailable(config.OSCode, normalizeMatrixArch(config.OSArch), pgVer)
@@ -521,7 +450,7 @@ func (e *Extension) AvailableByMetadata(pgVer int) bool {
 	if e == nil {
 		return false
 	}
-	if config.OSType != config.DistroMAC && !SupportsOSPG(config.OSCode, pgVer) {
+	if config.OSType != config.DistroMAC && !pgver.SupportsOS(config.OSCode, pgVer) {
 		return false
 	}
 	verStr := strconv.Itoa(pgVer)

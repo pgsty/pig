@@ -1,6 +1,7 @@
 package pitr
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -372,7 +373,7 @@ func TestPrintExecutionPlanSideRestoreShowsPatroniLeftRunning(t *testing.T) {
 	opts := &Options{Default: true, DataDir: "/tmp/pitr-restore"}
 
 	output := capturePITRStderr(t, func() {
-		printExecutionPlan(state, opts)
+		writeExecutionPlan(os.Stderr, state, opts)
 	})
 
 	if !strings.Contains(output, "Patroni Service: ") || !strings.Contains(output, "left running for custom data dir") {
@@ -386,7 +387,7 @@ func TestPrintExecutionPlanSideRestoreShowsPatroniLeftRunning(t *testing.T) {
 func TestPrintExecutionPlanUnknownRuntime(t *testing.T) {
 	state := &SystemState{DataDir: "/tmp/pitr-restore", DbSU: "postgres", PGRunning: true, PGPID: 0}
 	text := capturePITRStderr(t, func() {
-		printExecutionPlan(state, &Options{Default: true})
+		writeExecutionPlan(os.Stderr, state, &Options{Default: true})
 	})
 	if !strings.Contains(text, "unknown") || strings.Contains(text, "PID: 0") {
 		t.Fatalf("unknown runtime reported as running: %s", text)
@@ -500,7 +501,7 @@ func TestBuildCommand(t *testing.T) {
 				Repo:       "2",
 				DbSU:       "postgres",
 			},
-			contains: []string{"-t", pgbackrest.QuoteShellArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")), "-D", "/data/pg", "-s", "pg-prod", "-c", "/etc/pgbackrest/custom.conf", "-r", "2", "-U", "postgres"},
+			contains: []string{"-t", utils.ShellQuoteArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")), "-D", "/data/pg", "-s", "pg-prod", "-c", "/etc/pgbackrest/custom.conf", "-r", "2", "-U", "postgres"},
 			excludes: []string{},
 		},
 		{
@@ -549,7 +550,7 @@ func TestBuildCommand(t *testing.T) {
 func TestBuildCommandUsesSharedQuotingAndNormalizedTime(t *testing.T) {
 	timeValue := "2025-01-01"
 	normalizedTime := pgbackrest.NormalizeRestoreTime(timeValue)
-	wantTime := pgbackrest.QuoteShellArg(normalizedTime)
+	wantTime := utils.ShellQuoteArg(normalizedTime)
 	cmd := buildCommand(&Options{
 		Time:    timeValue,
 		DataDir: "/data/pitr restore",
@@ -560,7 +561,7 @@ func TestBuildCommandUsesSharedQuotingAndNormalizedTime(t *testing.T) {
 	if !strings.Contains(cmd, "-t "+wantTime) {
 		t.Fatalf("command should use normalized, shell-safe time %q: %q", wantTime, cmd)
 	}
-	if !strings.Contains(cmd, "-D "+pgbackrest.QuoteShellArg("/data/pitr restore")) {
+	if !strings.Contains(cmd, "-D "+utils.ShellQuoteArg("/data/pitr restore")) {
 		t.Fatalf("command should shell-quote requested data dir: %q", cmd)
 	}
 	if !strings.Contains(cmd, "--plan") {
@@ -806,9 +807,9 @@ func writePITRTestConfig(t *testing.T, content string) string {
 // TestPITRError_InvalidArgs verifies missing recovery target returns 160101
 func TestPITRError_InvalidArgs(t *testing.T) {
 	opts := &Options{} // No recovery target specified
-	err := validateRecoveryTarget(opts)
+	err := ValidateOptions(opts)
 	if err == nil {
-		t.Fatal("validateRecoveryTarget should fail with no target")
+		t.Fatal("ValidateOptions should fail with no target")
 	}
 
 	pitrErr := &PITRError{Code: output.CodePITRInvalidArgs, Err: err}
@@ -821,9 +822,9 @@ func TestPITRError_InvalidArgs(t *testing.T) {
 
 	// Also test multiple targets
 	opts = &Options{Default: true, Immediate: true}
-	err = validateRecoveryTarget(opts)
+	err = ValidateOptions(opts)
 	if err == nil {
-		t.Fatal("validateRecoveryTarget should fail with multiple targets")
+		t.Fatal("ValidateOptions should fail with multiple targets")
 	}
 }
 
@@ -992,9 +993,9 @@ func TestIsNoBackupError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isNoBackupError(tt.message)
+			got := classifyRestoreError(errors.New(tt.message)) == output.CodePITRNoBackup
 			if got != tt.want {
-				t.Fatalf("isNoBackupError(%q) = %v, want %v", tt.message, got, tt.want)
+				t.Fatalf("classifyRestoreError(%q) == CodePITRNoBackup = %v, want %v", tt.message, got, tt.want)
 			}
 		})
 	}
@@ -1394,7 +1395,7 @@ func TestEnsurePostgresStoppedRunningWithoutPidFails(t *testing.T) {
 	}
 	pitrSleep = func(time.Duration) {}
 
-	err := ensurePostgresStopped(&SystemState{DataDir: "/pg/data", DbSU: "postgres"}, &Options{ForceStop: true}, false)
+	err := ensurePostgresStoppedTo(os.Stderr, &SystemState{DataDir: "/pg/data", DbSU: "postgres"}, &Options{ForceStop: true}, false)
 	if err == nil {
 		t.Fatal("running PostgreSQL with unknown pid should not be treated as stopped")
 	}
@@ -1486,8 +1487,8 @@ func TestExecuteRestoreForwardsEffectiveDataDir(t *testing.T) {
 				return nil
 			}
 
-			if err := executeRestore(tt.state, tt.opts); err != nil {
-				t.Fatalf("executeRestore returned error: %v", err)
+			if err := executeRestoreTo(os.Stderr, tt.state, tt.opts); err != nil {
+				t.Fatalf("executeRestoreTo returned error: %v", err)
 			}
 			if gotDataDir != tt.wantDataDir {
 				t.Fatalf("restore DataDir = %q, want effective state data dir %q", gotDataDir, tt.wantDataDir)
@@ -1691,18 +1692,17 @@ func TestQueryRecoveryStateDoesNotFallbackWhenPostmasterPidInvalid(t *testing.T)
 	}
 }
 
-// TestPITRError_PostRestoreNilOnSuccess verifies postRestore returns nil on success
+// TestPITRError_PostRestoreNilOnSuccess verifies postRestoreTo returns nil on success
 func TestPITRError_PostRestoreNilOnSuccess(t *testing.T) {
 	state := &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}
 	opts := &Options{Default: true}
-	pitrErr := postRestore(state, opts, false, false)
+	pitrErr := postRestoreTo(os.Stderr, state, opts, false, false)
 	if pitrErr != nil {
-		t.Errorf("postRestore should return nil on success, got %v", pitrErr)
+		t.Errorf("postRestoreTo should return nil on success, got %v", pitrErr)
 	}
 }
 
 func TestPITRError_PostRestoreWriteFailure(t *testing.T) {
-	oldStderr := os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
@@ -1711,17 +1711,15 @@ func TestPITRError_PostRestoreWriteFailure(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("failed to close write pipe: %v", err)
 	}
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
 
 	state := &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}
 	opts := &Options{Default: true}
-	pitrErr := postRestore(state, opts, false, false)
+	pitrErr := postRestoreTo(w, state, opts, false, false)
 	if pitrErr == nil {
-		t.Fatal("postRestore should fail when stderr is unavailable")
+		t.Fatal("postRestoreTo should fail when output writer is unavailable")
 	}
 	if pitrErr.Code != output.CodePITRPostFailed {
-		t.Fatalf("postRestore should return CodePITRPostFailed, got %d", pitrErr.Code)
+		t.Fatalf("postRestoreTo should return CodePITRPostFailed, got %d", pitrErr.Code)
 	}
 }
 
@@ -1739,13 +1737,13 @@ func TestPostRestorePrintsCompactPgControlStatusWhenPostgresStarted(t *testing.T
 	}
 
 	stdout := capturePITRStdout(t, func() {
-		pitrErr := postRestore(&SystemState{
+		pitrErr := postRestoreTo(os.Stderr, &SystemState{
 			DataDir:        "/var/lib/pgsql/18/data",
 			ManagedDataDir: "/var/lib/pgsql/18/data",
 			DbSU:           "postgres",
 		}, &Options{Default: true}, true, true)
 		if pitrErr != nil {
-			t.Fatalf("postRestore failed: %v", pitrErr)
+			t.Fatalf("postRestoreTo failed: %v", pitrErr)
 		}
 	})
 
@@ -1769,7 +1767,7 @@ func TestPostRestorePrintsCompactPgControlStatusWhenPostgresStarted(t *testing.T
 
 func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{
 			DataDir:        "/tmp/pig-pitr-restore",
 			ManagedDataDir: "/pg/data",
 			SideRestore:    true,
@@ -1779,7 +1777,7 @@ func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 			NoRestart: true,
 		}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1797,23 +1795,126 @@ func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 	}
 }
 
-func TestQuietRestorePreservesOtherDiagnostics(t *testing.T) {
-	old := pitrRestore
-	t.Cleanup(func() { pitrRestore = old })
-	pitrRestore = func(_ *pgbackrest.Config, opts *pgbackrest.RestoreOptions) error {
-		if !opts.Quiet {
-			t.Fatal("native restore must also be quiet")
-		}
-		fmt.Fprint(os.Stderr, "independent diagnostic")
-		return nil
+func TestQuietOutputWriterSuppressesHumanOutput(t *testing.T) {
+	w := pitrOutputWriter(&Options{Quiet: true})
+	if w != io.Discard {
+		t.Fatalf("pitrOutputWriter(Quiet=true) = %T, want io.Discard", w)
 	}
-	got := capturePITRStderr(t, func() {
-		if err := executeRestore(&SystemState{DataDir: "/pg/data"}, &Options{Default: true, Quiet: true}); err != nil {
+	if err := writePostRestoreGuidance(w, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true, Quiet: true}, false); err != nil {
+		t.Fatalf("writePostRestoreGuidance(io.Discard) returned error: %v", err)
+	}
+	if pitrOutputWriter(&Options{Quiet: false}) != os.Stderr {
+		t.Fatalf("pitrOutputWriter(Quiet=false) did not return os.Stderr")
+	}
+}
+
+func TestPITRQuietScopesNativeOutput(t *testing.T) {
+	oldUser, oldFormat, oldSleep := config.CurrentUser, config.OutputFormat, pitrSleep
+	t.Cleanup(func() { config.CurrentUser, config.OutputFormat, pitrSleep = oldUser, oldFormat, oldSleep })
+	config.CurrentUser = "pitr-fixture"
+	pitrSleep = func(time.Duration) {}
+	bin := t.TempDir()
+	oldInited, oldInstalls, oldPostgres := ext.Inited, ext.Installs, ext.Postgres
+	ext.Inited, ext.Installs = true, map[int]*ext.PostgresInstall{18: {MajorVersion: 18, BinPath: bin}}
+	t.Cleanup(func() { ext.Inited, ext.Installs, ext.Postgres = oldInited, oldInstalls, oldPostgres })
+	for name, script := range map[string]string{
+		"pgbackrest": `for action in "$@"; do :; done
+case "$action" in
+info)
+  if [ "$PIG_TEST_BACKUP" = info-failed ]; then echo native-info-stderr >&2; exit 41; fi
+  echo '[{"name":"review","status":{"code":0},"backup":[{"label":"20260101-010101F"}]}]' ;;
+restore)
+  echo "$@" > "$PIG_TEST_RESTORE"
+  echo native-restore-stdout
+  echo native-restore-stderr >&2
+  if [ "$PIG_TEST_BACKUP" = missing ]; then echo 'unable to find backup' >&2; exit 42; fi ;;
+*) exit 1 ;;
+esac`,
+		"pg_ctl": `echo native-start-stdout
+echo native-start-stderr >&2
+exit 43`,
+		"systemctl": `case "$1" in
+is-active) test ! -f "$PIG_TEST_STOPPED" ;;
+stop) echo stopped > "$PIG_TEST_STOPPED"; echo service-stdout; echo service-stderr >&2 ;;
+*) exit 1 ;;
+esac`,
+		"sudo": `if [ "$1" = -n ]; then shift; fi
+exec "$@"`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
-	})
-	if got != "independent diagnostic" {
-		t.Fatalf("stderr = %q", got)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "PG_VERSION"), []byte("18\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	conf := writePITRTestConfig(t, "[review]\npg1-path="+dir+"\n")
+	for _, tc := range []struct {
+		format, outcome string
+		code            int
+		exit            string
+	}{
+		{config.OUTPUT_TEXT, "available", 0, ""}, {config.OUTPUT_JSON, "available", 0, ""},
+		{config.OUTPUT_JSON, "missing", output.CodePITRNoBackup, "exit status 42"},
+		{config.OUTPUT_YAML, "missing", output.CodePITRNoBackup, "exit status 42"},
+		{config.OUTPUT_JSON, "start-failed", output.CodePITRStartFailed, "exit status 43"},
+		{config.OUTPUT_JSON, "info-failed", output.CodePITRPrecheckFailed, "exit status 41"},
+	} {
+		t.Run(tc.format+"/"+tc.outcome, func(t *testing.T) {
+			config.OutputFormat = tc.format
+			restoreLog := filepath.Join(t.TempDir(), "restore")
+			t.Setenv("PIG_TEST_RESTORE", restoreLog)
+			t.Setenv("PIG_TEST_STOPPED", filepath.Join(t.TempDir(), "stopped"))
+			t.Setenv("PIG_TEST_BACKUP", tc.outcome)
+			opts := &Options{Default: true, Stanza: "review", ConfigPath: conf, DbSU: config.CurrentUser,
+				NoRestart: tc.outcome != "start-failed", Yes: true, Quiet: tc.format != config.OUTPUT_TEXT, ExtraArgs: []string{"--process-max=2"}}
+			var stdout string
+			var result *output.Result
+			var execErr error
+			stderr := capturePITRStderr(t, func() {
+				stdout = capturePITRStdout(t, func() {
+					if opts.Quiet {
+						result = ExecuteResult(opts)
+					} else {
+						execErr = Execute(opts)
+					}
+				})
+			})
+			if execErr != nil {
+				t.Fatal(execErr)
+			}
+			if tc.outcome != "info-failed" {
+				if raw, err := os.ReadFile(restoreLog); err != nil || !strings.Contains(string(raw), "--process-max=2") {
+					t.Fatalf("restore did not receive the native option: %q %v (result=%+v)", raw, err, result)
+				}
+				if _, err := os.Stat(os.Getenv("PIG_TEST_STOPPED")); err != nil {
+					t.Fatal("Patroni stop was not exercised", err)
+				}
+			}
+			if !opts.Quiet {
+				for _, want := range []string{"Restore Plan", "--process-max=2", "native-restore-stderr", "service-stderr"} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("text stderr missing %q", want)
+					}
+				}
+				if !strings.Contains(stdout, "native-restore-stdout") || !strings.Contains(stdout, "service-stdout") {
+					t.Errorf("unexpected text stdout %q", stdout)
+				}
+				return
+			}
+			if stdout != "" || stderr != "" {
+				t.Errorf("quiet workflow leaked stdout=%q stderr=%q", stdout, stderr)
+			}
+			if result.Success != (tc.code == 0) || result.Code != tc.code || !strings.Contains(result.Message, tc.exit) {
+				t.Fatalf("unexpected structured result: %+v", result)
+			}
+			raw, err := json.Marshal(result)
+			if err != nil || strings.Contains(string(raw), "native-") {
+				t.Fatalf("unexpected structured result: %s %v", raw, err)
+			}
+		})
 	}
 }
 
@@ -1886,9 +1987,9 @@ func TestCollectPostRestoreStateUsesQueryWhenPostgresStarted(t *testing.T) {
 
 func TestPrintPostRestoreGuidanceDefaultDoesNotSuggestManualPromote(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true}, false)
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1899,9 +2000,9 @@ func TestPrintPostRestoreGuidanceDefaultDoesNotSuggestManualPromote(t *testing.T
 
 func TestPrintPostRestoreGuidanceManagedDataDirWithTrailingSlashUsesManagedGuidance(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true, DataDir: "/pg/data/"}, false)
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true, DataDir: "/pg/data/"}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1918,12 +2019,12 @@ func TestPrintPostRestoreGuidanceManagedDataDirWithTrailingSlashUsesManagedGuida
 
 func TestPrintPostRestoreGuidanceTargetActionPromoteDoesNotSuggestManualPromote(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
 			Time:         "2026-01-31 01:00:00",
 			TargetAction: "promote",
 		}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1934,13 +2035,13 @@ func TestPrintPostRestoreGuidanceTargetActionPromoteDoesNotSuggestManualPromote(
 
 func TestPrintPostRestoreGuidanceTargetActionShutdownUsesRecoveryShutdownGuidance(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
 			Time:         "2026-01-31 01:00:00",
 			TargetAction: "shutdown",
 			NoRestart:    true,
 		}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1960,9 +2061,9 @@ func TestPrintPostRestoreGuidanceTargetActionShutdownUsesRecoveryShutdownGuidanc
 func TestPostRestoreGuidanceManagedNonDefaultDirUsesManagedActions(t *testing.T) {
 	state := &SystemState{DataDir: "/var/lib/pgsql/18/data", ManagedDataDir: "/var/lib/pgsql/18/data"}
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(state, &Options{Time: "2026-01-31 01:00:00", NoRestart: true}, true)
+		err := writePostRestoreGuidance(os.Stderr, state, &Options{Time: "2026-01-31 01:00:00", NoRestart: true}, true)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -2087,7 +2188,7 @@ func TestBuildPlanNextActionsDoNotIncludePostRestoreRunbook(t *testing.T) {
 		DataDir:   "/var/lib/pgsql/18/data",
 	})
 	cmds := joinPITRActionCommands(actions)
-	wantExec := "pig pitr -t " + pgbackrest.QuoteShellArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")) +
+	wantExec := "pig pitr -t " + utils.ShellQuoteArg(pgbackrest.NormalizeRestoreTime("2026-01-31 01:00:00")) +
 		" --no-restart -U postgres -D /var/lib/pgsql/18/data --yes"
 	for _, want := range []string{
 		wantExec,
@@ -2234,5 +2335,25 @@ func TestPITRError_AllCodesInRange(t *testing.T) {
 				t.Errorf("%s = %d, not in range 160000-169999", c.name, c.code)
 			}
 		})
+	}
+}
+
+func TestQuietRestorePreservesOtherDiagnostics(t *testing.T) {
+	old := pitrRestore
+	t.Cleanup(func() { pitrRestore = old })
+	pitrRestore = func(_ *pgbackrest.Config, opts *pgbackrest.RestoreOptions) error {
+		if opts.Output != io.Discard {
+			t.Fatal("native restore must also be quiet")
+		}
+		fmt.Fprint(os.Stderr, "independent diagnostic")
+		return nil
+	}
+	got := capturePITRStderr(t, func() {
+		if err := executeRestoreTo(io.Discard, &SystemState{DataDir: "/pg/data"}, &Options{Default: true, Quiet: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got != "independent diagnostic" {
+		t.Fatalf("stderr = %q", got)
 	}
 }

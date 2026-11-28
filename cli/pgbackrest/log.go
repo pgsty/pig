@@ -1,10 +1,10 @@
 package pgbackrest
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"pig/internal/utils"
@@ -98,57 +98,22 @@ func LogList(configPath, dbsu string) error {
 	return nil
 }
 
+func logDirHooks() utils.LogDirHooks {
+	return utils.LogDirHooks{
+		ReadDir:        logReadDir,
+		DBSUStdout:     logDBSUCommandStdout,
+		RequireRegular: logRequireRegular,
+	}
+}
+
 // getLogFiles returns sorted list of .log files in the directory
 // Files are sorted by modification time in reverse order (newest first).
 // Uses DBSU privilege escalation if needed.
 func getLogFiles(logDir, dbsu string) ([]string, error) {
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-
-	// Try direct read if we have permission
-	if entries, err := logReadDir(logDir); err == nil {
-		var infos []os.FileInfo
-		for _, entry := range entries {
-			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && strings.HasSuffix(entry.Name(), ".log") {
-				if info, err := entry.Info(); err == nil {
-					infos = append(infos, info)
-				}
-			}
-		}
-		sort.Slice(infos, func(i, j int) bool {
-			if infos[i].ModTime().Equal(infos[j].ModTime()) {
-				return infos[i].Name() > infos[j].Name()
-			}
-			return infos[i].ModTime().After(infos[j].ModTime())
-		})
-		files := make([]string, 0, len(infos))
-		for _, info := range infos {
-			files = append(files, info.Name())
-		}
-		return files, nil
-	} else if !os.IsPermission(err) {
-		return nil, fmt.Errorf("cannot read log directory: %w", err)
-	}
-
-	// Permission denied - use DBSU privilege escalation
-	output, err := logDBSUCommandStdout(dbsu, []string{"ls", "-1t", logDir})
-	if err != nil {
-		return nil, fmt.Errorf("cannot read log directory: %w", err)
-	}
-
-	var files []string
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && strings.HasSuffix(line, ".log") && logRequireRegular(filepath.Join(logDir, line), dbsu) == nil {
-			files = append(files, line)
-		}
-	}
-
-	return files, nil
+	return utils.ListRegularLogFiles(logDir, ".log", dbsu, logDirHooks())
 }
 
-func resolveLogTarget(configPath, dbsu, filename string, n int) (logPath, effDBSU string, err error) {
+func resolveLogTarget(configPath, dbsu, filename string, n int) (logPath, resolvedDBSU string, err error) {
 	if n <= 0 {
 		return "", "", fmt.Errorf("lines must be positive")
 	}
@@ -156,16 +121,15 @@ func resolveLogTarget(configPath, dbsu, filename string, n int) (logPath, effDBS
 	if err != nil {
 		return "", "", err
 	}
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
+	resolvedDBSU = utils.GetDBSU(dbsu)
+
 	if filename != "" {
 		logPath, err = resolveRequestedLogFile(logDir, filename)
 		if err != nil {
 			return "", "", err
 		}
 	} else {
-		latestLog, err := findLatestLog(logDir, dbsu)
+		latestLog, err := findLatestLog(logDir, resolvedDBSU)
 		if err != nil {
 			return "", "", err
 		}
@@ -174,39 +138,43 @@ func resolveLogTarget(configPath, dbsu, filename string, n int) (logPath, effDBS
 	if within, err := utils.IsPathWithin(logDir, logPath); err != nil || !within {
 		return "", "", fmt.Errorf("invalid log file path")
 	}
-	if err := logRequireRegular(logPath, dbsu); err != nil {
+	if err := logRequireRegular(logPath, resolvedDBSU); err != nil {
 		return "", "", fmt.Errorf("invalid pgBackRest log file: %w", err)
 	}
-	return logPath, dbsu, nil
+	return logPath, resolvedDBSU, nil
 }
 
 // LogTail shows real-time log output using tail -f.
 func LogTail(configPath, dbsu string, filename string, n int) error {
-	logPath, dbsu, err := resolveLogTarget(configPath, dbsu, filename, n)
+	logPath, resolvedDBSU, err := resolveLogTarget(configPath, dbsu, filename, n)
 	if err != nil {
 		return err
 	}
+
 	fmt.Fprintf(os.Stderr, "Tailing: %s\n\n", logPath)
-	return utils.DBSUCommand(dbsu, []string{"tail", "-f", "-n", fmt.Sprintf("%d", n), logPath})
+	return utils.DBSUCommand(resolvedDBSU, []string{"tail", "-f", "-n", fmt.Sprintf("%d", n), logPath})
 }
 
 // LogCat displays log file contents.
 // If filename is empty, shows the latest log file.
+// If n > 0, shows only the last n lines.
 func LogCat(configPath, dbsu string, filename string, n int) error {
-	logPath, dbsu, err := resolveLogTarget(configPath, dbsu, filename, n)
+	logPath, resolvedDBSU, err := resolveLogTarget(configPath, dbsu, filename, n)
 	if err != nil {
 		return err
 	}
-	return utils.DBSUCommand(dbsu, []string{"tail", "-n", fmt.Sprintf("%d", n), logPath})
+
+	return utils.DBSUCommand(resolvedDBSU, []string{"tail", "-n", fmt.Sprintf("%d", n), logPath})
 }
 
 // LogShowJSONL outputs pgBackRest log lines as JSONL.
 func LogShowJSONL(configPath, dbsu string, filename string, n int) error {
-	logPath, dbsu, err := resolveLogTarget(configPath, dbsu, filename, n)
+	logPath, resolvedDBSU, err := resolveLogTarget(configPath, dbsu, filename, n)
 	if err != nil {
 		return err
 	}
-	output, err := utils.DBSUCommandStdout(dbsu, []string{"tail", "-n", fmt.Sprintf("%d", n), logPath})
+
+	output, err := logDBSUCommandStdout(resolvedDBSU, []string{"tail", "-n", fmt.Sprintf("%d", n), logPath})
 	if err != nil {
 		return err
 	}
@@ -215,14 +183,12 @@ func LogShowJSONL(configPath, dbsu string, filename string, n int) error {
 
 // findLatestLog finds the most recent log file by name
 func findLatestLog(logDir, dbsu string) (string, error) {
-	files, err := getLogFiles(logDir, dbsu)
+	name, err := utils.FindLatestRegularLogFile(logDir, ".log", dbsu, logDirHooks())
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("no log files found in %s", logDir)
+		}
 		return "", err
 	}
-
-	if len(files) == 0 {
-		return "", fmt.Errorf("no log files found in %s", logDir)
-	}
-
-	return files[0], nil
+	return name, nil
 }

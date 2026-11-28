@@ -6,10 +6,14 @@ Tests for pg init/start/stop/restart/reload/promote structured output and contro
 package postgres
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"pig/cli/ext"
 	"pig/internal/output"
 )
 
@@ -127,6 +131,122 @@ func stubCtlResultChecks(t *testing.T, exists, initialized, running bool, pid in
 	ctlCheckRunningState = func(dbsu, dataDir string) (bool, int, string, error) {
 		return running, pid, "", nil
 	}
+}
+
+func TestInitRequiresConfirmationIfTargetBecomesInitialized(t *testing.T) {
+	dbsu := withCurrentUserAsDBSU(t)
+	dir := t.TempDir()
+	cfg := &Config{PgData: dir, DbSU: dbsu}
+	opts := &InitOptions{Force: true}
+	// A supervisor can initialize an empty target between flag parsing and execution.
+	version := filepath.Join(dir, "PG_VERSION")
+	if err := os.WriteFile(version, []byte("18\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitDB(cfg, opts); !errors.Is(err, ErrInitConfirmationRequired) {
+		t.Fatalf("text initialization returned %v", err)
+	}
+	if result := InitResult(cfg, opts); result.Code != output.CodePgConfirmationRequired {
+		t.Fatalf("structured initialization returned %+v", result)
+	}
+	if contents, err := os.ReadFile(version); err != nil || string(contents) != "18\n" {
+		t.Fatalf("unconfirmed initialization changed PGDATA: %q, %v", contents, err)
+	}
+}
+
+func TestInitResultRechecksBeforeOverwrite(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"rm", "mkdir", "initdb"} {
+		script := "#!/bin/sh\nif [ \"$1\" = --show ]; then exit \"$PIG_TEST_INIT_SHOW_EXIT\"; fi\nprintf '%s\\n' \"${0##*/}\" >> \"$PIG_TEST_INIT_COMMANDS\"\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("PIG_TEST_INIT_SHOW_EXIT", "0")
+	dbsu := withCurrentUserAsDBSU(t)
+	originalInited, originalActive, originalPostgres := ext.Inited, ext.Active, ext.Postgres
+	ext.Inited, ext.Active = true, &ext.PostgresInstall{MajorVersion: 18, BinPath: bin}
+	t.Cleanup(func() { ext.Inited, ext.Active, ext.Postgres = originalInited, originalActive, originalPostgres })
+	for _, tc := range []struct {
+		name                 string
+		initialized, running bool
+		dirErr, runningErr   error
+		code                 int
+	}{
+		{name: "restarted", initialized: true, running: true, code: output.CodePgInitRunningConflict},
+		{name: "unknown running state", initialized: true, runningErr: os.ErrPermission, code: output.CodePgPermissionDenied},
+		{name: "directory changed", code: output.CodePgInitFailed},
+		{name: "unknown directory", dirErr: os.ErrPermission, code: output.CodePgPermissionDenied},
+		{name: "still stopped", initialized: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			marker := filepath.Join(t.TempDir(), "commands")
+			t.Setenv("PIG_TEST_INIT_COMMANDS", marker)
+			stubCtlResultChecks(t, true, true, false, 0)
+			dirChecks, runningChecks := 0, 0
+			ctlCheckDataDirState = func(user, target string) (bool, bool, error) {
+				if user != dbsu || target != dir {
+					t.Fatalf("unexpected probe %s %s", user, target)
+				}
+				dirChecks++
+				if dirChecks == 1 {
+					return true, true, nil
+				}
+				return true, tc.initialized, tc.dirErr
+			}
+			ctlCheckRunningState = func(user, target string) (bool, int, string, error) {
+				if user != dbsu || target != dir {
+					t.Fatalf("unexpected probe %s %s", user, target)
+				}
+				runningChecks++
+				if runningChecks == 1 {
+					return false, 0, "", nil
+				}
+				return tc.running, 123, "", tc.runningErr
+			}
+			result := InitResult(&Config{PgData: dir, DbSU: dbsu}, &InitOptions{Force: true, Yes: true})
+			if result.Code != tc.code || result.Success != (tc.code == 0) || dirChecks != 2 {
+				t.Fatalf("result=%+v directory checks=%d", result, dirChecks)
+			}
+			commands, err := os.ReadFile(marker)
+			if tc.code == 0 {
+				if err != nil || string(commands) != "rm\nmkdir\ninitdb\n" {
+					t.Fatalf("commands=%q err=%v", commands, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("refused overwrite ran commands: %q err=%v", commands, err)
+			}
+		})
+	}
+	t.Run("unusable initdb", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "commands")
+		t.Setenv("PIG_TEST_INIT_COMMANDS", marker)
+		t.Setenv("PIG_TEST_INIT_SHOW_EXIT", "1")
+		stubCtlResultChecks(t, true, true, false, 0)
+		result := InitResult(&Config{PgData: t.TempDir(), DbSU: dbsu}, &InitOptions{Force: true, Yes: true})
+		if result.Success || !strings.Contains(result.Message, "initdb preflight failed") {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("attempted to replace data after preflight failed: %v", err)
+		}
+	})
+	t.Run("text mode restarted", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "commands")
+		t.Setenv("PIG_TEST_INIT_COMMANDS", marker)
+		stubCtlResultChecks(t, true, true, false, 0)
+		checks := 0
+		ctlCheckRunningState = func(string, string) (bool, int, string, error) { checks++; return checks > 1, 123, "", nil }
+		err := InitDB(&Config{PgData: t.TempDir(), DbSU: dbsu}, &InitOptions{Force: true, Yes: true})
+		if !errors.Is(err, errInitRunning) {
+			t.Fatalf("expected conflict: %v", err)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("attempted to replace running database: %v", err)
+		}
+	})
 }
 
 // TestStartResultAlreadyRunningReturnsOK verifies idempotent pg start on a running

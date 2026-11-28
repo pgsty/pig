@@ -271,8 +271,8 @@ func TestPITRStructuredConfirmationUsesNeutralBoundaryAndReplayableCommands(t *t
 	if got := asString(operation["boundary"]); got != "pitr:restore" {
 		t.Fatalf("confirmation boundary = %q, want pitr:restore payload=%v", got, payload)
 	}
-	cfgPath := utils.ShellQuote(filepath.Join(caller, "pg backrest.conf"))
-	dataPath := utils.ShellQuote(filepath.Join(caller, "side restore"))
+	cfgPath := utils.ShellQuoteArg(filepath.Join(caller, "pg backrest.conf"))
+	dataPath := utils.ShellQuoteArg(filepath.Join(caller, "side restore"))
 	if !resultDataHasNextAction(payload, "pig pitr -d --no-restart -s pg-prod -c "+cfgPath+" -U restoreowner -D "+dataPath+" --yes") {
 		t.Fatalf("confirmation next actions should include replayable --yes command, got %v", payload)
 	}

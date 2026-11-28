@@ -2,6 +2,7 @@ package ext
 
 import (
 	"fmt"
+	"pig/internal/pgver"
 	"reflect"
 	"slices"
 	"testing"
@@ -121,14 +122,14 @@ func TestResolveBetaCategoryAliasUsesLatestStablePGDGTemplate(t *testing.T) {
 	})
 	defer cleanup()
 
-	alias := fmt.Sprintf("pg%d-time", PostgresBetaMajorVersion)
-	res := ResolveExtensionPackages(PostgresBetaMajorVersion, []string{alias}, false)
+	alias := fmt.Sprintf("pg%d-time", pgver.BetaMajor)
+	res := ResolveExtensionPackages(pgver.BetaMajor, []string{alias}, false)
 	if len(res.NotFound) > 0 || len(res.NoPackage) > 0 {
 		t.Fatalf("unexpected resolution errors: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
 	}
 	want := []string{
-		fmt.Sprintf("pg_cron_%d", PostgresBetaMajorVersion),
-		fmt.Sprintf("dbt2-pg%d-extensions", PostgresBetaMajorVersion),
+		fmt.Sprintf("pg_cron_%d", pgver.BetaMajor),
+		fmt.Sprintf("dbt2-pg%d-extensions", pgver.BetaMajor),
 	}
 	if !reflect.DeepEqual(res.Packages, want) {
 		t.Fatalf("resolved packages mismatch\nwant: %v\ngot:  %v", want, res.Packages)
@@ -137,9 +138,9 @@ func TestResolveBetaCategoryAliasUsesLatestStablePGDGTemplate(t *testing.T) {
 
 func TestResolveFutureInstallableCategoryAliasDoesNotUseBetaFallback(t *testing.T) {
 	futureMajor := 21
-	oldActive := PostgresActiveMajorVersions
-	PostgresActiveMajorVersions = append([]int{futureMajor}, oldActive...)
-	defer func() { PostgresActiveMajorVersions = oldActive }()
+	oldActive := pgver.ActiveMajors
+	pgver.ActiveMajors = append([]int{futureMajor}, oldActive...)
+	defer func() { pgver.ActiveMajors = oldActive }()
 
 	extPGDG := newTestCategoryExt(100, "pg_cron", "pg_cron", "TIME", []string{"el9i:19:A:f:1:G:1.0"})
 	extPGDG.RpmPkg, extPGDG.RpmRepo, extPGDG.RpmPg = "pg_cron_$v", "PGDG", []string{"19"}
@@ -170,11 +171,11 @@ func TestResolveBetaPgsqlCategoryAliasUsesLatestStableDEBTemplate(t *testing.T) 
 	})
 	defer cleanup()
 
-	res := ResolveExtensionPackages(PostgresBetaMajorVersion, []string{"pgsql-time"}, false)
+	res := ResolveExtensionPackages(pgver.BetaMajor, []string{"pgsql-time"}, false)
 	if len(res.NotFound) > 0 || len(res.NoPackage) > 0 {
 		t.Fatalf("unexpected resolution errors: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
 	}
-	want := []string{fmt.Sprintf("postgresql-%d-cron", PostgresBetaMajorVersion)}
+	want := []string{fmt.Sprintf("postgresql-%d-cron", pgver.BetaMajor)}
 	if !reflect.DeepEqual(res.Packages, want) {
 		t.Fatalf("resolved packages mismatch\nwant: %v\ngot:  %v", want, res.Packages)
 	}

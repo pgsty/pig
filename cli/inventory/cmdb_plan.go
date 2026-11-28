@@ -29,11 +29,11 @@ type cmdbSourceSnapshot struct {
 }
 
 func readCMDBSourceSnapshot(path string) (*cmdbSourceSnapshot, error) {
-	return readRegularCMDBSnapshot(path, "CMDB_BASELINE_INVALID", false)
+	return readRegularCMDBSnapshot(path, cmdb.CodeBaselineInvalid, false)
 }
 
 func readInventoryCMDBSourceSnapshot(path string) (*cmdbSourceSnapshot, error) {
-	return readRegularCMDBSnapshot(path, "CMDB_SOURCE_INVALID", true)
+	return readRegularCMDBSnapshot(path, cmdb.CodeSourceInvalid, true)
 }
 
 func readRegularCMDBSnapshot(path, code string, allowSymlink bool) (*cmdbSourceSnapshot, error) {
@@ -113,22 +113,17 @@ func validCMDBSnapshotRead(observation cmdbSnapshotObservation) bool {
 	}
 	return observation.before.Mode().IsRegular() && (!observation.allowSymlink || observation.before.Mode().Perm()&0o111 == 0) &&
 		observation.before.Size() <= maxCMDBSourceSize && len(observation.body) > 0 && len(observation.body) <= maxCMDBSourceSize &&
-		sameCMDBFileRevision(observation.before, observation.after) && sameCMDBFileRevision(observation.linkBefore, observation.linkAfter) &&
+		utils.SameFileRevision(observation.before, observation.after) && utils.SameFileRevision(observation.linkBefore, observation.linkAfter) &&
 		observation.linkTarget == observation.linkTargetAfter
-}
-
-func sameCMDBFileRevision(left, right os.FileInfo) bool {
-	return left != nil && right != nil && os.SameFile(left, right) && left.Mode() == right.Mode() &&
-		left.Size() == right.Size() && left.ModTime().Equal(right.ModTime())
 }
 
 func cmdbSourceSnapshotCurrent(snapshot *cmdbSourceSnapshot) bool {
 	if snapshot == nil {
 		return false
 	}
-	current, err := readRegularCMDBSnapshot(snapshot.Path, "CMDB_SOURCE_CHANGED", snapshot.LinkInfo.Mode()&os.ModeSymlink != 0)
+	current, err := readRegularCMDBSnapshot(snapshot.Path, cmdb.CodeSourceChanged, snapshot.LinkInfo.Mode()&os.ModeSymlink != 0)
 	return err == nil && current.Digest == snapshot.Digest && bytes.Equal(current.Body, snapshot.Body) &&
-		sameCMDBFileRevision(snapshot.Info, current.Info) && sameCMDBFileRevision(snapshot.LinkInfo, current.LinkInfo) &&
+		utils.SameFileRevision(snapshot.Info, current.Info) && utils.SameFileRevision(snapshot.LinkInfo, current.LinkInfo) &&
 		snapshot.LinkTarget == current.LinkTarget
 }
 
@@ -241,7 +236,7 @@ func buildCMDBLoadPlan(data *InventoryCMDBData) *output.Plan {
 			{Name: "source declarations", Status: "pass", Detail: data.SourceDigest},
 			{Name: "target declarations", Status: "pass", Detail: data.TargetDigest},
 		}
-		command := "pig inventory cmdb load " + shellCommandQuote(data.SourcePath)
+		command := "pig inventory cmdb load " + utils.ShellQuoteArg(data.SourcePath)
 		if data.Strict {
 			command += " --strict"
 		}
@@ -323,48 +318,48 @@ func cmdbValueFreeChanges(source *inventory.Document, sourceCanonical, currentCa
 func checkManagedLocalSource(home string, source config.InventorySourceDescriptor) (CMDBFinding, error) {
 	home = strings.TrimSpace(home)
 	if home == "" {
-		return CMDBFinding{Code: "CMDB_MANAGED_SOURCE_INVALID", Status: "fail"}, &cmdb.Error{Code: "CMDB_SOURCE_INVALID"}
+		return CMDBFinding{Code: cmdb.CodeManagedSourceInvalid, Status: "fail"}, &cmdb.Error{Code: cmdb.CodeSourceInvalid}
 	}
 	home, err := filepath.Abs(home)
 	if err != nil {
-		return CMDBFinding{Code: "CMDB_MANAGED_SOURCE_INVALID", Status: "fail"}, &cmdb.Error{Code: "CMDB_SOURCE_INVALID"}
+		return CMDBFinding{Code: cmdb.CodeManagedSourceInvalid, Status: "fail"}, &cmdb.Error{Code: cmdb.CodeSourceInvalid}
 	}
 	home = filepath.Clean(home)
 	scriptPath := filepath.Join(home, "inventory.sh")
 	finding := CMDBFinding{Code: "CMDB_MANAGED_SOURCE_OK", Status: "pass", Path: scriptPath}
 	if filepath.Clean(source.Path) != scriptPath || !source.Managed {
-		finding.Code, finding.Status = "CMDB_MANAGED_SOURCE_INVALID", "fail"
-		return finding, &cmdb.Error{Code: "CMDB_SOURCE_INVALID"}
+		finding.Code, finding.Status = cmdb.CodeManagedSourceInvalid, "fail"
+		return finding, &cmdb.Error{Code: cmdb.CodeSourceInvalid}
 	}
 	info, err := os.Lstat(scriptPath)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() ||
 		info.Mode().Perm() != 0o755 || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
-		finding.Code, finding.Status = "CMDB_INVENTORY_SCRIPT_UNMANAGED", "fail"
-		return finding, &cmdb.Error{Code: "CMDB_INVENTORY_SCRIPT_UNMANAGED"}
+		finding.Code, finding.Status = cmdb.CodeInventoryScriptUnmanaged, "fail"
+		return finding, &cmdb.Error{Code: cmdb.CodeInventoryScriptUnmanaged}
 	}
 	body, err := os.ReadFile(scriptPath)
 	if err != nil {
-		finding.Code, finding.Status = "CMDB_INVENTORY_SCRIPT_UNMANAGED", "fail"
-		return finding, &cmdb.Error{Code: "CMDB_INVENTORY_SCRIPT_UNMANAGED"}
+		finding.Code, finding.Status = cmdb.CodeInventoryScriptUnmanaged, "fail"
+		return finding, &cmdb.Error{Code: cmdb.CodeInventoryScriptUnmanaged}
 	}
 	if _, ok := config.ManagedInventoryScriptShape(body); !ok {
-		finding.Code, finding.Status = "CMDB_INVENTORY_SCRIPT_UNMANAGED", "fail"
-		return finding, &cmdb.Error{Code: "CMDB_INVENTORY_SCRIPT_UNMANAGED"}
+		finding.Code, finding.Status = cmdb.CodeInventoryScriptUnmanaged, "fail"
+		return finding, &cmdb.Error{Code: cmdb.CodeInventoryScriptUnmanaged}
 	}
 	if config.ManagedInventoryScriptHasPassword(body) {
-		finding.Code, finding.Status = "CMDB_CONNECTION_SECRET", "fail"
-		return finding, &cmdb.Error{Code: "CMDB_CONNECTION_SECRET"}
+		finding.Code, finding.Status = cmdb.CodeConnectionSecret, "fail"
+		return finding, &cmdb.Error{Code: cmdb.CodeConnectionSecret}
 	}
 	configPath := filepath.Join(home, "ansible.cfg")
 	configInfo, err := os.Lstat(configPath)
 	if err != nil || configInfo.Mode()&os.ModeSymlink != 0 || !configInfo.Mode().IsRegular() {
-		finding.Code, finding.Status, finding.Path = "CMDB_ANSIBLE_CONFIG_INVALID", "fail", configPath
-		return finding, &cmdb.Error{Code: "CMDB_ANSIBLE_CONFIG_INVALID"}
+		finding.Code, finding.Status, finding.Path = cmdb.CodeAnsibleConfigInvalid, "fail", configPath
+		return finding, &cmdb.Error{Code: cmdb.CodeAnsibleConfigInvalid}
 	}
 	directive, err := config.ReadAnsibleInventoryDirective(configPath)
 	if err != nil || directive.Value != "inventory.sh" || directive.Path != scriptPath {
-		finding.Code, finding.Status, finding.Path = "CMDB_INVENTORY_DIRECTIVE_UNMANAGED", "fail", configPath
-		return finding, &cmdb.Error{Code: "CMDB_INVENTORY_DIRECTIVE_UNMANAGED"}
+		finding.Code, finding.Status, finding.Path = cmdb.CodeInventoryDirectiveUnmanaged, "fail", configPath
+		return finding, &cmdb.Error{Code: cmdb.CodeInventoryDirectiveUnmanaged}
 	}
 	return finding, nil
 }
@@ -389,19 +384,19 @@ func prepareCMDBDump(raw []byte) ([]byte, []byte, error) {
 	}
 	body, err := canonicalCMDBYAML(canonical)
 	if err != nil {
-		return nil, nil, &cmdb.Error{Code: "CMDB_DUMP_FAILED"}
+		return nil, nil, &cmdb.Error{Code: cmdb.CodeDumpFailed}
 	}
 	doc, err := inventory.Parse("CMDB dump", body)
 	if err != nil {
-		return nil, nil, &cmdb.Error{Code: "CMDB_DUMP_FAILED"}
+		return nil, nil, &cmdb.Error{Code: cmdb.CodeDumpFailed}
 	}
 	declarations, failure := pigstyDeclarationsFromDocument(doc, "CMDB dump")
 	if failure != nil {
-		return nil, nil, &cmdb.Error{Code: "CMDB_DUMP_FAILED"}
+		return nil, nil, &cmdb.Error{Code: cmdb.CodeDumpFailed}
 	}
 	got, err := cmdb.CanonicalDeclarationsJSON(declarations)
 	if err != nil || !bytes.Equal(got, canonical) {
-		return nil, nil, &cmdb.Error{Code: "CMDB_DUMP_FAILED"}
+		return nil, nil, &cmdb.Error{Code: cmdb.CodeDumpFailed}
 	}
 	return body, canonical, nil
 }
@@ -429,11 +424,11 @@ type cmdbDumpCommit struct {
 func commitCMDBDumpDestination(path string, candidate []byte, force bool) (*cmdbDumpCommit, error) {
 	path = strings.TrimSpace(path)
 	if path == "" || len(candidate) == 0 {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_INVALID"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputInvalid}
 	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_INVALID"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputInvalid}
 	}
 	absolute = filepath.Clean(absolute)
 	snapshot, state, err := inspectCMDBDumpDestination(absolute, candidate)
@@ -444,15 +439,15 @@ func commitCMDBDumpDestination(path string, candidate []byte, force bool) (*cmdb
 		return &cmdbDumpCommit{Path: absolute, Noop: true}, nil
 	}
 	if state == cmdbDumpDifferent && !force {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_EXISTS"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputExists}
 	}
 	parent := filepath.Dir(absolute)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	temporary, err := os.CreateTemp(parent, "."+filepath.Base(absolute)+".tmp-*")
 	if err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	temporaryPath := temporary.Name()
 	closed := false
@@ -463,24 +458,24 @@ func commitCMDBDumpDestination(path string, candidate []byte, force bool) (*cmdb
 		_ = os.Remove(temporaryPath)
 	}()
 	if err := temporary.Chmod(0o600); err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	if _, err := temporary.Write(candidate); err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	if err := temporary.Sync(); err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	if err := temporary.Close(); err != nil {
 		closed = true
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	closed = true
 	if !cmdbDumpDestinationCurrent(absolute, snapshot, state) {
-		return nil, &cmdb.Error{Code: "CMDB_SOURCE_CHANGED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeSourceChanged}
 	}
 	if err := os.Rename(temporaryPath, absolute); err != nil {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	warning := ""
 	if err := utils.SyncDirectory(parent); err != nil {
@@ -488,11 +483,11 @@ func commitCMDBDumpDestination(path string, candidate []byte, force bool) (*cmdb
 	}
 	info, err := os.Lstat(absolute)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	body, err := os.ReadFile(absolute)
 	if err != nil || !bytes.Equal(body, candidate) {
-		return nil, &cmdb.Error{Code: "CMDB_OUTPUT_FAILED"}
+		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	return &cmdbDumpCommit{Path: absolute, Changed: true, Warning: warning}, nil
 }
@@ -503,11 +498,11 @@ func inspectCMDBDumpDestination(path string, candidate []byte) (*cmdbDumpSnapsho
 		return nil, cmdbDumpMissing, nil
 	}
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, cmdbDumpMissing, &cmdb.Error{Code: "CMDB_OUTPUT_INVALID"}
+		return nil, cmdbDumpMissing, &cmdb.Error{Code: cmdb.CodeOutputInvalid}
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
-		return nil, cmdbDumpMissing, &cmdb.Error{Code: "CMDB_OUTPUT_INVALID"}
+		return nil, cmdbDumpMissing, &cmdb.Error{Code: cmdb.CodeOutputInvalid}
 	}
 	snapshot := &cmdbDumpSnapshot{Info: info, Body: body}
 	if bytes.Equal(body, candidate) {
@@ -525,7 +520,7 @@ func cmdbDumpDestinationCurrent(path string, snapshot *cmdbDumpSnapshot, state c
 		return false
 	}
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !sameCMDBFileRevision(snapshot.Info, info) {
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !utils.SameFileRevision(snapshot.Info, info) {
 		return false
 	}
 	body, err := os.ReadFile(path)
@@ -536,20 +531,16 @@ func cmdbSourceGuardFailure(message string, err error, data *InventoryCMDBData, 
 	result := inventoryCMDBFailure(message, err, data)
 	code, _ := cmdbFailureCode(err)
 	switch code {
-	case "CMDB_INVENTORY_SCRIPT_UNMANAGED":
+	case cmdb.CodeInventoryScriptUnmanaged:
 		path := filepath.Join(strings.TrimSpace(home), "inventory.sh")
 		result.WithNextActions(output.NextAction{
-			Command: "mv -n -- " + shellCommandQuote(path) + " " + shellCommandQuote(path+".pig-backup"),
+			Command: "mv -n -- " + utils.ShellQuoteArg(path) + " " + utils.ShellQuoteArg(path+".pig-backup"),
 			Reason:  "move the user-owned script aside before retrying " + operation, Required: true,
 		})
-	case "CMDB_INVENTORY_DIRECTIVE_UNMANAGED":
+	case cmdb.CodeInventoryDirectiveUnmanaged:
 		result.WithNextActions(output.NextAction{
 			Command: "pig inventory status", Reason: "inspect and manually reconcile the user-owned ansible.cfg Inventory directive", Required: true,
 		})
 	}
 	return result
-}
-
-func shellCommandQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

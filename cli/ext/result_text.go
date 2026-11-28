@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"sort"
 	"strings"
 )
@@ -58,25 +59,6 @@ func extensionListText(rows [][]string, extensions []*ExtensionSummary, headers 
 		headers[0] = "Pkg"
 	}
 	return output.RenderTable(headers, rows) + fmt.Sprintf("\n(%d Rows)", len(extensions))
-}
-
-func truncateDesc(desc string, ellipsis bool) string {
-	if len(desc) <= 64 {
-		return desc
-	}
-	if ellipsis {
-		return desc[:64] + "..."
-	}
-	return desc[:64]
-}
-
-func writePgInfoSummary(sb *strings.Builder, info *PostgresInfo) {
-	if info == nil {
-		return
-	}
-	fmt.Fprintf(sb, "PostgreSQL %d: %s\n", info.MajorVersion, info.Version)
-	fmt.Fprintf(sb, "  Binary: %s\n", info.BinDir)
-	fmt.Fprintf(sb, "  Extension: %s\n", info.ExtensionDir)
 }
 
 func (d *ExtensionListData) versionedRows() [][]string {
@@ -331,7 +313,7 @@ func (d *ExtensionAvailData) textSingleExtension() string {
 				}
 				sb.WriteString(", " + strings.Join(pgStrs, ", "))
 			}
-			sb.WriteString(fmt.Sprintf("\nDetails: https://pigsty.io/ext/e/%s  %s\n\n", e.Name, colorLegend()))
+			sb.WriteString(fmt.Sprintf("\nDetails: %s/ext/e/%s  %s\n\n", config.PigstyIO, e.Name, colorLegend()))
 			sb.WriteString(matrix.TabulateAvailability())
 			return sb.String()
 		}
@@ -373,11 +355,8 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 		if arch == "" {
 			arch = config.OSArch
 		}
-		switch arch {
-		case "x86_64":
-			arch = "amd64"
-		case "aarch64":
-			arch = "arm64"
+		if norm, ok := config.NormalizeArch(arch); ok {
+			arch = norm
 		}
 
 		if !validOSCodes[osCode] {
@@ -396,14 +375,14 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 		}
 
 		osName := osFullName(osCode, arch)
-		sb.WriteString(fmt.Sprintf("\nExtension Availability on %s : https://pigsty.io/ext/os/%s\n", osName, osName))
+		sb.WriteString(fmt.Sprintf("\nExtension Availability on %s : %s/ext/os/%s\n", osName, config.PigstyIO, osName))
 		sb.WriteString(fmt.Sprintf("Showing %d packages with %d extensions  %s\n\n", len(packages), Catalog.ExtensionCount(), colorLegend()))
 
 		sort.Slice(packages, func(i, j int) bool {
 			return packages[i].ID < packages[j].ID
 		})
 
-		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, PostgresActiveMajorVersionsForOS(osCode)))
+		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, pgver.ActiveForOS(osCode)))
 		return sb.String()
 	}
 
@@ -526,4 +505,23 @@ func (d *ReloadResultData) Text() string {
 		sb.WriteString(fmt.Sprintf("  Duration: %dms\n", d.DurationMs))
 	}
 	return sb.String()
+}
+
+func truncateDesc(desc string, ellipsis bool) string {
+	if len(desc) <= 64 {
+		return desc
+	}
+	if ellipsis {
+		return desc[:64] + "..."
+	}
+	return desc[:64]
+}
+
+func writePgInfoSummary(sb *strings.Builder, info *PostgresInfo) {
+	if info == nil {
+		return
+	}
+	fmt.Fprintf(sb, "PostgreSQL %d: %s\n", info.MajorVersion, info.Version)
+	fmt.Fprintf(sb, "  Binary: %s\n", info.BinDir)
+	fmt.Fprintf(sb, "  Extension: %s\n", info.ExtensionDir)
 }

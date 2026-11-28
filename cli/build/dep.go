@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strconv"
 	"strings"
@@ -129,7 +130,7 @@ func installRpmDep(pkg string, pgVersion string) error {
 	}
 	if pgVer == "" {
 		// Last-resort fallback for specs without pgmajorversion macro.
-		pgVer = strconv.Itoa(ext.PostgresDefaultMajorVersion)
+		pgVer = strconv.Itoa(pgver.DefaultMajor)
 		if extPkg {
 			logrus.Warnf("unable to infer PG major for %s, fallback to PG%s", pkgName, pgVer)
 		}
@@ -137,7 +138,11 @@ func installRpmDep(pkg string, pgVersion string) error {
 
 	// Install dependencies
 	logrus.Infof("install deps for %s (PG%s)", pkgName, pgVer)
-	cmd := []string{"dnf", "builddep", "-y", "--define", fmt.Sprintf("pgmajorversion %s", pgVer), specFile}
+	pkgMgr := config.PackageManagerCmd()
+	if pkgMgr == "" {
+		pkgMgr = "dnf"
+	}
+	cmd := []string{pkgMgr, "builddep", "-y", "--define", fmt.Sprintf("pgmajorversion %s", pgVer), specFile}
 
 	if err := utils.SudoCommand(cmd); err != nil {
 		return fmt.Errorf("[FAIL] %s build dep missing: %v", pkgName, err)
@@ -184,10 +189,10 @@ func selectRPMBuildPGVersion(rpmPg []string, osCode string) string {
 	for _, raw := range rpmPg {
 		verStr := strings.TrimSpace(raw)
 		ver, err := strconv.Atoi(verStr)
-		if err != nil || !ext.SupportsOSPG(osCode, ver) {
+		if err != nil || !pgver.SupportsOS(osCode, ver) {
 			continue
 		}
-		if ext.IsInstallablePGMajor(ver) {
+		if pgver.IsInstallable(ver) {
 			return verStr
 		}
 		if fallback == "" {
@@ -365,14 +370,14 @@ func filterCompatibleBuildPGStrings(versions []string, osCode string) []string {
 	for _, raw := range versions {
 		verStr := strings.TrimSpace(raw)
 		ver, err := strconv.Atoi(verStr)
-		if err != nil || !ext.SupportsOSPG(osCode, ver) {
+		if err != nil || !pgver.SupportsOS(osCode, ver) {
 			continue
 		}
 		if _, ok := seen[verStr]; ok {
 			continue
 		}
 		seen[verStr] = struct{}{}
-		if ext.IsInstallablePGMajor(ver) {
+		if pgver.IsInstallable(ver) {
 			installable = append(installable, verStr)
 		} else {
 			legacy = append(legacy, verStr)

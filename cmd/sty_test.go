@@ -6,9 +6,9 @@ import (
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
-	"pig/cli/ext"
 	stycli "pig/cli/sty"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"strings"
 	"testing"
 )
@@ -667,9 +667,9 @@ func TestStyConfigureVersionSummaryIncludesActiveBeta(t *testing.T) {
 		t.Fatalf("pig sty conf help should include active PG20 beta suffix, got:\n%s", pigstyConfCmd.Long)
 	}
 
-	oldBeta := ext.PostgresBetaMajorVersion
-	ext.PostgresBetaMajorVersion = 0
-	t.Cleanup(func() { ext.PostgresBetaMajorVersion = oldBeta })
+	oldBeta := pgver.BetaMajor
+	pgver.BetaMajor = 0
+	t.Cleanup(func() { pgver.BetaMajor = oldBeta })
 	if got := styConfigureVersionSummary(); got != "19|18|17|16|15" {
 		t.Fatalf("styConfigureVersionSummary() with beta disabled = %q", got)
 	}

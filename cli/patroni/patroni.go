@@ -148,8 +148,6 @@ func ConfigFile() string {
 	return DefaultConfigPath
 }
 
-func configFile() string { return ConfigFile() }
-
 func patronictlArgs(binPath string, args ...string) []string {
 	result := []string{binPath, "-c", ConfigFile()}
 	if commandOptions.DCSURL != "" {
@@ -430,20 +428,6 @@ func currentLogFile(logDirOverride, dbsu string) (string, error) {
 	return path, nil
 }
 
-func preparePatroniLogFile(logDirOverride, dbsu string, lines int, allowZeroLines bool) (logFile, effDBSU string, err error) {
-	if lines < 0 || (!allowZeroLines && lines == 0) {
-		return "", "", fmt.Errorf("lines must be positive")
-	}
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-	logFile, err = currentLogFile(logDirOverride, dbsu)
-	if err != nil {
-		return "", "", err
-	}
-	return logFile, dbsu, nil
-}
-
 func LogTail(logDirOverride, dbsu string, lines int) error {
 	logFile, dbsu, err := preparePatroniLogFile(logDirOverride, dbsu, lines, false)
 	if err != nil {
@@ -499,4 +483,18 @@ func LogGrep(logDirOverride, dbsu, pattern string, lines int) error {
 		return &utils.ExitCodeError{Code: 1, Err: err, Silent: true}
 	}
 	return err
+}
+
+func preparePatroniLogFile(logDirOverride, dbsu string, lines int, allowZeroLines bool) (logFile, effDBSU string, err error) {
+	if lines < 0 || (!allowZeroLines && lines == 0) {
+		return "", "", fmt.Errorf("lines must be positive")
+	}
+	if dbsu == "" {
+		dbsu = utils.GetDBSU("")
+	}
+	logFile, err = currentLogFile(logDirOverride, dbsu)
+	if err != nil {
+		return "", "", err
+	}
+	return logFile, dbsu, nil
 }

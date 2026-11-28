@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 	"reflect"
 	"strings"
 	"testing"
@@ -126,7 +127,7 @@ func TestRegularFileAtRejectsSymlinkMarker(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if regularFileAt(link) {
+	if utils.IsRegularFileNoFollow(link) {
 		t.Fatal("repo_complete symlink was accepted as a committed repository marker")
 	}
 }
@@ -136,7 +137,7 @@ func TestRegularFileAtAcceptsEmptyMarker(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !regularFileAt(path) {
+	if !utils.IsRegularFileNoFollow(path) {
 		t.Fatal("empty regular repo_complete marker was rejected")
 	}
 }

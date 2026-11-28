@@ -132,6 +132,30 @@ func TestWriteCSVLogJSONLRejectsNonPositiveLines(t *testing.T) {
 	}
 }
 
+func TestCSVLogWindowGrowsWithInput(t *testing.T) {
+	const limit = 16384
+	alloc := testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			entries, err := readCSVLogEntries(strings.NewReader("one\n"), limit)
+			if err != nil || len(entries) != 1 {
+				b.Fatalf("read one record: entries=%d err=%v", len(entries), err)
+			}
+		}
+	})
+	if got := alloc.AllocedBytesPerOp(); got >= 64<<10 {
+		t.Fatalf("reading one record in a %d-line window allocated %d bytes", limit, got)
+	}
+	entries, err := readCSVLogEntries(strings.NewReader("a\nb\nc\nd\ne\n"), 3)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("tail: entries=%d err=%v", len(entries), err)
+	}
+	for i, want := range []string{"c", "d", "e"} {
+		if got := entries[i].record[0]; got != want {
+			t.Errorf("row %d = %q; want %q", i, got, want)
+		}
+	}
+}
+
 func TestWriteCSVLogJSONLDegradesMalformedRows(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "postgresql-2026-07-02.csv")

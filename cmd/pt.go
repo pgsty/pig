@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"strings"
-
 	"pig/cli/patroni"
 	"pig/internal/config"
 	"pig/internal/output"
@@ -125,7 +123,7 @@ func patroniCommandPreRun(cmd *cobra.Command, args []string) error {
 	}
 	if err := patroni.ResolveCommandOptions(utils.GetDBSU(patroniDBSU)); err != nil {
 		if config.IsStructuredOutput() {
-			code := statusCodeOf(err, output.CodePtConfigResolveFailed)
+			code := output.StatusCodeOf(err, output.CodePtConfigResolveFailed)
 			return handleAuxResult(output.Fail(code, "failed to resolve Patroni configuration").WithDetail(err.Error()))
 		}
 		return err
@@ -172,7 +170,7 @@ var patroniSetCmd = &cobra.Command{
   pig pt set ttl=60 synchronous_mode=on --yes
   pig pt set shared_buffers=4GB --plan`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		redactedArgs := redactSetArgs(args)
+		redactedArgs := patroni.RedactSetArgs(args)
 		pairs, err := patroni.ParseSetPairs(args)
 		if err != nil {
 			return structuredParamError(
@@ -204,7 +202,7 @@ var patroniSetCmd = &cobra.Command{
 		structured := config.IsStructuredOutput()
 		nextActions := patroni.SetNextActions(pgPairs)
 		return runtimeCommandError(cmd, runLegacyStructuredSensitiveWithNextActions(
-			legacyModulePt,
+			output.MODULE_PT,
 			"pig patroni set",
 			redactedArgs,
 			map[string]interface{}{"count": len(pairs)},
@@ -214,43 +212,12 @@ var patroniSetCmd = &cobra.Command{
 					return err
 				}
 				if !structured {
-					printPatroniSetHints(pgPairs)
+					patroni.PrintSetHints(pgPairs)
 				}
 				return nil
 			},
 		))
 	},
-}
-
-func redactSetArgs(args []string) []string {
-	redacted := make([]string, len(args))
-	for i, arg := range args {
-		if equals := strings.IndexByte(arg, '='); equals >= 0 {
-			key := strings.TrimSpace(arg[:equals])
-			if key != "" {
-				redacted[i] = key + "=<redacted>"
-				continue
-			}
-		}
-		redacted[i] = "<redacted>"
-	}
-	return redacted
-}
-
-func printPatroniSetHints(pgPairs []string) {
-	if len(pgPairs) == 0 {
-		return
-	}
-	analysis := patroni.AnalyzePGConfigPairs(pgPairs)
-	if analysis.RequiresRestart {
-		utils.PrintWarn("If changed, these PostgreSQL parameters require a restart: %s", strings.Join(analysis.RestartParams, ", "))
-		utils.PrintInfo("If the change was applied, verify with:")
-		utils.PrintHint([]string{"pig", "pt", "list"})
-		utils.PrintInfo("If members report pending restart, run: pig pt restart CLUSTER --pending")
-		return
-	}
-	utils.PrintInfo("If the change was applied, verify with:")
-	utils.PrintHint([]string{"pig", "pt", "list"})
 }
 
 var patroniLogCmd = &cobra.Command{
@@ -270,11 +237,7 @@ var patroniLogCmd = &cobra.Command{
 			func() error { return patroni.LogShowJSONL(patroniLogDir, utils.GetDBSU(patroniDBSU), patroniLogLines) },
 			func() error {
 				logDir := patroni.LogDir(patroniLogDir, utils.GetDBSU(patroniDBSU))
-				return runLegacyStructured(legacyModulePt, "pig patroni log", args, map[string]interface{}{
-					"log_dir": logDir,
-					"follow":  false,
-					"lines":   patroniLogLines,
-				}, func() error { return patroni.LogCat(logDir, utils.GetDBSU(patroniDBSU), patroniLogLines) })
+				return patroni.LogCat(logDir, utils.GetDBSU(patroniDBSU), patroniLogLines)
 			})
 	},
 }
@@ -290,10 +253,7 @@ var patroniLogCatCmd = &cobra.Command{
 			func() error { return patroni.LogShowJSONL(patroniLogDir, utils.GetDBSU(patroniDBSU), patroniLogLines) },
 			func() error {
 				logDir := patroni.LogDir(patroniLogDir, utils.GetDBSU(patroniDBSU))
-				return runLegacyStructured(legacyModulePt, "pig patroni log show", args, map[string]interface{}{
-					"log_dir": logDir,
-					"lines":   patroniLogLines,
-				}, func() error { return patroni.LogCat(logDir, utils.GetDBSU(patroniDBSU), patroniLogLines) })
+				return patroni.LogCat(logDir, utils.GetDBSU(patroniDBSU), patroniLogLines)
 			})
 	},
 }
@@ -337,17 +297,7 @@ var patroniLogGrepCmd = &cobra.Command{
 				map[string]interface{}{"log_dir": logDir, "lines": lines},
 			)
 		}
-		return runLegacyStructured(legacyModulePt, "pig patroni log grep", args, map[string]interface{}{
-			"log_dir": logDir,
-			"lines":   lines,
-		}, func() error {
-			err := patroni.LogGrep(logDir, utils.GetDBSU(patroniDBSU), args[0], lines)
-			if utils.IsSilentExit(err) {
-				cmd.SilenceErrors = true
-				cmd.SilenceUsage = true
-			}
-			return err
-		})
+		return patroni.LogGrep(logDir, utils.GetDBSU(patroniDBSU), args[0], lines)
 	},
 }
 
@@ -398,17 +348,17 @@ var patroniSvcCmd = &cobra.Command{
 }
 
 var (
-	patroniSvcStartCmd   = newServiceActionCommand(legacyModulePt, "pig patroni service", "patroni service", "start", []string{"up"}, "", runPatroniSystemctl)
-	patroniSvcStopCmd    = newServiceActionCommand(legacyModulePt, "pig patroni service", "patroni service", "stop", []string{"dn"}, "", runPatroniSystemctl)
-	patroniSvcRestartCmd = newServiceActionCommand(legacyModulePt, "pig patroni service", "patroni service", "restart", []string{"rs"}, "", runPatroniSystemctl)
-	patroniSvcReloadCmd  = newServiceActionCommand(legacyModulePt, "pig patroni service", "patroni service", "reload", []string{"rl"}, "", runPatroniSystemctl)
-	patroniSvcStatusCmd  = newServiceActionCommand(legacyModulePt, "pig patroni service", "patroni service", "status", []string{"st"}, "", runPatroniSystemctl)
+	patroniSvcStartCmd   = newServiceActionCommand(output.MODULE_PT, "pig patroni service", "patroni service", "start", []string{"up"}, "", runPatroniSystemctl)
+	patroniSvcStopCmd    = newServiceActionCommand(output.MODULE_PT, "pig patroni service", "patroni service", "stop", []string{"dn"}, "", runPatroniSystemctl)
+	patroniSvcRestartCmd = newServiceActionCommand(output.MODULE_PT, "pig patroni service", "patroni service", "restart", []string{"rs"}, "", runPatroniSystemctl)
+	patroniSvcReloadCmd  = newServiceActionCommand(output.MODULE_PT, "pig patroni service", "patroni service", "reload", []string{"rl"}, "", runPatroniSystemctl)
+	patroniSvcStatusCmd  = newServiceActionCommand(output.MODULE_PT, "pig patroni service", "patroni service", "status", []string{"st"}, "", runPatroniSystemctl)
 )
 
 func runPatroniSystemctl(action string) error { return patroniSystemctlExec(action) }
 
 func runPatroniSvcAction(action string, args []string) error {
-	return runLegacyStructured(legacyModulePt, "pig patroni service "+action, args, nil, func() error {
+	return runLegacyStructured(output.MODULE_PT, "pig patroni service "+action, args, nil, func() error {
 		return patroniSystemctlExec(action)
 	})
 }

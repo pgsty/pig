@@ -5,6 +5,7 @@ import (
 	"pig/cli/ext"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 )
@@ -24,7 +25,7 @@ func BuildInstallPlan(pgVer int, names []string, yes bool, noTranslation bool) *
 	}
 
 	if pgVer == 0 {
-		pgVer = ext.PostgresDefaultMajorVersion
+		pgVer = pgver.DefaultMajor
 	}
 
 	pkgMgr, err := detectInstallPackageManager()
@@ -45,7 +46,7 @@ func BuildInstallPlan(pgVer int, names []string, yes bool, noTranslation bool) *
 func detectInstallPackageManager() (string, error) {
 	switch config.OSType {
 	case config.DistroEL, config.DistroDEB:
-		return ext.PackageManagerCmd(), nil
+		return config.PackageManagerCmd(), nil
 	case config.DistroMAC:
 		return "", fmt.Errorf("macOS brew installation is not supported yet")
 	default:

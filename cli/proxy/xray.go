@@ -1,4 +1,4 @@
-package build
+package proxy
 
 import (
 	"context"
@@ -12,15 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"pig/internal/config"
+	"pig/internal/output"
+	"pig/internal/utils"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-
-	"pig/cli/ext"
-	"pig/internal/output"
-	"pig/internal/utils"
 
 	"github.com/sirupsen/logrus"
 )
@@ -108,7 +107,7 @@ func installXray() error {
 		if os.Geteuid() != 0 {
 			return fmt.Errorf("xray installation requires root; run with sudo")
 		}
-		manager := ext.PackageManagerCmd()
+		manager := config.PackageManagerCmd()
 		if manager != "dnf" && manager != "yum" && manager != "apt-get" {
 			return fmt.Errorf("configure an apt or yum repository providing xray first")
 		}
@@ -560,19 +559,23 @@ func checkProxyPort(r proxyRuntime, listen string, old []byte) error {
 	return fmt.Errorf("requested listener is unavailable; keep the current service or choose another --listen address")
 }
 
+func dialableProxyHost(h string) string {
+	ip := net.ParseIP(h)
+	if ip != nil && ip.IsUnspecified() {
+		if ip.To4() != nil {
+			return "127.0.0.1"
+		}
+		return "::1"
+	}
+	return h
+}
+
 func verifyProxyClient(listen string) error {
 	h, p, err := proxyListener(listen)
 	if err != nil {
 		return err
 	}
-	if net.ParseIP(h).IsUnspecified() {
-		if net.ParseIP(h).To4() != nil {
-			h = "127.0.0.1"
-		} else {
-			h = "::1"
-		}
-	}
-	endpoint := net.JoinHostPort(h, strconv.Itoa(p))
+	endpoint := net.JoinHostPort(dialableProxyHost(h), strconv.Itoa(p))
 	for _, scheme := range []string{"http", "socks5h"} {
 		ok := false
 		for attempt := 0; attempt < 3; attempt++ {
@@ -602,15 +605,9 @@ func waitProxyListener(r proxyRuntime, listen string) error {
 	if err != nil {
 		return err
 	}
-	if net.ParseIP(h).IsUnspecified() {
-		if net.ParseIP(h).To4() != nil {
-			h = "127.0.0.1"
-		} else {
-			h = "::1"
-		}
-	}
+	endpoint := net.JoinHostPort(dialableProxyHost(h), strconv.Itoa(p))
 	for n := 0; n < 20; n++ {
-		c, err := net.DialTimeout("tcp", net.JoinHostPort(h, strconv.Itoa(p)), 300*time.Millisecond)
+		c, err := net.DialTimeout("tcp", endpoint, 300*time.Millisecond)
 		if err == nil {
 			_ = c.Close()
 			if r.active() {

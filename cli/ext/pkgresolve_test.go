@@ -2,6 +2,7 @@ package ext
 
 import (
 	"fmt"
+	"pig/internal/pgver"
 	"reflect"
 	"testing"
 
@@ -127,14 +128,14 @@ func TestResolveExtensionPackagesBetaPGDirectExtension(t *testing.T) {
 	cleanup := withResolveTestEnv(t, config.DistroEL, "9", newTestCatalog(ext))
 	defer cleanup()
 
-	res := ResolveExtensionPackages(PostgresBetaMajorVersion, []string{"test_ext"}, false)
+	res := ResolveExtensionPackages(pgver.BetaMajor, []string{"test_ext"}, false)
 	if len(res.NotFound) != 0 || len(res.NoPackage) != 0 {
 		t.Fatalf("unexpected resolution errors: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
 	}
 	if len(res.Packages) != 1 {
 		t.Fatalf("expected 1 package, got %d (%v)", len(res.Packages), res.Packages)
 	}
-	if want := fmt.Sprintf("test_ext_%d", PostgresBetaMajorVersion); res.Packages[0] != want {
+	if want := fmt.Sprintf("test_ext_%d", pgver.BetaMajor); res.Packages[0] != want {
 		t.Fatalf("unexpected package: %s", res.Packages[0])
 	}
 }

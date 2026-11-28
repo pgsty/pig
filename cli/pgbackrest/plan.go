@@ -138,15 +138,6 @@ func BuildRestorePlan(cfg *Config, opts *RestoreOptions) *output.Plan {
 	return plan
 }
 
-// Keep only recognized expiry records. Native command headers can contain configuration values.
-const expireLabel = `\d{8}-\d{6}F(?:_\d{8}-\d{6}[DI])?`
-const archiveID = `\d+(?:\.\d+)?-\d+`
-const walSegment = `[0-9A-F]{24}`
-
-var expireRecord = regexp.MustCompile(`(?m)\bINFO:[ \t]+(?:\[DRY-RUN\] )?((?:repo\d+: )?(?:` +
-	`(?:expire (?:full|diff|incr|adhoc|time-based) backup(?: set)?|remove expired backup):? ` + expireLabel + `(?:, ` + expireLabel + `)*|` +
-	`(?:` + archiveID + ` )?remove archive, start = ` + walSegment + `, stop = ` + walSegment + `))[ \t]*$`)
-
 // BuildExpirePlan previews native expiry as DBSU. The dry run reads the repository
 // and may write logs or locks. Only recognized expiry records enter the plan.
 func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
@@ -319,16 +310,16 @@ func commandPrefix(cfg *Config, subcommand string) []string {
 		return parts
 	}
 	if cfg.Stanza != "" {
-		parts = append(parts, "--stanza", QuoteShellArg(cfg.Stanza))
+		parts = append(parts, "--stanza", utils.ShellQuoteArg(cfg.Stanza))
 	}
 	if cfg.ConfigPath != "" && cfg.ConfigPath != DefaultConfigPath {
-		parts = append(parts, "--config", QuoteShellArg(cfg.ConfigPath))
+		parts = append(parts, "--config", utils.ShellQuoteArg(cfg.ConfigPath))
 	}
 	if cfg.Repo != "" {
-		parts = append(parts, "--repo", QuoteShellArg(cfg.Repo))
+		parts = append(parts, "--repo", utils.ShellQuoteArg(cfg.Repo))
 	}
 	if cfg.DbSU != "" {
-		parts = append(parts, "--dbsu", QuoteShellArg(cfg.DbSU))
+		parts = append(parts, "--dbsu", utils.ShellQuoteArg(cfg.DbSU))
 	}
 	return parts
 }
@@ -349,31 +340,31 @@ func buildRestoreCommand(cfg *Config, opts *RestoreOptions, includePlan bool, in
 		// Normalized (timezone-completed, date-anchored) so replaying the
 		// command later or elsewhere hits the same recovery point: a bare
 		// "12:00:00" would otherwise re-resolve to the replay day.
-		parts = append(parts, "--time", QuoteShellArg(normalizeTime(opts.Time)))
+		parts = append(parts, "--time", utils.ShellQuoteArg(normalizeTime(opts.Time)))
 	}
 	if opts.Name != "" {
-		parts = append(parts, "--name", QuoteShellArg(opts.Name))
+		parts = append(parts, "--name", utils.ShellQuoteArg(opts.Name))
 	}
 	if opts.LSN != "" {
-		parts = append(parts, "--lsn", QuoteShellArg(opts.LSN))
+		parts = append(parts, "--lsn", utils.ShellQuoteArg(opts.LSN))
 	}
 	if opts.XID != "" {
-		parts = append(parts, "--xid", QuoteShellArg(opts.XID))
+		parts = append(parts, "--xid", utils.ShellQuoteArg(opts.XID))
 	}
 	if opts.Set != "" {
-		parts = append(parts, "--set", QuoteShellArg(opts.Set))
+		parts = append(parts, "--set", utils.ShellQuoteArg(opts.Set))
 	}
 	if opts.DataDir != "" {
-		parts = append(parts, "--data", QuoteShellArg(opts.DataDir))
+		parts = append(parts, "--data", utils.ShellQuoteArg(opts.DataDir))
 	}
 	if opts.Exclusive {
 		parts = append(parts, "--exclusive")
 	}
 	if opts.TargetAction != "" {
-		parts = append(parts, "--target-action", QuoteShellArg(opts.TargetAction))
+		parts = append(parts, "--target-action", utils.ShellQuoteArg(opts.TargetAction))
 	}
 	if opts.TargetTimeline != "" {
-		parts = append(parts, "--target-timeline", QuoteShellArg(opts.TargetTimeline))
+		parts = append(parts, "--target-timeline", utils.ShellQuoteArg(opts.TargetTimeline))
 	}
 	if includeYes {
 		parts = append(parts, "--yes")
@@ -384,7 +375,7 @@ func buildRestoreCommand(cfg *Config, opts *RestoreOptions, includePlan bool, in
 	if len(opts.ExtraArgs) > 0 {
 		parts = append(parts, "--")
 		for _, arg := range opts.ExtraArgs {
-			parts = append(parts, QuoteShellArg(arg))
+			parts = append(parts, utils.ShellQuoteArg(arg))
 		}
 	}
 	return strings.Join(parts, " ")
@@ -393,7 +384,7 @@ func buildRestoreCommand(cfg *Config, opts *RestoreOptions, includePlan bool, in
 func buildExpireCommand(cfg *Config, opts *ExpireOptions, includePlan bool, includeYes bool) string {
 	parts := commandPrefix(cfg, "expire")
 	if opts != nil && opts.Set != "" {
-		parts = append(parts, "--set", QuoteShellArg(opts.Set))
+		parts = append(parts, "--set", utils.ShellQuoteArg(opts.Set))
 	}
 	if includeYes {
 		parts = append(parts, "--yes")
@@ -415,11 +406,6 @@ func buildDeleteCommand(cfg *Config, includePlan bool, includeYes bool) string {
 	return strings.Join(parts, " ")
 }
 
-// QuoteShellArg renders a POSIX shell argument for replayable pgBackRest commands.
-func QuoteShellArg(value string) string {
-	return utils.ShellQuote(value)
-}
-
 func restoreRepoName(cfg *Config) string {
 	if cfg != nil && cfg.Repo != "" {
 		return "repo" + cfg.Repo
@@ -433,3 +419,14 @@ func restoreStanzaName(cfg *Config) string {
 	}
 	return "auto-detect"
 }
+
+// Keep only recognized expiry records. Native command headers can contain configuration values.
+const expireLabel = `\d{8}-\d{6}F(?:_\d{8}-\d{6}[DI])?`
+
+const archiveID = `\d+(?:\.\d+)?-\d+`
+
+const walSegment = `[0-9A-F]{24}`
+
+var expireRecord = regexp.MustCompile(`(?m)\bINFO:[ \t]+(?:\[DRY-RUN\] )?((?:repo\d+: )?(?:` +
+	`(?:expire (?:full|diff|incr|adhoc|time-based) backup(?: set)?|remove expired backup):? ` + expireLabel + `(?:, ` + expireLabel + `)*|` +
+	`(?:` + archiveID + ` )?remove archive, start = ` + walSegment + `, stop = ` + walSegment + `))[ \t]*$`)

@@ -18,16 +18,6 @@ import (
 
 var pgControlDataOutput = readPgControlDataOutput
 
-var pgControlDataStates = []string{
-	"starting up",
-	"shut down",
-	"shut down in recovery",
-	"shutting down",
-	"in crash recovery",
-	"in archive recovery",
-	"in production",
-}
-
 // PgControlDataRow preserves the original pg_controldata output order for
 // human rendering while ControlData maps raw keys to raw values for JSON/YAML.
 type PgControlDataRow struct {

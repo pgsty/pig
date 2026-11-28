@@ -110,7 +110,7 @@ func findLocalPigstySource(repoDir string) (*pigstySourceArchive, error) {
 			continue
 		}
 		path := filepath.Join(repoDir, entry.Name())
-		if !regularFile(path) {
+		if !utils.IsRegularFileNoFollow(path) {
 			continue
 		}
 		if selected == nil || get.CompareVersions(version, selected.Version) > 0 {
@@ -141,7 +141,7 @@ func runDefaultPigstyInit(ctx context.Context, identity localSSHUser, target, re
 }
 
 func runLocalPigstyInit(ctx context.Context, identity localSSHUser, target string, archive pigstySourceArchive) error {
-	if !regularFile(archive.Path) || archive.Version == "" {
+	if !utils.IsRegularFileNoFollow(archive.Path) || archive.Version == "" {
 		return fmt.Errorf("local Pigsty source archive is invalid: %s", archive.Path)
 	}
 	return runPigstyInitCommand(ctx, identity, target, filepath.Dir(archive.Path), archive.Version, "")

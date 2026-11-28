@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -51,10 +53,11 @@ type ExtensionBuilder struct {
 	SpecPath string // Path to spec/control file
 
 	// Logging
-	LogDir    string   // Log directory path
-	LogPath   string   // Full log path
-	LogFile   *os.File // Log file handle
-	LogAppend bool     // Append to existing log
+	LogDir    string     // Log directory path
+	LogPath   string     // Full log path
+	LogFile   *os.File   // Log file handle
+	LogAppend bool       // Append to existing log
+	logMu     sync.Mutex // Guards concurrent LogFile writes from stdout/stderr readers
 
 	// Build tracking
 	Builds      map[int]*BuildTask // Build tasks per PG version
@@ -134,7 +137,7 @@ func appendEnvironmentOption(options, option string) string {
 
 // NewExtensionBuilder creates a new ExtensionBuilder instance
 func NewExtensionBuilder(packageName string) (*ExtensionBuilder, error) {
-	extension, err := resolveExtension(packageName)
+	extension, err := ResolvePackage(packageName)
 	if err != nil {
 		logrus.Debugf("package %s not found in extension catalog", packageName)
 	}
@@ -205,7 +208,7 @@ func detectInstalledPGVersionsInDir(baseDir string) []int {
 		if err != nil {
 			continue
 		}
-		if !ext.IsInstallablePGMajorForOS(config.OSCode, v) {
+		if !pgver.IsInstallableForOS(config.OSCode, v) {
 			continue
 		}
 		if _, ok := seen[v]; ok {
@@ -496,9 +499,12 @@ func (b *ExtensionBuilder) initLogger() error {
 
 // closeLogger closes the log file
 func (b *ExtensionBuilder) closeLogger() {
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
 	if b.LogFile != nil {
 		_ = b.LogFile.Sync() // Flush buffer to disk
 		_ = b.LogFile.Close()
+		b.LogFile = nil
 	}
 }
 
@@ -565,14 +571,25 @@ func (b *ExtensionBuilder) buildPath(pgVer int) string {
 	return strings.Join(finalPaths, ":")
 }
 
-// writeLog writes lines to the log file
+// writeLog writes lines to the log file safely across concurrent stdout/stderr readers.
 func (b *ExtensionBuilder) writeLog(lines ...string) {
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
 	if b.LogFile == nil {
 		return
 	}
 	for _, line := range lines {
 		fmt.Fprintln(b.LogFile, line)
 	}
+}
+
+// printProgress writes transient progress output to stdout only in text mode so
+// structured JSON/YAML stdout streams are never corrupted by ANSI escape codes.
+func (b *ExtensionBuilder) printProgress(format string, args ...any) {
+	if config.IsStructuredOutput() {
+		return
+	}
+	fmt.Printf(format, args...)
 }
 
 // writeTaskHeader writes task metadata header to log
@@ -599,9 +616,11 @@ func (b *ExtensionBuilder) writeTaskFooter(task *BuildTask) {
 	b.writeLog(strings.Repeat("=", b.HeaderWidth), "")
 
 	// Flush to disk immediately after task completion
+	b.logMu.Lock()
 	if b.LogFile != nil {
 		_ = b.LogFile.Sync()
 	}
+	b.logMu.Unlock()
 }
 
 // formatPGVersions formats PG versions for display
@@ -613,27 +632,9 @@ func (b *ExtensionBuilder) formatPGVersions() string {
 	return strings.Join(parts, " ")
 }
 
-func (b *ExtensionBuilder) runBuildTask(task *BuildTask, pgVer int, cmd *exec.Cmd, metadata []string, findArtifact func(*BuildTask) error) {
-	b.writeTaskHeader(task)
-	if len(metadata) > 0 {
-		b.writeLog(metadata...)
-		b.writeLog(strings.Repeat("=", b.HeaderWidth))
-	}
-	if err := b.executeBuildCommand(cmd, pgVer, task); err != nil {
-		task.Error = err.Error()
-	} else if err := findArtifact(task); err != nil {
-		task.Error = err.Error()
-	} else {
-		task.Success = true
-	}
-	task.EndTime = time.Now()
-	b.writeTaskFooter(task)
-	fmt.Print("\r\033[K")
-}
-
 // buildForPGVersion builds for a specific PG version
 func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
-	fmt.Printf("[PG%d]  Building %s...", pgVer, b.Extension.Name)
+	b.printProgress("[PG%d]  Building %s...", pgVer, b.Extension.Name)
 
 	beginTime := time.Now()
 	task := &BuildTask{
@@ -656,7 +657,7 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	default:
 		task.Error = fmt.Sprintf("unsupported OS type: %s", b.OSType)
 		task.EndTime = time.Now()
-		fmt.Print("\r\033[K")
+		b.printProgress("\r\033[K")
 		logrus.Errorf("[PG%d]  FAIL %s", pgVer, task.Error)
 		return
 	}
@@ -671,7 +672,7 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 
 // buildForAll builds all PG versions at once (Debian/Ubuntu)
 func (b *ExtensionBuilder) buildForAll() {
-	fmt.Printf("[ALL]  Building %s for all PG versions...", b.Extension.Name)
+	b.printProgress("[ALL]  Building %s for all PG versions...", b.Extension.Name)
 
 	beginTime := time.Now()
 	task := &BuildTask{
@@ -843,10 +844,10 @@ func (b *ExtensionBuilder) processCommandOutput(stdout, stderr io.Reader, pgVer 
 
 			// Display progress
 			if pgVer > 0 {
-				fmt.Printf("\r\033[K[PG%d]  %s", pgVer, truncateLine(line, 60))
+				b.printProgress("\r\033[K[PG%d]  %s", pgVer, truncateLine(line, 60))
 			} else if pgVer == 0 && b.OSType == config.DistroDEB {
 				// Debian all-versions build
-				fmt.Printf("\r\033[K[ALL]  %s", truncateLine(line, 60))
+				b.printProgress("\r\033[K[ALL]  %s", truncateLine(line, 60))
 			}
 		}
 		doneChan <- true
@@ -883,19 +884,6 @@ func (b *ExtensionBuilder) processCommandOutput(stdout, stderr io.Reader, pgVer 
 	<-doneChan
 
 	return errorOutput
-}
-
-func selectMainArtifact(candidates []string) string {
-	if len(candidates) == 0 {
-		return ""
-	}
-	artifact := candidates[0]
-	for _, candidate := range candidates[1:] {
-		if len(filepath.Base(candidate)) < len(filepath.Base(artifact)) {
-			artifact = candidate
-		}
-	}
-	return artifact
 }
 
 // findArtifact finds a fresh, non-empty build artifact.
@@ -1128,4 +1116,35 @@ func (b *ExtensionBuilder) printSummary() {
 				totalCount, duration.Round(time.Second))
 		}
 	}
+}
+
+func (b *ExtensionBuilder) runBuildTask(task *BuildTask, pgVer int, cmd *exec.Cmd, metadata []string, findArtifact func(*BuildTask) error) {
+	b.writeTaskHeader(task)
+	if len(metadata) > 0 {
+		b.writeLog(metadata...)
+		b.writeLog(strings.Repeat("=", b.HeaderWidth))
+	}
+	if err := b.executeBuildCommand(cmd, pgVer, task); err != nil {
+		task.Error = err.Error()
+	} else if err := findArtifact(task); err != nil {
+		task.Error = err.Error()
+	} else {
+		task.Success = true
+	}
+	task.EndTime = time.Now()
+	b.writeTaskFooter(task)
+	b.printProgress("\r\033[K")
+}
+
+func selectMainArtifact(candidates []string) string {
+	if len(candidates) == 0 {
+		return ""
+	}
+	artifact := candidates[0]
+	for _, candidate := range candidates[1:] {
+		if len(filepath.Base(candidate)) < len(filepath.Base(artifact)) {
+			artifact = candidate
+		}
+	}
+	return artifact
 }

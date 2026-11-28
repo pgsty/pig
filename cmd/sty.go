@@ -5,9 +5,11 @@ import (
 	"io"
 	"os"
 	"pig/cli/ext"
+	grafanacli "pig/cli/grafana"
 	stycli "pig/cli/sty"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 
@@ -79,9 +81,9 @@ and controller-side Grafana dashboards.
 }
 
 func styConfigureVersionSummary() string {
-	active := strings.Join(ext.PostgresActiveVersionStrings(), "|")
-	if ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) {
-		return fmt.Sprintf("%s (beta: %d)", active, ext.PostgresBetaMajorVersion)
+	active := strings.Join(pgver.ActiveStrings(), "|")
+	if pgver.IsBeta(pgver.BetaMajor) {
+		return fmt.Sprintf("%s (beta: %d)", active, pgver.BetaMajor)
 	}
 	return active
 }
@@ -139,7 +141,7 @@ requires interactive EULA acceptance or --accept-eula.`,
   pig sty init 4                 # get & install specific version v4 latest
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(legacyModuleSty, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
+		return runLegacyStructuredKind(output.MODULE_STY, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
 			"path":        pigstyInitPath,
 			"force":       pigstyInitForce,
 			"mirror":      pigstyInitMirror,
@@ -269,7 +271,7 @@ var pigstyConfCmd = &cobra.Command{
 		confMode, err := resolveStyConfigureMode(pigstyConfName, args)
 		if err != nil {
 			return structuredParamError(
-				legacyModuleSty, command, "invalid configuration mode", err.Error(),
+				output.MODULE_STY, command, "invalid configuration mode", err.Error(),
 				args, styConfigureParams(confRegion, pigstyConfName),
 			)
 		}
@@ -412,8 +414,8 @@ var pigstyGrafanaStyleCmd = &cobra.Command{
 	},
 }
 
-func styGrafanaOptions(args []string) stycli.GrafanaOptions {
-	return stycli.GrafanaOptions{
+func styGrafanaOptions(args []string) grafanacli.GrafanaOptions {
+	return grafanacli.GrafanaOptions{
 		Home: config.PigstyHome, Inventory: config.PigstyConfig, Path: firstArg(args), DumpDir: pigstyGrafanaDumpDir,
 		Endpoint: pigstyGrafanaEndpoint, Username: pigstyGrafanaUsername,
 		Password: pigstyGrafanaPassword, PasswordFile: pigstyGrafanaPasswordFile, All: pigstyGrafanaAll,
@@ -421,7 +423,7 @@ func styGrafanaOptions(args []string) stycli.GrafanaOptions {
 	}
 }
 
-func styGrafanaCommandOptions(cmd *cobra.Command, args []string) stycli.GrafanaOptions {
+func styGrafanaCommandOptions(cmd *cobra.Command, args []string) grafanacli.GrafanaOptions {
 	options := styGrafanaOptions(args)
 	if cmd != nil {
 		options.Context = cmd.Context()
@@ -429,7 +431,7 @@ func styGrafanaCommandOptions(cmd *cobra.Command, args []string) stycli.GrafanaO
 	return options
 }
 
-func runPigstyGrafanaClean(options stycli.GrafanaOptions) error {
+func runPigstyGrafanaClean(options grafanacli.GrafanaOptions) error {
 	result := pigstyGrafanaCleanExec(options)
 	if result == nil || result.Code != output.CodeStyGrafanaConfirmationRequired || config.IsStructuredOutput() {
 		return handleAuxResult(result)
@@ -446,7 +448,7 @@ func runPigstyGrafanaClean(options stycli.GrafanaOptions) error {
 	if err := highRiskTextConfirm(warning, action); err != nil {
 		return err
 	}
-	if data, ok := result.Data.(*stycli.GrafanaActionData); ok {
+	if data, ok := result.Data.(*grafanacli.GrafanaActionData); ok {
 		options.PlanDigest = data.PlanDigest
 	}
 	options.Yes = true
@@ -533,7 +535,7 @@ var pigstyListcmd = &cobra.Command{
   pig sty list all       # list all available versions
 	`,
 	RunE: func(_ *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig sty list", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig sty list", args, map[string]interface{}{
 			"mirror": pigstyListMirror,
 		}, func() error {
 			return pigstyListExec(stycli.ListOptions{Mirror: pigstyListMirror, Args: args})
@@ -548,7 +550,7 @@ var pigstyGetcmd = &cobra.Command{
 	Aliases:     []string{"g", "download"},
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig sty get", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig sty get", args, map[string]interface{}{
 			"version": pigstyVersion,
 			"dir":     pigstyDownloadDir,
 			"mirror":  pigstyGetMirror,
@@ -563,15 +565,15 @@ var pigstyGetcmd = &cobra.Command{
 var (
 	pigstyGetExec          = stycli.Download
 	pigstyListExec         = stycli.ListVersionsWithOptions
-	pigstyGrafanaInfoExec  = stycli.GrafanaInfo
-	pigstyGrafanaListExec  = stycli.GrafanaList
-	pigstyGrafanaBootExec  = stycli.GrafanaBoot
-	pigstyGrafanaLoadExec  = stycli.GrafanaLoad
-	pigstyGrafanaInitExec  = stycli.GrafanaInit
-	pigstyGrafanaDumpExec  = stycli.GrafanaDump
-	pigstyGrafanaCleanExec = stycli.GrafanaClean
-	pigstyGrafanaLangExec  = stycli.GrafanaLang
-	pigstyGrafanaStyleExec = stycli.GrafanaStyle
+	pigstyGrafanaInfoExec  = grafanacli.GrafanaInfo
+	pigstyGrafanaListExec  = grafanacli.GrafanaList
+	pigstyGrafanaBootExec  = grafanacli.GrafanaBoot
+	pigstyGrafanaLoadExec  = grafanacli.GrafanaLoad
+	pigstyGrafanaInitExec  = grafanacli.GrafanaInit
+	pigstyGrafanaDumpExec  = grafanacli.GrafanaDump
+	pigstyGrafanaCleanExec = grafanacli.GrafanaClean
+	pigstyGrafanaLangExec  = grafanacli.GrafanaLang
+	pigstyGrafanaStyleExec = grafanacli.GrafanaStyle
 	pigstyDeployExec       = stycli.Deploy
 )
 
@@ -596,7 +598,7 @@ execution if the command was invoked by mistake.
 `,
 	Example: `  pig sty deploy       # run deploy.yml (or install.yml if deploy.yml not found)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(legacyModuleSty, "pig sty deploy", "pig.sty.deploy/v1", args, nil, func() error {
+		return runLegacyStructuredKind(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1", args, nil, func() error {
 			return pigstyDeployExec(stycli.DeployOptions{
 				PigstyHome:   config.PigstyHome,
 				PigstyConfig: config.PigstyConfig,

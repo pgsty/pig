@@ -7,6 +7,7 @@ package utils
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 )
@@ -15,19 +16,16 @@ import (
 // The read-only status action runs unprivileged so it works without sudo rights.
 // Returns ExitCodeError if the command exits with non-zero status.
 func RunSystemctl(action, service string) error {
-	return runSystemctl(action, service, false)
+	return RunSystemctlTo(action, service, nil)
 }
 
-// RunSystemctlQuiet executes a service operation without attaching terminal streams.
-func RunSystemctlQuiet(action, service string) error {
-	return runSystemctl(action, service, true)
-}
-
-func runSystemctl(action, service string, quiet bool) error {
+// RunSystemctlTo directs hints and both native streams to w when supplied.
+func RunSystemctlTo(action, service string, w io.Writer) error {
 	cmdArgs := []string{"systemctl", action, service}
 	if action == "status" {
 		cmdArgs = append(cmdArgs, "--no-pager", "-l")
 	}
+	PrintHintTo(w, cmdArgs)
 
 	var cmd *exec.Cmd
 	if os.Geteuid() == 0 || action == "status" {
@@ -37,9 +35,9 @@ func runSystemctl(action, service string, quiet bool) error {
 		cmd = exec.Command(sudoArgs[0], sudoArgs[1:]...)
 	}
 
-	if !quiet {
-		PrintHint(cmdArgs)
-		configureCmdIO(cmd)
+	configureCmdIO(cmd)
+	if w != nil {
+		cmd.Stdout, cmd.Stderr = w, w
 	}
 
 	if err := cmd.Run(); err != nil {
@@ -59,7 +57,8 @@ func runSystemctl(action, service string, quiet bool) error {
 // IsServiceActive checks if a systemd service is active.
 // Returns true if active, false otherwise.
 func IsServiceActive(service string) bool {
-	cmd := exec.Command("systemctl", "is-active", service)
-	err := cmd.Run()
-	return err == nil
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return false
+	}
+	return exec.Command("systemctl", "is-active", "--quiet", service).Run() == nil
 }

@@ -4,9 +4,10 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
-	"fmt"
 	"pig/cli/ext"
 	"pig/cli/install"
+	"pig/internal/output"
+	"pig/internal/pgver"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -59,7 +60,7 @@ Examples:
 		if installPlan {
 			var pgVer int
 			if !installNoTranslation {
-				probed, err := probePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
+				probed, err := ext.ProbePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
 				if err != nil {
 					return handleExtProbeError(err)
 				}
@@ -70,7 +71,7 @@ Examples:
 			return handlePlanOutput(plan)
 		}
 
-		return runLegacyStructured(legacyModuleExt, "pig install", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_EXT, "pig install", args, map[string]interface{}{
 			"version":        installPgVer,
 			"path":           installPgConfig,
 			"yes":            installYes,
@@ -78,7 +79,7 @@ Examples:
 		}, func() error {
 			var pgVer int
 			if !installNoTranslation {
-				probed, err := probePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
+				probed, err := ext.ProbePackageVersion(args, installPgVer != 0 || installPgConfig != "", installProbeVersion)
 				if err != nil {
 					return err
 				}
@@ -95,16 +96,10 @@ Examples:
 
 // installProbeVersion returns the PostgreSQL version to use
 func installProbeVersion() (int, error) {
-	return probePostgresMajorVersion(pgMajorProbeOptions{
+	return ext.ProbePostgresMajorVersion(ext.MajorProbeOptions{
 		Version:        installPgVer,
 		PGConfig:       installPgConfig,
-		DefaultVersion: ext.PostgresDefaultMajorVersion,
-		BothSetError: func() error {
-			return fmt.Errorf("both pg version and pg_config path are specified, please specify only one")
-		},
-		PGConfigError: func(err error) error {
-			return fmt.Errorf("failed to get PostgreSQL by pg_config path %s: %w", installPgConfig, err)
-		},
+		DefaultVersion: pgver.DefaultMajor,
 	})
 }
 

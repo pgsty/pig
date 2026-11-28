@@ -12,25 +12,6 @@ type CreateOptions struct {
 	Force    bool // Force creation
 }
 
-func stanzaCreateArgs(opts *CreateOptions) []string {
-	var args []string
-	if opts.NoOnline {
-		args = append(args, "--no-online")
-	}
-	if opts.Force {
-		args = append(args, "--force")
-	}
-	return args
-}
-
-func stanzaUpgradeArgs(opts *UpgradeOptions) []string {
-	var args []string
-	if opts.NoOnline {
-		args = append(args, "--no-online")
-	}
-	return args
-}
-
 // Create initializes a new stanza (stanza-create).
 // Must be run before the first backup.
 func Create(cfg *Config, opts *CreateOptions) error {
@@ -91,4 +72,23 @@ func Delete(cfg *Config, opts *DeleteOptions) error {
 	}
 
 	return RunPgBackRest(effCfg, "stanza-delete", []string{"--force"}, true)
+}
+
+func stanzaCreateArgs(opts *CreateOptions) []string {
+	var args []string
+	if opts.NoOnline {
+		args = append(args, "--no-online")
+	}
+	if opts.Force {
+		args = append(args, "--force")
+	}
+	return args
+}
+
+func stanzaUpgradeArgs(opts *UpgradeOptions) []string {
+	var args []string
+	if opts.NoOnline {
+		args = append(args, "--no-online")
+	}
+	return args
 }

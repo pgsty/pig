@@ -5,8 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"sort"
 	"strconv"
@@ -137,10 +137,10 @@ func installPgrx(cargoBin string, pgrxVersion string) error {
 }
 
 func pgrxAutoDetectVersionStrings(includeBeta bool) []string {
-	active := ext.PostgresActiveMajorVersionsForOS(config.OSCode)
+	active := pgver.ActiveForOS(config.OSCode)
 	versions := make([]string, 0, len(active)+1)
-	if includeBeta && ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) && ext.SupportsOSPG(config.OSCode, ext.PostgresBetaMajorVersion) {
-		versions = append(versions, strconv.Itoa(ext.PostgresBetaMajorVersion))
+	if includeBeta && pgver.IsBeta(pgver.BetaMajor) && pgver.SupportsOS(config.OSCode, pgver.BetaMajor) {
+		versions = append(versions, strconv.Itoa(pgver.BetaMajor))
 	}
 	for _, v := range active {
 		versions = append(versions, strconv.Itoa(v))
@@ -159,7 +159,7 @@ func parsePgrxVersions(pgVersions string) ([]string, error) {
 func validateLinuxPgrxInitArgs(args []string, explicit bool) error {
 	if len(args) <= 3 {
 		return fmt.Errorf("no supported PostgreSQL installations found for pgrx init on %s (expected pg_config for PG %s)",
-			config.OSCode, ext.PostgresInstallableVersionStringForOS(config.OSCode))
+			config.OSCode, pgver.InstallableStringForOS(config.OSCode))
 	}
 	if !explicit {
 		return nil

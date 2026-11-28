@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,6 +23,23 @@ import (
 
 	"github.com/sirupsen/logrus"
 )
+
+func prepareNormalized(opts *Options) (*State, error) {
+	if opts.Kind != KindInstance {
+		return nil, &ForkError{Code: output.CodeForkInvalidArgs, Err: fmt.Errorf("invalid fork kind %q", opts.Kind)}
+	}
+	return precheckInstance(opts)
+}
+
+func executePrepared(opts *Options, state *State, start time.Time) (ResultData, error) {
+	if opts.Kind != KindInstance {
+		return ResultData{}, &ForkError{Code: output.CodeForkInvalidArgs, Err: fmt.Errorf("invalid fork kind %q", opts.Kind)}
+	}
+	if err := executeInstance(opts, state); err != nil {
+		return ResultData{}, err
+	}
+	return instanceResult(opts, state, time.Since(start)), nil
+}
 
 func precheckInstance(opts *Options) (*State, error) {
 	inst := opts.Instance
@@ -89,24 +107,6 @@ func precheckInstance(opts *Options) (*State, error) {
 	}
 	cloneMode, fs := detectCloneModeAs(opts.DbSU, inst.SourceData, inst.DestData)
 	return &State{BackupMode: mode, CloneMode: cloneMode, FS: fs}, nil
-}
-
-func validateUnmanagedForkReplacement(dbsu, dataDir string) error {
-	entry, err := forkDBSUCommandOutput(dbsu, []string{"find", dataDir, "-mindepth", "1", "-maxdepth", "1", "-print", "-quit"})
-	if err != nil {
-		return &ForkError{Code: output.CodeForkPrecheckFailed, Err: fmt.Errorf("cannot inspect fork destination: %w", err)}
-	}
-	if strings.TrimSpace(entry) == "" {
-		return nil
-	}
-	info, err := requireForkInfo(dbsu, dataDir)
-	if err != nil {
-		return err
-	}
-	if info.Managed {
-		return &ForkError{Code: output.CodeForkInvalidArgs, Err: fmt.Errorf("managed fork %q must be replaced by name, not --dst-data", info.Name)}
-	}
-	return nil
 }
 
 func executeInstance(opts *Options, state *State) error {
@@ -233,6 +233,7 @@ type copyPhaseError struct {
 }
 
 func (e copyPhaseError) Error() string { return e.Err.Error() }
+
 func (e copyPhaseError) Unwrap() error { return e.Err }
 
 func runHotBackupCopy(session backupSession, label string, copyFn func() error) (string, error) {
@@ -307,10 +308,11 @@ func backupFunctionNames(version int) backupFunctions {
 }
 
 func buildBackupStartSQL(label string, names backupFunctions) string {
+	escaped := utils.EscapeSQLString(label)
 	if names.legacy {
-		return fmt.Sprintf("CHECKPOINT;\nSELECT %s('%s', true, false);\n", names.start, EscapeSQLString(label))
+		return fmt.Sprintf("CHECKPOINT;\nSELECT %s('%s', true, false);\n", names.start, escaped)
 	}
-	return fmt.Sprintf("CHECKPOINT;\nSELECT %s('%s', fast => true);\n", names.start, EscapeSQLString(label))
+	return fmt.Sprintf("CHECKPOINT;\nSELECT %s('%s', fast => true);\n", names.start, escaped)
 }
 
 func buildBackupStopSQL(names backupFunctions) string {
@@ -506,7 +508,7 @@ func sourcePortMatchesDataDir(dbsu string, port int, sourceData string) (bool, e
 	if err != nil {
 		return false, nil
 	}
-	if !forkDataDirMatches(dbsu, probedDataDir, sourceData) {
+	if !sameDataDirAsDBSU(dbsu, probedDataDir, sourceData) {
 		return true, fmt.Errorf("source port %d data directory %s does not match source data directory %s\nHint: pass matching --src-data and --src-port, or omit both to use the default source", port, probedDataDir, sourceData)
 	}
 	return true, nil
@@ -526,6 +528,35 @@ func probeSourceDataDir(dbsu string, port int) (string, error) {
 
 func forkPsqlProbeArgs(psql string, port int) []string {
 	return []string{psql, "-X", "-p", fmt.Sprintf("%d", port), "-d", "postgres", "-Atc", "SELECT 1"}
+}
+
+func validPort(port int) bool {
+	return port >= 1 && port <= 65535
+}
+
+func firstFreePortAvoiding(start int, reserved map[int]bool) (int, error) {
+	if !validPort(start) {
+		return 0, fmt.Errorf("invalid destination port search start %d (must be 1-65535)", start)
+	}
+	end := min(start+999, 65535)
+	for port := start; port <= end; port++ {
+		if !reserved[port] && forkPortFree(port) {
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("no free destination port available in range %d-%d", start, end)
+}
+
+func isPortFree(port int) bool {
+	if !validPort(port) {
+		return false
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = listener.Close()
+	return true
 }
 
 func hasPostmasterPID(dbsu, dataDir string) bool {
@@ -636,6 +667,25 @@ func pathContains(parent, child string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func detectCoWForMount(mount, fs string, allowAPFS bool) CloneMode {
+	switch strings.ToLower(fs) {
+	case "xfs":
+		if xfsReflinkEnabled(mount) {
+			return CloneModeCOW
+		}
+		return CloneModeCopy
+	case "btrfs", "bcachefs", "ocfs2":
+		return CloneModeCOW
+	case "apfs":
+		if allowAPFS {
+			return CloneModeCOW
+		}
+		return CloneModeCopy
+	default:
+		return CloneModeCopy
+	}
+}
+
 func detectCloneModeAs(dbsu, src, dst string) (CloneMode, string) {
 	dstParent := existingParentAs(dbsu, filepath.Dir(dst))
 	srcMount, srcFS := dfMountAndFSAs(dbsu, src)
@@ -644,10 +694,19 @@ func detectCloneModeAs(dbsu, src, dst string) (CloneMode, string) {
 	if srcMount == "" || dstMount == "" || srcMount != dstMount {
 		return CloneModeCopy, srcFS
 	}
-	if fsSupportsCOW(srcMount, srcFS, false) {
-		return CloneModeCOW, srcFS
+	return detectCoWForMount(srcMount, srcFS, false), srcFS
+}
+
+func xfsReflinkEnabled(mount string) bool {
+	for _, bin := range []string{"xfs_info", "/usr/sbin/xfs_info", "/sbin/xfs_info"} {
+		out, err := xfsInfoOutput(bin, mount)
+		if err == nil {
+			logrus.Debugf("xfs reflink probe: bin=%s mount=%s reflink=%v", bin, mount, strings.Contains(string(out), "reflink=1"))
+			return strings.Contains(string(out), "reflink=1")
+		}
+		logrus.Debugf("xfs reflink probe failed: bin=%s mount=%s err=%v", bin, mount, err)
 	}
-	return CloneModeCopy, srcFS
+	return false
 }
 
 func existingParentAs(dbsu, path string) string {

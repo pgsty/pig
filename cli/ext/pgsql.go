@@ -6,9 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"pig/internal/config"
-	"pig/internal/utils"
-	"slices"
-	"sort"
+	"pig/internal/output"
+	"pig/internal/pgver"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -42,181 +41,11 @@ var (
 	newPostgresInstall = NewPostgresInstall
 )
 
-// PostgresDefaultMajorVersion is the recommended major used when no active
-// installation or explicit target version is supplied. It remains decoupled
-// from the newest active major so PG 18 stays the default during PG 19 rollout.
-const PostgresDefaultMajorVersion = 18
-
 var (
-	// PostgresBetaMajorVersion is the current beta/testing major accepted by opt-in
-	// build/install/config flows (PG 20 testing/devel). Zero disables beta handling.
-	PostgresBetaMajorVersion = 20
-	// PostgresActiveMajorVersions is the stable support window used for catalog
-	// display, availability matrices, build defaults, and Pigsty configuration.
-	PostgresActiveMajorVersions = []int{19, 18, 17, 16, 15}
-	// PostgresLegacyMajorVersions retains EOL majors that remain explicitly
-	// operable via -v, pgN* aliases, removal protection, and local detection.
-	PostgresLegacyMajorVersions = []int{14, 13, 12, 11, 10}
-	// PostgresInstallableMajorVersions includes active and opt-in beta majors
-	// accepted by lifecycle-scoped build/config commands.
-	PostgresInstallableMajorVersions = defaultInstallableMajorVersions()
-	PostgresElSearchPath             = []string{"/usr/pgsql-%s/bin/pg_config"}
-	PostgresDEBSearchPath            = []string{"/usr/lib/postgresql/%s/bin/pg_config"}
-	PostgresMACSearchPath            = []string{"/opt/homebrew/opt/postgresql@%s/bin/pg_config"}
+	PostgresElSearchPath  = []string{"/usr/pgsql-%s/bin/pg_config"}
+	PostgresDEBSearchPath = []string{"/usr/lib/postgresql/%s/bin/pg_config"}
+	PostgresMACSearchPath = []string{"/opt/homebrew/opt/postgresql@%s/bin/pg_config"}
 )
-
-func defaultInstallableMajorVersions() []int {
-	if PostgresBetaMajorVersion > 0 && !slices.Contains(PostgresActiveMajorVersions, PostgresBetaMajorVersion) {
-		return append([]int{PostgresBetaMajorVersion}, PostgresActiveMajorVersions...)
-	}
-	return append([]int(nil), PostgresActiveMajorVersions...)
-}
-
-// IsActivePGMajor checks whether the PostgreSQL major version is in active support window.
-func IsActivePGMajor(ver int) bool {
-	return slices.Contains(PostgresActiveMajorVersions, ver)
-}
-
-// IsBetaPGMajor checks whether the major version is the current beta placeholder.
-func IsBetaPGMajor(ver int) bool {
-	return PostgresBetaMajorVersion > 0 && ver == PostgresBetaMajorVersion && !IsActivePGMajor(ver)
-}
-
-// IsLegacyPGMajor checks whether the major version is a retired EOL major kept for explicit operations.
-func IsLegacyPGMajor(ver int) bool {
-	return slices.Contains(PostgresLegacyMajorVersions, ver) && !IsActivePGMajor(ver) && !IsBetaPGMajor(ver)
-}
-
-// IsInstallablePGMajor checks whether the PostgreSQL major version is within the supported lifecycle/beta set.
-func IsInstallablePGMajor(ver int) bool {
-	return IsActivePGMajor(ver) || IsBetaPGMajor(ver)
-}
-
-// IsKnownPGMajor checks whether the PostgreSQL major version is active, beta, or a retained legacy major.
-func IsKnownPGMajor(ver int) bool {
-	return IsInstallablePGMajor(ver) || IsLegacyPGMajor(ver)
-}
-
-// SupportsOSPG reports whether osCode supports the specified PostgreSQL major version.
-// EL 8 and Debian 11 stop at PG 18 (PG 19+ packages are unavailable on those platforms);
-// EL 7 stops at PG 15. Empty or unrecognized OS codes impose no extra upper bound.
-func SupportsOSPG(osCode string, ver int) bool {
-	if ver <= 0 {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(osCode)) {
-	case "el8", "d11":
-		return ver < 19
-	case "el7":
-		return ver <= 15
-	default:
-		return true
-	}
-}
-
-// IsInstallablePGMajorForOS checks whether ver is in the lifecycle/beta window and supported on osCode.
-func IsInstallablePGMajorForOS(osCode string, ver int) bool {
-	return IsInstallablePGMajor(ver) && SupportsOSPG(osCode, ver)
-}
-
-// PostgresActiveMajorVersionsForOS returns active PG major versions supported on osCode (descending).
-func PostgresActiveMajorVersionsForOS(osCode string) []int {
-	versions := make([]int, 0, len(PostgresActiveMajorVersions))
-	for _, v := range PostgresActiveMajorVersions {
-		if SupportsOSPG(osCode, v) {
-			versions = append(versions, v)
-		}
-	}
-	return versions
-}
-
-// PostgresActiveMajorVersionsAscForOS returns active PG major versions supported on osCode (ascending).
-func PostgresActiveMajorVersionsAscForOS(osCode string) []int {
-	versions := PostgresActiveMajorVersionsForOS(osCode)
-	sort.Ints(versions)
-	return versions
-}
-
-// PostgresInstallableVersionStringForOS returns a comma-separated ascending list of
-// installable PG major versions supported on osCode.
-func PostgresInstallableVersionStringForOS(osCode string) string {
-	asc := PostgresInstallableMajorVersionsAsc()
-	parts := make([]string, 0, len(asc))
-	for _, v := range asc {
-		if SupportsOSPG(osCode, v) {
-			parts = append(parts, strconv.Itoa(v))
-		}
-	}
-	return strings.Join(parts, ",")
-}
-
-// PostgresKnownMajorVersions returns all active, beta, and retained legacy majors (descending, deduplicated).
-func PostgresKnownMajorVersions() []int {
-	seen := make(map[int]bool, len(PostgresActiveMajorVersions)+len(PostgresLegacyMajorVersions)+1)
-	var result []int
-	add := func(v int) {
-		if v > 0 && !seen[v] {
-			seen[v] = true
-			result = append(result, v)
-		}
-	}
-	if IsBetaPGMajor(PostgresBetaMajorVersion) {
-		add(PostgresBetaMajorVersion)
-	}
-	for _, v := range PostgresActiveMajorVersions {
-		add(v)
-	}
-	for _, v := range PostgresLegacyMajorVersions {
-		add(v)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(result)))
-	return result
-}
-
-// PostgresLatestMajorVersion returns the maximum active PG major version.
-func PostgresLatestMajorVersion() int {
-	latest := 0
-	for _, v := range PostgresActiveMajorVersions {
-		if v > latest {
-			latest = v
-		}
-	}
-	return latest
-}
-
-// PostgresActiveVersionStrings returns active versions as string slice (descending).
-func PostgresActiveVersionStrings() []string {
-	result := make([]string, len(PostgresActiveMajorVersions))
-	for i, v := range PostgresActiveMajorVersions {
-		result[i] = strconv.Itoa(v)
-	}
-	return result
-}
-
-// PostgresInstallableMajorVersionsAsc returns installable PG versions sorted ascending.
-func PostgresInstallableMajorVersionsAsc() []int {
-	versions := make([]int, 0, len(PostgresActiveMajorVersions)+1)
-	for _, v := range PostgresActiveMajorVersions {
-		if v > 0 && !slices.Contains(versions, v) {
-			versions = append(versions, v)
-		}
-	}
-	if IsBetaPGMajor(PostgresBetaMajorVersion) && !slices.Contains(versions, PostgresBetaMajorVersion) {
-		versions = append(versions, PostgresBetaMajorVersion)
-	}
-	sort.Ints(versions)
-	return versions
-}
-
-// PostgresInstallableVersionString returns a comma-separated string of installable PG versions.
-func PostgresInstallableVersionString() string {
-	asc := PostgresInstallableMajorVersionsAsc()
-	parts := make([]string, len(asc))
-	for i, v := range asc {
-		parts[i] = strconv.Itoa(v)
-	}
-	return strings.Join(parts, ",")
-}
 
 // NewPostgresInstall hold the information of a PostgreSQL installation
 func NewPostgresInstall(pgConfigPath string) (*PostgresInstall, error) {
@@ -269,7 +98,7 @@ func (p *PostgresInstall) ScanMeta() error {
 	// parse the version
 	if version, ok := configMap["VERSION"]; ok {
 		p.Version = version
-		p.MajorVersion, p.MinorVersion, err = utils.ParsePostgresVersion(p.Version)
+		p.MajorVersion, p.MinorVersion, err = pgver.Parse(p.Version)
 		if err != nil {
 			return fmt.Errorf("failed to parse PostgreSQL version: %v", err)
 		}
@@ -333,7 +162,7 @@ func DetectPostgres() error {
 	}
 
 	// Iterate over possible PostgreSQL major versions (including retained legacy majors)
-	for _, v := range PostgresKnownMajorVersions() {
+	for _, v := range pgver.KnownMajors() {
 		// Search for pg_config in the determined paths
 		for _, pattern := range searchPath {
 			verStr := strconv.Itoa(v)
@@ -458,7 +287,7 @@ func GetPostgres(args ...string) (pi *PostgresInstall, err error) {
 	}
 
 	// treat it as a version string
-	major, _, err := utils.ParsePostgresVersion(arg)
+	major, _, err := pgver.Parse(arg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse PostgreSQL version %s: %v", arg, err)
 	}
@@ -565,7 +394,7 @@ func latestInstall(installs map[int]*PostgresInstall) *PostgresInstall {
 		if latest == nil || pi.MajorVersion > latest.MajorVersion {
 			latest = pi
 		}
-		if IsActivePGMajor(pi.MajorVersion) && (latestActive == nil || pi.MajorVersion > latestActive.MajorVersion) {
+		if pgver.IsActive(pi.MajorVersion) && (latestActive == nil || pi.MajorVersion > latestActive.MajorVersion) {
 			latestActive = pi
 		}
 	}
@@ -573,4 +402,102 @@ func latestInstall(installs map[int]*PostgresInstall) *PostgresInstall {
 		return latestActive
 	}
 	return latest
+}
+
+// ProbeError represents a structured PostgreSQL version/pg_config probe error.
+type ProbeError struct {
+	Code int
+	Err  error
+}
+
+func (e *ProbeError) Error() string {
+	if e != nil && e.Err != nil {
+		return e.Err.Error()
+	}
+	return "failed to probe PostgreSQL"
+}
+
+func (e *ProbeError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func (e *ProbeError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
+}
+
+// MajorProbeOptions configures PostgreSQL major version probing.
+type MajorProbeOptions struct {
+	Version        int
+	PGConfig       string
+	DefaultVersion int
+	CodedErrors    bool
+}
+
+// ProbePostgresMajorVersion resolves the target PostgreSQL major version from
+// explicit flags, active installation, or an optional default major version.
+func ProbePostgresMajorVersion(opts MajorProbeOptions) (int, error) {
+	if opts.Version != 0 && opts.PGConfig != "" {
+		err := fmt.Errorf("both pg version and pg_config path are specified, please specify only one")
+		if opts.CodedErrors {
+			return 0, &ProbeError{Code: output.CodeExtensionInvalidArgs, Err: err}
+		}
+		return 0, err
+	}
+
+	if err := DetectPostgres(); err != nil {
+		logrus.Debugf("failed to detect PostgreSQL: %v", err)
+	}
+
+	if opts.Version != 0 {
+		if _, err := GetPostgres(strconv.Itoa(opts.Version)); err != nil {
+			logrus.Debugf("PostgreSQL installation %d not found: %v , but it's ok", opts.Version, err)
+		}
+		return opts.Version, nil
+	}
+
+	if opts.PGConfig != "" {
+		if _, err := GetPostgres(opts.PGConfig); err != nil {
+			wrapped := fmt.Errorf("failed to get PostgreSQL by pg_config path %s: %w", opts.PGConfig, err)
+			if opts.CodedErrors {
+				return 0, &ProbeError{Code: output.CodeExtensionPgConfigError, Err: wrapped}
+			}
+			return 0, wrapped
+		}
+		return Postgres.MajorVersion, nil
+	}
+
+	if Active != nil {
+		logrus.Debugf("fallback to active PostgreSQL: %d", Active.MajorVersion)
+		Postgres = Active
+		return Active.MajorVersion, nil
+	}
+
+	if opts.DefaultVersion != 0 {
+		logrus.Debugf("no active PostgreSQL found, fall back to the default Major %d", opts.DefaultVersion)
+		return opts.DefaultVersion, nil
+	}
+
+	logrus.Debugf("no active PostgreSQL found, but it's ok")
+	return 0, nil
+}
+
+// ProbePackageVersion probes the target PostgreSQL major version and validates
+// fixed-kernel package constraints (such as OpenHalo) when an explicit version
+// or pg_config path was requested.
+func ProbePackageVersion(names []string, explicit bool, probe func() (int, error)) (int, error) {
+	major, err := probe()
+	if err != nil {
+		return 0, err
+	}
+	selected := 0
+	if explicit {
+		selected = major
+	}
+	return major, ValidateOpenHaloPackages(names, selected)
 }

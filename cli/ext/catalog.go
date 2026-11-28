@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"sort"
 	"strings"
@@ -254,8 +255,8 @@ var ArchAliasOverride = map[string]map[string]string{
 	},
 }
 
-// commonAliasMap holds package aliases shared verbatim across RPM (EL) and DEB distributions.
-var commonAliasMap = map[string]string{
+// commonAliases defines package aliases shared identically by EL and DEB distributions.
+var commonAliases = map[string]string{
 	// Legacy underscore package names remain aliases for the canonical hyphenated packages.
 	"blackbox_exporter":   "blackbox-exporter",
 	"kafka_exporter":      "kafka-exporter",
@@ -295,6 +296,70 @@ var commonAliasMap = map[string]string{
 	"vmetrics":            "victoria-metrics victoria-metrics-cluster vmutils",
 	"vlogs":               "victoria-logs vlogscli vlagent",
 	"vtraces":             "victoria-traces",
+}
+
+func buildDistroAliasMap(distroAliases, pkgMapTmpl map[string]string) map[string]string {
+	pkgMap := make(map[string]string, len(commonAliases)+len(distroAliases)+len(pkgMapTmpl)*(len(pgver.KnownMajors())+1))
+	for k, v := range commonAliases {
+		pkgMap[k] = v
+	}
+	for k, v := range distroAliases {
+		pkgMap[k] = v
+	}
+	for k, v := range pkgMapTmpl {
+		pkgMap[k] = v
+	}
+	for _, ver := range pgver.KnownMajors() {
+		verStr := fmt.Sprintf("%d", ver)
+		pgPrefix := fmt.Sprintf("pg%d", ver)
+		for k, v := range pkgMapTmpl {
+			pkgMap[strings.Replace(k, "pgsql", pgPrefix, 1)] = strings.ReplaceAll(v, "$v", verStr)
+		}
+	}
+	return pkgMap
+}
+
+// LoadAliasMap loads the alias map for the given distribution code
+func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
+	if distroCode == "" {
+		distroCode = config.OSType
+	}
+	switch distroCode {
+	case "el", "rpm", "el7", "el8", "el9", "el10":
+		ec.AliasMap = buildDistroAliasMap(elAliasMap, elPgAliasTemplates)
+	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
+		ec.AliasMap = buildDistroAliasMap(debAliasMap, debPgAliasTemplates)
+	default:
+		ec.AliasMap = map[string]string{}
+	}
+
+	osCode := distroCode
+	switch distroCode {
+	case "el", config.DistroEL, config.DistroDEB:
+		osCode = config.OSCode
+	}
+	if openHaloAvailableOn(osCode) {
+		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
+			ec.AliasMap[alias] = OpenHaloPackage
+		}
+	}
+
+	// Apply OS code-specific alias overrides for node-level package combinations.
+	if overrides, ok := OSAliasOverride[config.OSCode]; ok {
+		logrus.Debugf("applying OS alias overrides for %s", config.OSCode)
+		for k, v := range overrides {
+			ec.AliasMap[k] = v
+		}
+	}
+
+	// Apply architecture-specific overrides.
+	archCode := config.OSCode + "." + config.OSArch
+	if overrides, ok := ArchAliasOverride[archCode]; ok {
+		logrus.Debugf("applying alias overrides for %s", archCode)
+		for k, v := range overrides {
+			ec.AliasMap[k] = v
+		}
+	}
 }
 
 var elAliasMap = map[string]string{
@@ -358,68 +423,4 @@ var debPgAliasTemplates = map[string]string{
 	"pgsql-contrib": "", // Debian bundles contrib modules in the server package.
 	"pgsql-devel":   "postgresql-server-dev-$v",
 	"pgsql-basic":   "postgresql-$v-repack postgresql-$v-wal2json postgresql-$v-pgvector",
-}
-
-func buildDistroAliasMap(distroSpecific, pgTemplates map[string]string) map[string]string {
-	pkgMap := make(map[string]string, len(commonAliasMap)+len(distroSpecific)+len(pgTemplates)*(len(PostgresKnownMajorVersions())+1))
-	for k, v := range commonAliasMap {
-		pkgMap[k] = v
-	}
-	for k, v := range distroSpecific {
-		pkgMap[k] = v
-	}
-	for k, v := range pgTemplates {
-		pkgMap[k] = v
-	}
-	for _, ver := range PostgresKnownMajorVersions() {
-		verStr := fmt.Sprintf("%d", ver)
-		pgPrefix := "pg" + verStr
-		for k, v := range pgTemplates {
-			pkgMap[strings.Replace(k, "pgsql", pgPrefix, 1)] = strings.ReplaceAll(v, "$v", verStr)
-		}
-	}
-	return pkgMap
-}
-
-// LoadAliasMap loads the alias map for the given distribution code
-func (ec *ExtensionCatalog) LoadAliasMap(distroCode string) {
-	if distroCode == "" {
-		distroCode = config.OSType
-	}
-	switch distroCode {
-	case "el", "rpm", "el7", "el8", "el9", "el10":
-		ec.AliasMap = buildDistroAliasMap(elAliasMap, elPgAliasTemplates)
-	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
-		ec.AliasMap = buildDistroAliasMap(debAliasMap, debPgAliasTemplates)
-	default:
-		ec.AliasMap = map[string]string{}
-	}
-
-	osCode := distroCode
-	switch distroCode {
-	case "el", config.DistroEL, config.DistroDEB:
-		osCode = config.OSCode
-	}
-	if openHaloAvailableOn(osCode) {
-		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
-			ec.AliasMap[alias] = OpenHaloPackage
-		}
-	}
-
-	// Apply OS code-specific alias overrides for node-level package combinations.
-	if overrides, ok := OSAliasOverride[config.OSCode]; ok {
-		logrus.Debugf("applying OS alias overrides for %s", config.OSCode)
-		for k, v := range overrides {
-			ec.AliasMap[k] = v
-		}
-	}
-
-	// Apply architecture-specific overrides.
-	archCode := config.OSCode + "." + config.OSArch
-	if overrides, ok := ArchAliasOverride[archCode]; ok {
-		logrus.Debugf("applying alias overrides for %s", archCode)
-		for k, v := range overrides {
-			ec.AliasMap[k] = v
-		}
-	}
 }

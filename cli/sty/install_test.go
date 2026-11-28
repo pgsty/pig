@@ -8,10 +8,37 @@ import (
 	"os"
 	"path/filepath"
 	"pig/cli/license"
+	"pig/internal/config"
 	"pig/internal/output"
 	"strings"
 	"testing"
 )
+
+func TestInstallTargetPreservesPathWhitespace(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := config.HomeDir
+	config.HomeDir = cwd
+	t.Cleanup(func() { config.HomeDir = home })
+	for _, name := range []string{"project ", " project", "~/project ", ""} {
+		want := filepath.Join(cwd, strings.TrimPrefix(name, "~/"))
+		if name == "" {
+			want = filepath.Join(cwd, "pigsty")
+		}
+		got, err := resolveInstallTarget(name)
+		if err != nil || got != want {
+			t.Errorf("resolveInstallTarget(%q) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	_, _, _, err = inspectInstallTarget(" \t ", true)
+	if code := output.StatusCodeOf(err, 0); code != output.CodeStyInitInvalidArgs {
+		t.Fatalf("blank overwrite target: error=%v code=%d", err, code)
+	}
+}
 
 func TestInstallPigsty(t *testing.T) {
 	// Create a temporary directory for testing
@@ -289,17 +316,15 @@ func TestExtractPigstyRejectsPathTraversal(t *testing.T) {
 	}
 }
 
-func TestResolveArchiveTargetPathAcceptsDoubleSlash(t *testing.T) {
+func TestExtractPigstyAcceptsDoubleSlash(t *testing.T) {
 	dst := t.TempDir()
-	rel, target, err := resolveArchiveTargetPath(dst, "pigsty//files/readme.txt")
-	if err != nil {
-		t.Fatalf("resolveArchiveTargetPath returned error: %v", err)
+	payload := createCustomTarball(t, "pigsty//files/readme.txt", []byte("hello"))
+	if err := extractPigsty(payload, dst); err != nil {
+		t.Fatalf("extractPigsty returned error: %v", err)
 	}
-	if rel != filepath.Clean("files/readme.txt") {
-		t.Fatalf("unexpected rel path: %s", rel)
-	}
-	if filepath.Dir(target) != filepath.Join(dst, "files") {
-		t.Fatalf("unexpected target path: %s", target)
+	got, err := os.ReadFile(filepath.Join(dst, "files", "readme.txt"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("extracted double-slash file = %q, err = %v", got, err)
 	}
 }
 

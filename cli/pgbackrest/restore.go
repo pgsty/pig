@@ -2,6 +2,7 @@ package pgbackrest
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -36,8 +37,8 @@ type RestoreOptions struct {
 	ExtraArgs      []string
 	Yes            bool // Skip confirmation and countdown
 
-	Quiet         bool // Capture native diagnostics during structured recovery
-	SuppressHints bool // Suppress post-restore hints when restore is orchestrated by another command
+	Output        io.Writer `json:"-" yaml:"-"` // Optional destination for progress, hints, and child output
+	SuppressHints bool      // Suppress post-restore hints when restore is orchestrated by another command
 }
 
 // Pre-compiled regex patterns for validation
@@ -66,14 +67,12 @@ func Restore(cfg *Config, opts *RestoreOptions) error {
 	}
 
 	// Check PostgreSQL is stopped
-	if err := checkPostgresStopped(effCfg, opts.DataDir); err != nil {
+	if err := checkPostgresStopped(effCfg, opts.DataDir, opts.Output); err != nil {
 		return err
 	}
 
 	args := buildRestoreArgs(effCfg, opts, normalizedTime)
-	if !opts.Quiet {
-		printRestorePlan(effCfg, opts, normalizedTime)
-	}
+	printRestorePlan(effCfg, opts, normalizedTime)
 
 	// Confirmation with signal handling
 	if !opts.Yes {
@@ -85,17 +84,7 @@ func Restore(cfg *Config, opts *RestoreOptions) error {
 		}
 	}
 
-	if opts.Quiet {
-		out, err := RunPgBackRestOutput(effCfg, "restore", args)
-		if err != nil {
-			if IsBackupNotFoundError(combineCommandError(out, err)) {
-				return fmt.Errorf("backup set not found: %w", commandFailure("restore", err))
-			}
-			return commandFailure("restore", err)
-		}
-		return nil
-	}
-	if err := RunPgBackRest(effCfg, "restore", args, true); err != nil {
+	if err := runPgBackRestTo(opts.Output, effCfg, "restore", args, true); err != nil {
 		return err
 	}
 
@@ -457,7 +446,9 @@ func restoreTargetAction(opts *RestoreOptions) (string, error) {
 	return opts.TargetAction, nil
 }
 
-func checkPostgresRunningForRestore(cfg *Config, dataDir string) (running bool, pid int, dir string) {
+// probePostgresRunning checks whether PostgreSQL is running in the target
+// data directory using DBSU privilege escalation.
+func probePostgresRunning(cfg *Config, dataDir string) (running bool, pid int, dir string) {
 	dir = getDataDir(cfg, dataDir)
 	dbsu := cfg.DbSU
 	if dbsu == "" {
@@ -472,10 +463,12 @@ func checkPostgresRunningForRestore(cfg *Config, dataDir string) (running bool, 
 
 // checkPostgresStopped verifies PostgreSQL is not running.
 // Prints a WARNING and returns error if PostgreSQL is running.
-func checkPostgresStopped(cfg *Config, dataDir string) error {
-	if running, pid, dir := checkPostgresRunningForRestore(cfg, dataDir); running {
-		fmt.Fprintf(os.Stderr, "\n%sWARNING: PostgreSQL is running (PID: %d) in %s%s\n", utils.ColorYellow, pid, dir, utils.ColorReset)
-		fmt.Fprintf(os.Stderr, "%sPlease stop PostgreSQL first: pig pg stop%s\n\n", utils.ColorYellow, utils.ColorReset)
+func checkPostgresStopped(cfg *Config, dataDir string, w io.Writer) error {
+	w = utils.DiagnosticWriter(w)
+	running, pid, dir := probePostgresRunning(cfg, dataDir)
+	if running {
+		fmt.Fprintf(w, "\n%sWARNING: PostgreSQL is running (PID: %d) in %s%s\n", utils.ColorYellow, pid, dir, utils.ColorReset)
+		fmt.Fprintf(w, "%sPlease stop PostgreSQL first: pig pg stop%s\n\n", utils.ColorYellow, utils.ColorReset)
 		return fmt.Errorf("cannot restore while PostgreSQL is running")
 	}
 	return nil
@@ -505,9 +498,10 @@ func ResolveDataDir(cfg *Config, optDataDir string) string {
 
 // printRestorePlan displays the restore plan to stderr.
 func printRestorePlan(cfg *Config, opts *RestoreOptions, normalizedTime string) {
-	utils.PrintSection("Restore Plan")
-	fmt.Fprintf(os.Stderr, "Stanza:     %s\n", cfg.Stanza)
-	fmt.Fprintf(os.Stderr, "Data Dir:   %s\n", getDataDir(cfg, opts.DataDir))
+	w := utils.DiagnosticWriter(opts.Output)
+	fmt.Fprintf(w, "\n%s=== Restore Plan ===%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(w, "Stanza:     %s\n", cfg.Stanza)
+	fmt.Fprintf(w, "Data Dir:   %s\n", getDataDir(cfg, opts.DataDir))
 
 	target := "latest (end of WAL stream)"
 	if opts.Immediate {
@@ -521,72 +515,32 @@ func printRestorePlan(cfg *Config, opts *RestoreOptions, normalizedTime string) 
 	} else if opts.XID != "" {
 		target = fmt.Sprintf("XID: %s", opts.XID)
 	}
-	fmt.Fprintf(os.Stderr, "Target:     %s\n", target)
+	fmt.Fprintf(w, "Target:     %s\n", target)
 
 	if opts.Set != "" {
-		fmt.Fprintf(os.Stderr, "Backup Set: %s\n", opts.Set)
+		fmt.Fprintf(w, "Backup Set: %s\n", opts.Set)
 	}
 	if opts.Exclusive {
-		fmt.Fprintf(os.Stderr, "Exclusive:  yes (stop before target)\n")
+		fmt.Fprintf(w, "Exclusive:  yes (stop before target)\n")
 	}
 	if action, _ := restoreTargetAction(opts); action != "" {
-		fmt.Fprintf(os.Stderr, "Action:     %s\n", action)
+		fmt.Fprintf(w, "Action:     %s\n", action)
 	}
 	if opts.TargetTimeline != "" {
-		fmt.Fprintf(os.Stderr, "Timeline:   %s\n", opts.TargetTimeline)
+		fmt.Fprintf(w, "Timeline:   %s\n", opts.TargetTimeline)
 	}
 }
 
 // printPostRestoreHints displays post-restore instructions to stderr.
 func printPostRestoreHints(cfg *Config, opts *RestoreOptions) {
-	fmt.Fprintf(os.Stderr, "\n%s=== Next Steps ===%s\n", utils.ColorGreen, utils.ColorReset)
-	if opts == nil {
-		opts = &RestoreOptions{}
-	}
-
-	// Check if using custom data directory
-	dataDir := getDataDir(cfg, opts.DataDir)
-	managedDir := getDataDir(cfg, "")
-	sameDataDir, sameErr := sameRestoreDataDir(cfg, dataDir, managedDir)
-	isCustomDataDir := sameErr != nil || !sameDataDir
-	action, _ := restoreTargetAction(opts)
-	needsSideManualPromote := action != "promote" && !opts.Default
-	needsManagedPromote := action != "promote"
-
-	if isCustomDataDir {
-		// Simplified hints for custom data directory
-		fmt.Fprintln(os.Stderr, "1. Start PostgreSQL with custom data directory:")
-		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s -o \"-p 5433\" start\n", QuoteShellArg(dataDir))
-		fmt.Fprintln(os.Stderr)
-
-		fmt.Fprintln(os.Stderr, "2. Verify side restore status:")
-		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s status\n", QuoteShellArg(dataDir))
-		fmt.Fprintln(os.Stderr)
-
-		nextStep := 3
-		if needsSideManualPromote {
-			fmt.Fprintf(os.Stderr, "%d. If satisfied, promote to primary:\n", nextStep)
-			fmt.Fprintf(os.Stderr, "   pg_ctl -D %s promote\n", QuoteShellArg(dataDir))
-			fmt.Fprintln(os.Stderr)
-			nextStep++
-		}
-
-		fmt.Fprintf(os.Stderr, "%d. Re-create stanza if needed:\n", nextStep)
-		fmt.Fprintf(os.Stderr, "   %s\n", SideRestoreStanzaCreateCommand(cfg, dataDir))
-	} else {
-		// Detailed hints for default data directory
-		fmt.Fprintln(os.Stderr, "1. Start PostgreSQL:")
-		fmt.Fprintf(os.Stderr, "   %s\n", restorePigPgCommand("start", managedDir))
-		fmt.Fprintln(os.Stderr)
-		fmt.Fprintln(os.Stderr, "2. Verify data integrity:")
-		fmt.Fprintf(os.Stderr, "   %s\n", restorePigPgCommand("status", managedDir))
-		fmt.Fprintln(os.Stderr)
-
-		nextStep := 3
-		if needsManagedPromote {
-			fmt.Fprintf(os.Stderr, "%d. Promote if accept:\n", nextStep)
-			fmt.Fprintf(os.Stderr, "   %s\n", restorePigPgCommand("promote", managedDir))
-			fmt.Fprintln(os.Stderr)
+	w := utils.DiagnosticWriter(opts.Output)
+	fmt.Fprintf(w, "\n%s=== Next Steps ===%s\n", utils.ColorGreen, utils.ColorReset)
+	steps := buildPostRestoreSteps(cfg, opts)
+	for i, step := range steps {
+		fmt.Fprintf(w, "%d. %s:\n", i+1, step.heading)
+		fmt.Fprintf(w, "   %s\n", step.command)
+		if i < len(steps)-1 || !step.isSide {
+			fmt.Fprintln(w)
 		}
 	}
 }

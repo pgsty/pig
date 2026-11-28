@@ -186,6 +186,8 @@ LOOP:
 	InternetAccess = ioSuccess || ccSuccess || googleSuccess
 	if InternetAccess && !googleSuccess {
 		Region = "china"
+	} else {
+		Region = "default"
 	}
 
 	for _, v := range AllVersions {
@@ -203,6 +205,17 @@ LOOP:
 	}
 
 	return Source
+}
+
+// UseChinaMirror forces the Pigsty release source to the China mirror
+// (pigsty.cc) and rewrites cached version download URLs accordingly.
+func UseChinaMirror() {
+	Source = ViaCC
+	Region = "china"
+	for i := range AllVersions {
+		filename := fmt.Sprintf("pigsty-%s.tgz", AllVersions[i].Version)
+		AllVersions[i].DownloadURL = fmt.Sprintf("%s/src/%s", config.RepoPigstyCC, filename)
+	}
 }
 
 func PrintAllVersions(since string) {

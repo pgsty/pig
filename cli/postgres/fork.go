@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
 )
@@ -212,26 +210,22 @@ func NormalizeOptions(opts *Options) (*Options, error) {
 	n.DbSU = utils.GetDBSU(n.DbSU)
 	n.Start = (n.Start || n.Run) && !n.NoStart
 
-	switch n.Kind {
-	case KindInstance:
-		if err := normalizeInstance(&n); err != nil {
-			return nil, err
-		}
-	default:
+	if n.Kind != KindInstance {
 		return nil, fmt.Errorf("invalid fork kind %q (valid: instance)", n.Kind)
+	}
+	if err := normalizeInstance(&n); err != nil {
+		return nil, err
 	}
 	return &n, nil
 }
 
-func ValidateForkName(name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return fmt.Errorf("fork name is required")
+func defaultSourcePortFromEnv() int {
+	if port := os.Getenv("PG_PORT"); port != "" {
+		if p, err := strconv.Atoi(port); err == nil && p > 0 {
+			return p
+		}
 	}
-	if !forkNamePattern.MatchString(name) {
-		return fmt.Errorf("invalid fork name %q (use letters, numbers, dot, underscore, or dash)", name)
-	}
-	return nil
+	return 5432
 }
 
 func normalizeInstance(opts *Options) error {
@@ -252,14 +246,7 @@ func normalizeInstance(opts *Options) error {
 		return err
 	}
 	if inst.SourcePort == 0 {
-		if port := os.Getenv("PG_PORT"); port != "" {
-			if p, err := strconv.Atoi(port); err == nil && p > 0 {
-				inst.SourcePort = p
-			}
-		}
-	}
-	if inst.SourcePort == 0 {
-		inst.SourcePort = 5432
+		inst.SourcePort = defaultSourcePortFromEnv()
 	}
 	if !validPort(inst.SourcePort) {
 		return fmt.Errorf("invalid source port %d (must be 1-65535)", inst.SourcePort)
@@ -377,327 +364,9 @@ func forkCountdownReason(state *State) string {
 	return ""
 }
 
-func ForkConnectionHint(data ResultData) string {
-	connect := forkResultConnectCommand(data)
-	if connect == "" {
-		return ""
-	}
-	return fmt.Sprintf("Fork is running on port %d\nConnect: %s\n", data.DestinationPort, connect)
-}
-
-func ForkCreateHint(data ResultData) string {
-	if data.Destination == "" {
-		return ForkConnectionHint(data)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Created: %s (%s)\n", forkResultName(data), data.Destination)
-	if data.DestinationPort != 0 {
-		fmt.Fprintf(&b, "Port: %d\n", data.DestinationPort)
-	}
-	if data.Started {
-		fmt.Fprintln(&b, "State: running")
-		if connect := forkResultConnectCommand(data); connect != "" {
-			fmt.Fprintf(&b, "Connect: %s\n", connect)
-		}
-		if data.StopCommand != "" {
-			fmt.Fprintf(&b, "Stop: %s\n", data.StopCommand)
-		}
-	} else {
-		fmt.Fprintln(&b, "State: stopped")
-		if data.StartCommand != "" {
-			fmt.Fprintf(&b, "Start: %s\n", data.StartCommand)
-		}
-	}
-	if data.CleanupCommand != "" {
-		fmt.Fprintf(&b, "Remove: %s\n", data.CleanupCommand)
-	}
-	return b.String()
-}
-
-func ForkActionHint(action string, data ResultData) string {
-	switch action {
-	case "fork start":
-		status := "Started"
-		if data.Already {
-			status = "Already running"
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "%s: %s (%s)\n", status, forkResultName(data), data.Destination)
-		if data.DestinationPort != 0 {
-			fmt.Fprintf(&b, "Port: %d\n", data.DestinationPort)
-		}
-		if connect := forkResultConnectCommand(data); connect != "" {
-			fmt.Fprintf(&b, "Connect: %s\n", connect)
-		}
-		return b.String()
-	case "fork stop":
-		status := "Stopped"
-		if data.Already {
-			status = "Already stopped"
-		}
-		return fmt.Sprintf("%s: %s (%s)\n", status, forkResultName(data), data.Destination)
-	case "fork remove":
-		return fmt.Sprintf("Removed: %s (%s)\n", forkResultName(data), data.Destination)
-	default:
-		return ForkConnectionHint(data)
-	}
-}
-
-func forkResultConnectCommand(data ResultData) string {
-	if !data.Started || data.DestinationPort == 0 {
-		return ""
-	}
-	if data.ConnectCommand != "" {
-		return data.ConnectCommand
-	}
-	return forkConnectCommand(data.DestinationPort)
-}
-
-func forkResultName(data ResultData) string {
-	if data.Name != "" {
-		return data.Name
-	}
-	if data.Destination != "" {
-		return strings.TrimPrefix(filepath.Base(data.Destination), "data-")
-	}
-	return "fork"
-}
-
-func forkConnectCommand(port int) string {
-	return utils.ShellQuoteArgs([]string{"psql", "-p", strconv.Itoa(port), "-d", "postgres"})
-}
-
-func forkTargetCommand(dbsu string, inst InstanceOptions, action string, flags ...string) string {
-	args := []string{"pig", "pg", "fork", action}
-	if inst.Managed {
-		args = append(args, inst.Name)
-	} else {
-		args = append(args, "--dst-data", inst.DestData)
-	}
-	args = append(args, flags...)
-	return utils.ShellQuoteArgs(append(args, "--dbsu", utils.GetDBSU(dbsu)))
-}
-
-func forkRemoveCommand(dbsu string, inst InstanceOptions) string {
-	return forkTargetCommand(dbsu, inst, "rm", "--stop")
-}
-
-func currentPigBuildInfo() PigBuildInfo {
-	return PigBuildInfo{
-		Version:  config.PigVersion,
-		Branch:   config.Branch,
-		Revision: config.Revision,
-		BuiltAt:  config.BuildDate,
-	}
-}
-
-func forkExecutionSummary(opts *Options, state *State) string {
-	if opts == nil || opts.Kind != KindInstance {
-		return ""
-	}
-	inst := opts.Instance
-	backup, clone, fs := BackupModeUnknown, CloneModeUnknown, ""
-	if state != nil {
-		if state.BackupMode != "" {
-			backup = state.BackupMode
-		}
-		if state.CloneMode != "" {
-			clone = state.CloneMode
-		}
-		fs = state.FS
-	}
-	sourceStatus := "not running"
-	if backup == BackupModeHot {
-		sourceStatus = "verified"
-	}
-	targetStatus := "unmanaged"
-	if inst.Managed {
-		targetStatus = "managed"
-	}
-	afterCopy := "leave stopped"
-	if opts.Start || opts.Run {
-		afterCopy = "start fork"
-	}
-	backupLabel := string(backup)
-	switch backup {
-	case BackupModeHot:
-		backupLabel = "hot backup"
-	case BackupModeCold:
-		backupLabel = "cold copy"
-	}
-	copyLabel := string(clone)
-	switch clone {
-	case CloneModeCOW:
-		copyLabel = "CoW clone"
-	case CloneModeCopy:
-		copyLabel = "regular copy"
-	}
-	if fs != "" {
-		copyLabel = fmt.Sprintf("%s (%s)", copyLabel, fs)
-	}
-	if clone == CloneModeCopy {
-		copyLabel += "; may use full data directory space"
-	}
-	var b strings.Builder
-	fmt.Fprintln(&b, "PostgreSQL fork summary")
-	fmt.Fprintln(&b, "Precheck: OK")
-	fmt.Fprintf(&b, "Source: %s @ %d (%s)\n", inst.SourceData, inst.SourcePort, sourceStatus)
-	fmt.Fprintf(&b, "Target: %s @ %d (%s)\n", inst.DestData, inst.DestPort, targetStatus)
-	fmt.Fprintf(&b, "After copy: %s\n", afterCopy)
-	fmt.Fprintf(&b, "Backup: %s\n", backupLabel)
-	fmt.Fprintf(&b, "Copy: %s\n", copyLabel)
-	fmt.Fprintf(&b, "Pig: %s %s/%s %s %s %s\n", config.PigVersion, config.GOOS, config.GOARCH, config.Branch, config.Revision, config.BuildDate)
-	fmt.Fprintf(&b, "Command: %s\n", BuildCommand(opts))
-	return b.String()
-}
-
-func BuildPlan(opts *Options, state *State) *output.Plan {
-	if opts == nil {
-		return &output.Plan{Command: "pig pg fork"}
-	}
-	switch opts.Kind {
-	case KindInstance:
-		return buildInstancePlan(opts, state)
-	default:
-		return &output.Plan{Command: BuildCommand(opts)}
-	}
-}
-
-func buildInstancePlan(opts *Options, state *State) *output.Plan {
-	inst := opts.Instance
-	startRequested := opts.Start || opts.Run
-	backupMode, cloneMode := BackupModeHot, CloneModeCopy
-	if state != nil {
-		if state.BackupMode != "" && state.BackupMode != BackupModeUnknown {
-			backupMode = state.BackupMode
-		}
-		if state.CloneMode != "" && state.CloneMode != CloneModeUnknown {
-			cloneMode = state.CloneMode
-		}
-	}
-
-	backupDesc := "Start PostgreSQL backup mode"
-	if backupMode != BackupModeHot {
-		backupDesc = "Use cold copy mode"
-	}
-	copyDesc := "Clone data directory"
-	if cloneMode == CloneModeCOW {
-		copyDesc = "Clone data directory with CoW"
-	}
-	actions := []output.Action{
-		{Step: 1, Description: backupDesc},
-		{Step: 2, Description: copyDesc},
-		{Step: 3, Description: "Prepare forked instance configuration"},
-	}
-	if startRequested {
-		actions = append(actions,
-			output.Action{Step: 4, Description: "Start forked PostgreSQL instance"},
-			output.Action{Step: 5, Description: "Verify forked instance is reachable"},
-		)
-	}
-
-	risks := []string{"Destination data directory will be removed when --force is used"}
-	if cloneMode == CloneModeCOW {
-		risks = append(risks, "Copy-on-write forks share physical blocks until either side writes")
-	} else {
-		risks = append(risks, "Regular copy fallback may consume full data directory space")
-	}
-	if backupMode == BackupModeCold {
-		risks = append(risks, "Cold copy requires the source instance to be stopped")
-	}
-
-	return &output.Plan{
-		Command: BuildCommand(opts),
-		Actions: actions,
-		Affects: []output.Resource{
-			{Type: "instance", Name: inst.SourceData, Impact: "read", Detail: fmt.Sprintf("port %d", inst.SourcePort)},
-			{Type: "instance", Name: inst.DestData, Impact: "create", Detail: fmt.Sprintf("port %d", inst.DestPort)},
-		},
-		Expected: fmt.Sprintf("PostgreSQL instance forked from %s to %s on port %d", inst.SourceData, inst.DestData, inst.DestPort),
-		Risks:    risks,
-	}
-}
-
-func BuildCommand(opts *Options) string {
-	if opts == nil {
-		return "pig pg fork"
-	}
-	args := []string{"pig", "pg"}
-	switch opts.Kind {
-	case KindInstance:
-		args = append(args, "fork", "init", opts.Instance.Name)
-		if opts.Instance.SourceData != "" {
-			args = append(args, "-D", opts.Instance.SourceData)
-		}
-		if opts.Instance.SourcePort != 0 {
-			args = append(args, "--src-port", fmt.Sprintf("%d", opts.Instance.SourcePort))
-		}
-		if opts.Instance.DestData != "" && !opts.Instance.Managed {
-			args = append(args, "--dst-data", opts.Instance.DestData)
-		}
-		if opts.Instance.DestPort != 0 {
-			args = append(args, "--dst-port", fmt.Sprintf("%d", opts.Instance.DestPort))
-		}
-		if opts.DbSU != "" {
-			args = append(args, "--dbsu", opts.DbSU)
-		}
-		if opts.Instance.Timeout != 0 {
-			args = append(args, "-t", strconv.Itoa(opts.Instance.Timeout))
-		}
-		if opts.Start || opts.Run {
-			args = append(args, "--start")
-		}
-		if opts.Replace {
-			args = append(args, "-f")
-		}
-	}
-	if opts.Yes {
-		args = append(args, "-y")
-	}
-	if opts.Plan {
-		args = append(args, "--plan")
-	}
-	return utils.ShellQuoteArgs(args)
-}
-
-func prepareNormalized(opts *Options) (*State, error) {
-	switch opts.Kind {
-	case KindInstance:
-		return precheckInstance(opts)
-	default:
-		return nil, &ForkError{Code: output.CodeForkInvalidArgs, Err: fmt.Errorf("invalid fork kind %q", opts.Kind)}
-	}
-}
-
-func forkFailResult(err error) *output.Result {
-	if fe, ok := err.(*ForkError); ok {
-		return output.Fail(fe.Code, fe.Error())
-	}
-	return output.Fail(output.CodeForkPrecheckFailed, err.Error())
-}
-
-func executePrepared(opts *Options, state *State, start time.Time) (ResultData, error) {
-	switch opts.Kind {
-	case KindInstance:
-		if err := executeInstance(opts, state); err != nil {
-			return ResultData{}, err
-		}
-		return instanceResult(opts, state, time.Since(start)), nil
-	default:
-		return ResultData{}, &ForkError{Code: output.CodeForkInvalidArgs, Err: fmt.Errorf("invalid fork kind %q", opts.Kind)}
-	}
-}
-
 func exitForkError(code int, err error) error {
 	fe := &ForkError{Code: code, Err: err}
 	return &utils.ExitCodeError{Code: output.ExitCode(code), Err: fe}
-}
-
-func forkExitError(err error) error {
-	if fe, ok := err.(*ForkError); ok {
-		return &utils.ExitCodeError{Code: output.ExitCode(fe.Code), Err: fe}
-	}
-	return err
 }
 
 // forkSubprocessError wraps a subprocess failure in a ForkError carrying the given
@@ -746,24 +415,27 @@ func forkProgress(opts *Options, message string) {
 	fmt.Fprintf(os.Stderr, "Step: %s\n", message)
 }
 
-func instanceResult(opts *Options, state *State, elapsed time.Duration) ResultData {
-	inst := opts.Instance
-	return ResultData{
-		Kind:            KindInstance,
-		Name:            inst.Name,
-		Source:          inst.SourceData,
-		Destination:     inst.DestData,
-		SourcePort:      inst.SourcePort,
-		DestinationPort: inst.DestPort,
-		BackupMode:      string(state.BackupMode),
-		CloneMode:       string(state.CloneMode),
-		Started:         state.Started,
-		ConnectCommand:  forkConnectCommand(inst.DestPort),
-		StartCommand:    forkTargetCommand(opts.DbSU, inst, "start"),
-		StopCommand:     forkTargetCommand(opts.DbSU, inst, "stop"),
-		CleanupCommand:  forkRemoveCommand(opts.DbSU, inst),
-		PigVersion:      config.PigVersion,
-		PigRevision:     config.Revision,
-		Duration:        elapsed.Seconds(),
+func ValidateForkName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("fork name is required")
 	}
+	if !forkNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid fork name %q (use letters, numbers, dot, underscore, or dash)", name)
+	}
+	return nil
+}
+
+func forkFailResult(err error) *output.Result {
+	if fe, ok := err.(*ForkError); ok {
+		return output.Fail(fe.Code, fe.Error())
+	}
+	return output.Fail(output.CodeForkPrecheckFailed, err.Error())
+}
+
+func forkExitError(err error) error {
+	if fe, ok := err.(*ForkError); ok {
+		return &utils.ExitCodeError{Code: output.ExitCode(fe.Code), Err: fe}
+	}
+	return err
 }

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -241,19 +242,6 @@ func RequireExplicitStanza(cfg *Config) ([]string, error) {
 		len(stanzas), strings.Join(stanzas, ", "))
 }
 
-var errPgBackRestMissing = errors.New("pgbackrest not found (install with: pig ext add pgbackrest)")
-
-// commandFailure keeps native output, which can contain credentials, out of PIG results.
-func commandFailure(command string, err error) error {
-	if errors.Is(err, errPgBackRestMissing) {
-		return errPgBackRestMissing
-	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return fmt.Errorf("pgbackrest %s: %w", command, exit)
-	}
-	return fmt.Errorf("could not run pgbackrest %s", command)
-}
-
 // buildPgBackRestArgs builds the argument list for pgbackrest command.
 func buildPgBackRestArgs(cfg *Config, command string, extraArgs []string) ([]string, error) {
 	bin, err := exec.LookPath("pgbackrest")
@@ -279,14 +267,18 @@ func buildPgBackRestArgs(cfg *Config, command string, extraArgs []string) ([]str
 // RunPgBackRest executes a pgbackrest command as DBSU.
 // If hint is true, prints the command before execution.
 func RunPgBackRest(cfg *Config, command string, extraArgs []string, hint bool) error {
+	return runPgBackRestTo(nil, cfg, command, extraArgs, hint)
+}
+
+func runPgBackRestTo(w io.Writer, cfg *Config, command string, extraArgs []string, hint bool) error {
 	args, err := buildPgBackRestArgs(cfg, command, extraArgs)
 	if err != nil {
 		return err
 	}
 	if hint {
-		utils.PrintHint(args)
+		utils.PrintHintTo(w, args)
 	}
-	return utils.DBSUCommand(cfg.DbSU, args)
+	return utils.DBSUCommandTo(cfg.DbSU, args, w)
 }
 
 // RunPgBackRestRaw executes a pgbackrest command as DBSU while preserving stdout.
@@ -322,4 +314,17 @@ func capturePgBackRest(cfg *Config, command string, extraArgs []string, capture 
 		dbsu = utils.GetDBSU("")
 	}
 	return capture(dbsu, args)
+}
+
+var errPgBackRestMissing = errors.New("pgbackrest not found (install with: pig ext add pgbackrest)")
+
+// commandFailure keeps native output, which can contain credentials, out of PIG results.
+func commandFailure(command string, err error) error {
+	if errors.Is(err, errPgBackRestMissing) {
+		return errPgBackRestMissing
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return fmt.Errorf("pgbackrest %s: %w", command, exit)
+	}
+	return fmt.Errorf("could not run pgbackrest %s", command)
 }

@@ -3,34 +3,14 @@ package ext
 import (
 	"fmt"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-var (
-	categoryAliasSet = map[string]struct{}{
-		"time":  {},
-		"gis":   {},
-		"rag":   {},
-		"fts":   {},
-		"olap":  {},
-		"feat":  {},
-		"lang":  {},
-		"type":  {},
-		"util":  {},
-		"func":  {},
-		"admin": {},
-		"stat":  {},
-		"sec":   {},
-		"fdw":   {},
-		"sim":   {},
-		"etl":   {},
-	}
-
-	categoryAliasCache sync.Map // key -> []string
-)
+var categoryAliasCache sync.Map // key -> []string
 
 type categoryAliasSpec struct {
 	category string
@@ -71,8 +51,8 @@ func resolveCategoryAliasPackages(alias string, targetPgVer int) ([]string, bool
 	}
 
 	matrixOS, arch, allowMetadataFallback := resolveCategoryAliasMatrixTarget()
-	betaTarget := IsBetaPGMajor(spec.targetPG)
-	legacyTarget := IsLegacyPGMajor(spec.targetPG)
+	betaTarget := pgver.IsBeta(spec.targetPG)
+	legacyTarget := pgver.IsLegacy(spec.targetPG)
 	cacheKey := fmt.Sprintf("%p|%s|%s|%s|%s|%d|%s|%t|%t|%t", Catalog, config.OSType, config.OSCode, matrixOS, arch, spec.targetPG, spec.category, allowMetadataFallback, betaTarget, legacyTarget)
 	if v, ok := categoryAliasCache.Load(cacheKey); ok {
 		if cached, ok := v.([]string); ok {
@@ -88,11 +68,11 @@ func resolveCategoryAliasPackages(alias string, targetPgVer int) ([]string, bool
 func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, ok bool) {
 	if strings.HasPrefix(alias, "pgsql-") {
 		category := strings.TrimPrefix(alias, "pgsql-")
-		if _, exists := categoryAliasSet[category]; !exists {
+		if _, exists := CategoryMap[category]; !exists {
 			return categoryAliasSpec{}, false
 		}
 		if targetPgVer == 0 {
-			targetPgVer = PostgresDefaultMajorVersion
+			targetPgVer = pgver.DefaultMajor
 		}
 		return categoryAliasSpec{
 			category: category,
@@ -113,12 +93,12 @@ func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, 
 	if err != nil {
 		return categoryAliasSpec{}, false
 	}
-	if !IsKnownPGMajor(ver) {
+	if !pgver.IsKnown(ver) {
 		return categoryAliasSpec{}, false
 	}
 
 	category := parts[1]
-	if _, exists := categoryAliasSet[category]; !exists {
+	if _, exists := CategoryMap[category]; !exists {
 		return categoryAliasSpec{}, false
 	}
 
@@ -152,14 +132,10 @@ func resolveCategoryAliasMatrixTarget() (osCode, arch string, allowMetadataFallb
 }
 
 func normalizeMatrixArch(arch string) string {
-	switch arch {
-	case "x86_64", "amd64":
-		return "amd64"
-	case "aarch64", "arm64":
-		return "arm64"
-	default:
-		return "amd64"
+	if norm, ok := config.NormalizeArch(arch); ok {
+		return norm
 	}
+	return "amd64"
 }
 
 func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch string, allowMetadataFallback bool) []string {
@@ -172,14 +148,14 @@ func buildCategoryPackageList(spec categoryAliasSpec, matrixOS, matrixArch strin
 
 	// betaTarget: the requested major is the current beta placeholder and has
 	// no catalog matrix data of its own yet.
-	betaTarget := IsBetaPGMajor(spec.targetPG)
-	legacyTarget := IsLegacyPGMajor(spec.targetPG)
+	betaTarget := pgver.IsBeta(spec.targetPG)
+	legacyTarget := pgver.IsLegacy(spec.targetPG)
 	// Beta targets have no catalog matrix row of their own yet, so borrow the
 	// latest stable template and keep only PGDG-origin entries. Stable targets,
 	// including pgsql-* aliases with an explicit -v, use their exact PG row.
 	selectPG := spec.targetPG
 	if betaTarget {
-		selectPG = PostgresLatestMajorVersion()
+		selectPG = pgver.LatestMajor()
 	}
 
 	for _, ext := range Catalog.Extensions {

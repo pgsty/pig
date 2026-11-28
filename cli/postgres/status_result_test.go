@@ -153,7 +153,16 @@ func TestPrintCompactStatusSummaryOmitsFullStatusSections(t *testing.T) {
 }
 
 func TestPgControlStateColorCoversKnownStates(t *testing.T) {
-	for _, state := range pgControlDataStates {
+	states := []string{
+		"starting up",
+		"shut down",
+		"shut down in recovery",
+		"shutting down",
+		"in crash recovery",
+		"in archive recovery",
+		"in production",
+	}
+	for _, state := range states {
 		if got := pgControlStateColor(state); got == "" {
 			t.Fatalf("pgControlStateColor(%q) returned empty color", state)
 		}

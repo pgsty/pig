@@ -3,24 +3,23 @@ package build
 import (
 	"os"
 	"path/filepath"
+	"pig/internal/config"
+	"pig/internal/pgver"
 	"reflect"
 	"strings"
 	"testing"
-
-	"pig/cli/ext"
-	"pig/internal/config"
 )
 
 func TestPgrxAutoDetectVersionStringsAddsBetaOnlyWhenRequested(t *testing.T) {
-	oldActive := ext.PostgresActiveMajorVersions
-	oldBeta := ext.PostgresBetaMajorVersion
+	oldActive := pgver.ActiveMajors
+	oldBeta := pgver.BetaMajor
 	oldOSCode := config.OSCode
-	ext.PostgresActiveMajorVersions = []int{19, 18, 17, 16, 15}
-	ext.PostgresBetaMajorVersion = 0
+	pgver.ActiveMajors = []int{19, 18, 17, 16, 15}
+	pgver.BetaMajor = 0
 	config.OSCode = "el9"
 	defer func() {
-		ext.PostgresActiveMajorVersions = oldActive
-		ext.PostgresBetaMajorVersion = oldBeta
+		pgver.ActiveMajors = oldActive
+		pgver.BetaMajor = oldBeta
 		config.OSCode = oldOSCode
 	}()
 
@@ -32,7 +31,7 @@ func TestPgrxAutoDetectVersionStringsAddsBetaOnlyWhenRequested(t *testing.T) {
 		t.Fatalf("pgrxAutoDetectVersionStrings(beta with Beta=0) = %v, want %v", got, wantDefault)
 	}
 
-	ext.PostgresBetaMajorVersion = 20
+	pgver.BetaMajor = 20
 	wantBeta := []string{"20", "19", "18", "17", "16", "15"}
 	if got := pgrxAutoDetectVersionStrings(true); !reflect.DeepEqual(got, wantBeta) {
 		t.Fatalf("pgrxAutoDetectVersionStrings(beta) = %v, want %v", got, wantBeta)

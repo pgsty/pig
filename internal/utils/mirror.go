@@ -162,11 +162,7 @@ func SyncFirstValidFile(timeout time.Duration, urls []string, dstPath string, mo
 		return result, &MirrorSyncError{Stage: MirrorSyncFetch, Err: err}
 	}
 	result.SourceURL = sourceURL
-	writeMode, err := existingFileMode(dstPath, mode)
-	if err != nil {
-		return result, &MirrorSyncError{Stage: MirrorSyncWrite, Err: err}
-	}
-	if err := AtomicWriteFile(dstPath, content, writeMode); err != nil {
+	if err := AtomicWriteFilePreserveMode(dstPath, content, mode); err != nil {
 		return result, &MirrorSyncError{Stage: MirrorSyncWrite, Err: err}
 	}
 	return result, nil

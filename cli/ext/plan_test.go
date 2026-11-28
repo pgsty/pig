@@ -328,7 +328,7 @@ func TestPlanPackagesMatchPreparedOperation(t *testing.T) {
 				if tt.op == pkgOpRemove {
 					verb = "remove"
 				}
-				want := fmt.Sprintf("Execute: sudo %s %s %s", PackageManagerCmd(), verb, strings.Join(tt.wantPackages, " "))
+				want := fmt.Sprintf("Execute: sudo %s %s %s", config.PackageManagerCmd(), verb, strings.Join(tt.wantPackages, " "))
 				if execute != want {
 					t.Fatalf("execute action = %q, want %q", execute, want)
 				}

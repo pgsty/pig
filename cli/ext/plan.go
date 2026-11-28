@@ -8,6 +8,7 @@ package ext
 import (
 	"fmt"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"slices"
 	"sort"
@@ -41,7 +42,7 @@ func BuildAddPlan(pgVer int, names []string, yes bool) *output.Plan {
 	}
 
 	if pgVer == 0 {
-		pgVer = PostgresDefaultMajorVersion
+		pgVer = pgver.DefaultMajor
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, true)
@@ -203,7 +204,7 @@ func BuildRmPlan(pgVer int, names []string, yes bool) (*output.Plan, error) {
 	}
 
 	if pgVer == 0 {
-		pgVer = PostgresDefaultMajorVersion
+		pgVer = pgver.DefaultMajor
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, false)

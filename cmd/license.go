@@ -5,21 +5,11 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"pig/cli/license"
-	"pig/internal/config"
+	"pig/internal/output"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-)
-
-const (
-	dateFormat = "2006-01-02"
 )
 
 var (
@@ -54,21 +44,7 @@ var licenseStatusCmd = &cobra.Command{
 	Aliases:     []string{"st", "s"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license status", args, nil, func() error {
-			lic := viper.GetString("license")
-			if lic == "" {
-				logrus.Warnf("No active license configured")
-				return nil
-			}
-			logrus.Debug("Verifying current license")
-			if _, err := license.Manager.Validate(lic); err != nil {
-				logrus.Errorf("Failed to verify the current license: %v", err)
-				return err
-			}
-			logrus.Info("License verified successfully, Details:")
-			license.Manager.Describe(lic)
-			return nil
-		})
+		return runLegacyStructured(output.MODULE_STY, "pig license status", args, nil, license.RunStatus)
 	},
 }
 
@@ -80,72 +56,22 @@ var licenseIssueCmd = &cobra.Command{
 	Aliases:     []string{"i", "iss"},
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license issue", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig license issue", args, map[string]interface{}{
 			"by":    issueBy,
 			"start": issueStart,
 			"type":  issueType,
 			"month": issueMonth,
 			"node":  issueNode,
 		}, func() error {
-			logrus.Debug("Starting license issuance process")
-
-			issueName := args[0]
-
-			// Ensure private key is provided or fallback to default
-			if issueKey == "" {
-				defaultPath := filepath.Join(config.HomeDir, ".ssh", "private.pem")
-				logrus.Debugf("No private key path specified, checking default path: %s", defaultPath)
-				if _, err := os.Stat(defaultPath); err == nil {
-					issueKey = defaultPath
-					logrus.Infof("Using default private key: %s", issueKey)
-				} else {
-					logrus.Error("No private key found for issuing license")
-					return fmt.Errorf("no private key found for issuing license")
-				}
-			}
-
-			startDate, err := time.Parse(dateFormat, issueStart)
-			if err != nil {
-				logrus.Errorf("Invalid start date format '%s': %v", issueStart, err)
-				return fmt.Errorf("invalid date format for %s, should be YYYY-MM-DD", issueStart)
-			}
-
-			// Validate license constraints
-			if issueNode < 0 {
-				logrus.Error("Invalid node limit: must be non-negative")
-				return fmt.Errorf("node limit should be non-negative, 0 represents unlimited")
-			}
-			if issueNode == 0 {
-				logrus.Infof("the default node=0 means unlimited nodes, beware")
-			}
-			if issueMonth < 0 {
-				logrus.Error("Invalid month limit: must be non-negative")
-				return fmt.Errorf("month limit should be non-negative, 0 represents unlimited")
-			}
-			if issueMonth == 0 {
-				issueMonth = 1200 // 100-year (permanent) license
-				logrus.Debug("No month limit specified. Using 1200 months (100 years)")
-			}
-
-			logrus.Infof("Issuing license: Name='%s', Issuer='%s', Type='%s', Start='%s', Months='%d', Nodes='%d'",
-				issueName, issueBy, issueType, startDate.Format(dateFormat), issueMonth, issueNode)
-
-			if err = license.Manager.SetPrivateKey(issueKey); err != nil {
-				if errors.Is(err, license.ErrPrivateKeyMismatch) {
-					return fmt.Errorf("signing key does not match a configured public key")
-				}
-				// The argument may be inline key material rather than a path.
-				return fmt.Errorf("failed to load signing key: invalid or unreadable private key")
-			}
-
-			lic, err := license.Manager.IssueLicense(issueBy, issueName, startDate, issueMonth, issueType, issueNode)
-			if err != nil {
-				logrus.Errorf("Failed to issue license: %v", err)
-				return err
-			}
-
-			license.Manager.DescribeWithToken(lic)
-			return nil
+			return license.RunIssue(license.IssueOptions{
+				Name:  args[0],
+				Key:   issueKey,
+				By:    issueBy,
+				Start: issueStart,
+				Type:  issueType,
+				Month: issueMonth,
+				Node:  issueNode,
+			})
 		})
 	},
 }
@@ -158,23 +84,8 @@ var licenseVerifyCmd = &cobra.Command{
 	Aliases:     []string{"v"},
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license verify", []string{"<redacted>"}, nil, func() error {
-			logrus.Debug("Starting license verification process")
-			lic, err := license.GetLicense(args[0])
-			if err != nil {
-				logrus.Errorf("Failed to get license: %v", err)
-				return err
-			}
-
-			if _, err := license.Manager.Validate(lic); err != nil {
-				logrus.Errorf("Invalid license: %v", err)
-				license.Manager.Describe(lic)
-				return err
-			}
-
-			license.Manager.Describe(lic)
-			logrus.Info("License verified successfully")
-			return nil
+		return runLegacyStructured(output.MODULE_STY, "pig license verify", []string{"<redacted>"}, nil, func() error {
+			return license.RunVerify(args[0])
 		})
 	},
 }
@@ -187,12 +98,7 @@ var licenseListCmd = &cobra.Command{
 	Aliases:     []string{"l", "ls"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license list", args, nil, func() error {
-			fmt.Println(license.Manager.LicenseType())
-			logrus.Debug("Reading license history")
-			license.ReadHistory()
-			return nil
-		})
+		return runLegacyStructured(output.MODULE_STY, "pig license list", args, nil, license.RunList)
 	},
 }
 
@@ -204,36 +110,14 @@ var licenseAddCmd = &cobra.Command{
 	Aliases:     []string{"a"},
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license add", []string{"<redacted>"}, nil, func() error {
-			logrus.Debug("Starting license add process")
-			// Get and validate the license
-			lic, err := license.GetLicense(args[0])
-			if err != nil {
-				logrus.Errorf("Failed to get license: %v", err)
-				return err
-			}
-
-			// Validate the license
-			if _, err := license.Manager.Validate(lic); err != nil {
-				logrus.Errorf("Invalid license: %v", err)
-				return err
-			}
-
-			// Add license to config
-			if err := license.AddLicense(lic); err != nil {
-				logrus.Errorf("Failed to add license to config: %v", err)
-				return err
-			}
-
-			logrus.Infof("License add to %s", config.ConfigFile)
-			license.Manager.Describe(lic)
-			return nil
+		return runLegacyStructured(output.MODULE_STY, "pig license add", []string{"<redacted>"}, nil, func() error {
+			return license.RunAdd(args[0])
 		})
 	},
 }
 
 func init() {
-	defaultDate := time.Now().Format(dateFormat)
+	defaultDate := time.Now().Format(license.DateFormat)
 	licenseIssueCmd.Flags().StringVarP(&issueKey, "key", "k", "", "Private key path")
 	licenseIssueCmd.Flags().StringVarP(&issueBy, "by", "b", "pigsty", "License issuer")
 	licenseIssueCmd.Flags().StringVarP(&issueStart, "start", "s", defaultDate, "License start date (YYYY-MM-DD)")

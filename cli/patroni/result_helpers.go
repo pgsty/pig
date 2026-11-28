@@ -39,7 +39,7 @@ func patroniConfigError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var coded interface{ StatusCode() int }
+	var coded output.StatusCoder
 	if errors.As(err, &coded) {
 		return err
 	}
@@ -76,19 +76,7 @@ func normalizeRole(role string) string {
 
 // isPermissionDenied checks if an error/output indicates a permission issue.
 func isPermissionDenied(err error, output string) bool {
-	if err == nil && output == "" {
-		return false
-	}
-	msg := strings.ToLower(strings.TrimSpace(output + " " + errString(err)))
-	if msg == "" {
-		return false
-	}
-	return strings.Contains(msg, "permission denied") ||
-		strings.Contains(msg, "not in the sudoers") ||
-		strings.Contains(msg, "a password is required") ||
-		strings.Contains(msg, "no tty present") ||
-		strings.Contains(msg, "authentication failure") ||
-		strings.Contains(msg, "authentication is required")
+	return utils.IsPermissionError(err, output)
 }
 
 // isConfigNotFound checks if an error/output indicates Patroni config is missing.
@@ -121,10 +109,10 @@ func commandErrorDetail(output string, err error) string {
 func validateResolvedClusterName(cluster string) error {
 	trimmed := strings.TrimSpace(cluster)
 	if trimmed == "" {
-		return fmt.Errorf("%w in %s", errClusterScopeMissing, configFile())
+		return fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
 	}
 	if trimmed != cluster || strings.HasPrefix(trimmed, "-") {
-		return fmt.Errorf("%w in %s: %q", errClusterScopeInvalid, configFile(), cluster)
+		return fmt.Errorf("%w in %s: %q", errClusterScopeInvalid, ConfigFile(), cluster)
 	}
 	return nil
 }

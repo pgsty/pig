@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"pig/internal/config"
 	"regexp"
 	"strings"
 	"time"
@@ -18,7 +19,6 @@ import (
 	"github.com/gofrs/uuid/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/sirupsen/logrus"
-	"github.com/spf13/viper"
 )
 
 var (
@@ -34,7 +34,8 @@ const (
 )
 
 var (
-	JwtPattern   = regexp.MustCompile(`^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+$`)
+	JwtPattern         = regexp.MustCompile(`^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+$`)
+	licenseTypePattern = regexp.MustCompile(`type=(\w+)`)
 	JwtClaimList = map[string]string{
 		"aud": "audience",
 		"sub": "subject",
@@ -63,10 +64,10 @@ type LicenseManager struct {
 	privateKey *ecdsa.PrivateKey
 }
 
-// InitLicense will init the license manager with viper config
+// InitLicense initializes the license manager from the provided token or config.
 func InitLicense(lic string) {
 	if lic == "" {
-		lic = viper.GetString("license")
+		lic = config.GetLicense()
 	}
 	if lic == "" {
 		// logrus.Debugf("no active license configured")
@@ -198,8 +199,8 @@ func (lm *LicenseManager) Validate(license string) (t *jwt.Token, err error) {
 }
 
 func (lm *LicenseManager) DescribeDefault() {
-	if lm.License != "" {
-		lm.Describe(Manager.License)
+	if lm != nil && lm.License != "" {
+		lm.Describe(lm.License)
 	}
 }
 
@@ -289,8 +290,6 @@ func (lm *LicenseManager) Register(license string) error {
 	return nil
 }
 
-var licenseTypePattern = regexp.MustCompile(`type=(\w+)`)
-
 // LicenseType returns the license type from claim subject.
 func (lm *LicenseManager) LicenseType() string {
 	if !lm.Valid {
@@ -307,16 +306,24 @@ func (lm *LicenseManager) LicenseType() string {
 	return ""
 }
 
+func historyHomeDir() string {
+	if HomeDir != "" {
+		return HomeDir
+	}
+	if config.HomeDir != "" {
+		return config.HomeDir
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
 // WriteHistory writes a license history record to a CSV file, it's ok to skip error
 func WriteHistory(record ...string) {
 	record = append([]string(nil), record...)
 	if last := len(record) - 1; last >= 0 && IsValidJWT(record[last]) {
 		record[last] = tokenFingerprint(record[last])
 	}
-	home := HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := historyHomeDir()
 	historyFile := filepath.Join(home, issueHistory)
 	if info, err := os.Lstat(historyFile); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
@@ -355,10 +362,7 @@ func tokenFingerprint(token string) string {
 
 // ReadHistory will tabulate the license issue history
 func ReadHistory() {
-	home := HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := historyHomeDir()
 	historyFile := filepath.Join(home, issueHistory)
 	if info, err := os.Lstat(historyFile); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {
 		logrus.Errorf("license history is not a regular file: %s", historyFile)
@@ -519,15 +523,143 @@ func PublicKeysEqual(k1, k2 *ecdsa.PublicKey) bool {
 		bytes.Equal(encoded1, encoded2)
 }
 
-func AddLicense(license string) error {
-	viper.Set("license", license)
-	if err := viper.WriteConfig(); err != nil {
+func AddLicense(lic string) error {
+	return config.SaveLicense(lic)
+}
+
+// IssueOptions holds the parameters for issuing a new Pigsty license.
+type IssueOptions struct {
+	Name  string
+	Key   string
+	By    string
+	Start string
+	Type  string
+	Month int
+	Node  int
+}
+
+const DateFormat = "2006-01-02"
+
+// RunStatus displays and validates the currently configured license.
+func RunStatus() error {
+	lic := config.GetLicense()
+	if lic == "" {
+		logrus.Warnf("No active license configured")
+		return nil
+	}
+	logrus.Debug("Verifying current license")
+	if _, err := Manager.Validate(lic); err != nil {
+		logrus.Errorf("Failed to verify the current license: %v", err)
 		return err
 	}
-	if path := viper.ConfigFileUsed(); path != "" {
-		if err := os.Chmod(path, 0600); err != nil {
-			return fmt.Errorf("failed to protect config file: %w", err)
+	logrus.Info("License verified successfully, Details:")
+	Manager.Describe(lic)
+	return nil
+}
+
+// RunIssue validates options, resolves the signing key, issues a new license,
+// and prints its details including the raw token.
+func RunIssue(opts IssueOptions) error {
+	logrus.Debug("Starting license issuance process")
+
+	key := opts.Key
+	if key == "" {
+		defaultPath := filepath.Join(historyHomeDir(), ".ssh", "private.pem")
+		logrus.Debugf("No private key path specified, checking default path: %s", defaultPath)
+		if _, err := os.Stat(defaultPath); err == nil {
+			key = defaultPath
+			logrus.Infof("Using default private key: %s", key)
+		} else {
+			logrus.Error("No private key found for issuing license")
+			return fmt.Errorf("no private key found for issuing license")
 		}
 	}
+
+	startDate, err := time.Parse(DateFormat, opts.Start)
+	if err != nil {
+		logrus.Errorf("Invalid start date format '%s': %v", opts.Start, err)
+		return fmt.Errorf("invalid date format for %s, should be YYYY-MM-DD", opts.Start)
+	}
+	if opts.Node < 0 {
+		logrus.Error("Invalid node limit: must be non-negative")
+		return fmt.Errorf("node limit should be non-negative, 0 represents unlimited")
+	}
+	if opts.Node == 0 {
+		logrus.Infof("the default node=0 means unlimited nodes, beware")
+	}
+	months := opts.Month
+	if months < 0 {
+		logrus.Error("Invalid month limit: must be non-negative")
+		return fmt.Errorf("month limit should be non-negative, 0 represents unlimited")
+	}
+	if months == 0 {
+		months = 1200 // 100-year (permanent) license
+		logrus.Debug("No month limit specified. Using 1200 months (100 years)")
+	}
+
+	logrus.Infof("Issuing license: Name='%s', Issuer='%s', Type='%s', Start='%s', Months='%d', Nodes='%d'",
+		opts.Name, opts.By, opts.Type, startDate.Format(DateFormat), months, opts.Node)
+
+	if err = Manager.SetPrivateKey(key); err != nil {
+		if errors.Is(err, ErrPrivateKeyMismatch) {
+			return fmt.Errorf("signing key does not match a configured public key")
+		}
+		// The argument may be inline key material rather than a path.
+		return fmt.Errorf("failed to load signing key: invalid or unreadable private key")
+	}
+
+	lic, err := Manager.IssueLicense(opts.By, opts.Name, startDate, months, opts.Type, opts.Node)
+	if err != nil {
+		logrus.Errorf("Failed to issue license: %v", err)
+		return err
+	}
+	Manager.DescribeWithToken(lic)
+	return nil
+}
+
+// RunVerify loads and verifies a license token or file path.
+func RunVerify(input string) error {
+	logrus.Debug("Starting license verification process")
+	lic, err := GetLicense(input)
+	if err != nil {
+		logrus.Errorf("Failed to get license: %v", err)
+		return err
+	}
+	if _, err := Manager.Validate(lic); err != nil {
+		logrus.Errorf("Invalid license: %v", err)
+		Manager.Describe(lic)
+		return err
+	}
+	Manager.Describe(lic)
+	logrus.Info("License verified successfully")
+	return nil
+}
+
+// RunList prints the active license type and issue history.
+func RunList() error {
+	fmt.Println(Manager.LicenseType())
+	logrus.Debug("Reading license history")
+	ReadHistory()
+	return nil
+}
+
+// RunAdd loads, validates, and persists a license token to ~/.pig/config.yml.
+func RunAdd(input string) error {
+	logrus.Debug("Starting license add process")
+	lic, err := GetLicense(input)
+	if err != nil {
+		logrus.Errorf("Failed to get license: %v", err)
+		return err
+	}
+	if _, err := Manager.Validate(lic); err != nil {
+		logrus.Errorf("Invalid license: %v", err)
+		return err
+	}
+	if err := AddLicense(lic); err != nil {
+		logrus.Errorf("Failed to add license to config: %v", err)
+		return err
+	}
+	logrus.Infof("License add to %s", config.ConfigFile)
+	Manager.Describe(lic)
 	return nil
 }

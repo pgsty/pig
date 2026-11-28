@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -67,4 +68,111 @@ func RequireRegularFileAsDBSU(path, dbsu string) error {
 		return fmt.Errorf("path is not a regular file: %s", path)
 	}
 	return nil
+}
+
+// LogDirHooks overrides filesystem and DBSU operations for log discovery tests.
+// Nil fields fall back to os.ReadDir, DBSUCommandStdout, and RequireRegularFileAsDBSU.
+type LogDirHooks struct {
+	ReadDir        func(string) ([]os.DirEntry, error)
+	DBSUStdout     func(string, []string) (string, error)
+	RequireRegular func(string, string) error
+}
+
+func (h LogDirHooks) normalized() LogDirHooks {
+	if h.ReadDir == nil {
+		h.ReadDir = os.ReadDir
+	}
+	if h.DBSUStdout == nil {
+		h.DBSUStdout = DBSUCommandStdout
+	}
+	if h.RequireRegular == nil {
+		h.RequireRegular = RequireRegularFileAsDBSU
+	}
+	return h
+}
+
+// ListRegularLogFiles returns basenames of non-symlink regular files in logDir
+// ending with suffix (when non-empty), sorted newest-first by mtime with
+// reverse-lexicographical tie-break. Falls back to DBSU `ls -1t --` on
+// permission errors.
+func ListRegularLogFiles(logDir, suffix, dbsu string, hooks LogDirHooks) ([]string, error) {
+	return scanRegularLogFiles(logDir, suffix, dbsu, false, hooks)
+}
+
+// FindLatestRegularLogFile returns the newest regular non-symlink log file
+// basename in logDir matching suffix. On DBSU fallback it stops at the first
+// matching regular file rather than stat-checking every entry in the directory.
+func FindLatestRegularLogFile(logDir, suffix, dbsu string, hooks LogDirHooks) (string, error) {
+	files, err := scanRegularLogFiles(logDir, suffix, dbsu, true, hooks)
+	if err != nil {
+		return "", err
+	}
+	if len(files) == 0 {
+		return "", os.ErrNotExist
+	}
+	return files[0], nil
+}
+
+func scanRegularLogFiles(logDir, suffix, dbsu string, firstOnly bool, hooks LogDirHooks) ([]string, error) {
+	h := hooks.normalized()
+	entries, err := h.ReadDir(logDir)
+	if err == nil {
+		return scanRegularLogFilesDirect(entries, suffix, firstOnly), nil
+	}
+	if !os.IsPermission(err) {
+		return nil, fmt.Errorf("cannot read log directory %s: %w", logDir, err)
+	}
+	return scanRegularLogFilesDBSU(logDir, suffix, GetDBSU(dbsu), firstOnly, h)
+}
+
+func scanRegularLogFilesDirect(entries []os.DirEntry, suffix string, firstOnly bool) []string {
+	var infos []os.FileInfo
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if suffix != "" && !strings.HasSuffix(entry.Name(), suffix) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			infos = append(infos, info)
+		}
+	}
+	sort.Slice(infos, func(i, j int) bool {
+		if infos[i].ModTime().Equal(infos[j].ModTime()) {
+			return infos[i].Name() > infos[j].Name()
+		}
+		return infos[i].ModTime().After(infos[j].ModTime())
+	})
+	files := make([]string, 0, len(infos))
+	for _, info := range infos {
+		files = append(files, info.Name())
+		if firstOnly {
+			break
+		}
+	}
+	return files
+}
+
+func scanRegularLogFilesDBSU(logDir, suffix, dbsu string, firstOnly bool, h LogDirHooks) ([]string, error) {
+	out, err := h.DBSUStdout(dbsu, []string{"ls", "-1t", "--", logDir})
+	if err != nil {
+		return nil, fmt.Errorf("cannot read log directory %s: %w", logDir, err)
+	}
+	var files []string
+	for _, line := range strings.Split(out, "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || (suffix != "" && !strings.HasSuffix(name, suffix)) {
+			continue
+		}
+		path, pathErr := ResolveLogFilePath(logDir, name)
+		if pathErr != nil || h.RequireRegular(path, dbsu) != nil {
+			continue
+		}
+		files = append(files, name)
+		if firstOnly {
+			break
+		}
+	}
+	return files, nil
 }

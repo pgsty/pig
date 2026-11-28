@@ -124,22 +124,9 @@ func prepareInventoryEdit(opts EditOptions) (*inventoryEditContext, *output.Resu
 	if config.IsStructuredOutput() && !nonInteractive {
 		return nil, output.Fail(output.CodeInventoryEditInvalidArgs, "interactive inventory edit requires text output")
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, output.Fail(output.CodeInventoryNotFound, fmt.Sprintf("inventory not found: %s", path))
-	}
-	if err != nil {
-		return nil, output.Fail(output.CodeInventoryEditFailed, fmt.Sprintf("failed to inspect inventory: %v", err))
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, output.Fail(output.CodeInventoryEditInvalidArgs, "refusing to edit an inventory symlink")
-	}
-	if failure := staticInventorySourceFailure(info, output.CodeInventoryEditInvalidArgs); failure != nil {
+	path, source, failure := readStaticInventoryFile(path, true, output.CodeInventoryEditInvalidArgs, output.CodeInventoryEditFailed)
+	if failure != nil {
 		return nil, failure
-	}
-	source, err := os.ReadFile(path)
-	if err != nil {
-		return nil, output.Fail(output.CodeInventoryEditFailed, fmt.Sprintf("failed to read inventory: %v", err))
 	}
 	doc, err := inventory.Parse(path, source)
 	if err != nil {

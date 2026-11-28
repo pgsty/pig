@@ -1,18 +1,257 @@
 package sty
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
+	"pig/internal/config"
+	"pig/internal/output"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
-
-	"pig/internal/config"
 )
+
+func resolvePrimaryIPs(opts ConfigureOptions, mode string, beforePrompt func()) ([]string, []string, error) {
+	var warnings []string
+	style := configureTextStyle{color: output.IsColorEnabled()}
+	if opts.Skip && strings.TrimSpace(opts.PrimaryIP) != "" {
+		return nil, warnings, errors.New("--skip and --ip are mutually exclusive")
+	}
+	if strings.HasPrefix(mode, "build/") {
+		warnings = append(warnings, "primary_ip replacement skipped for build/* templates")
+		return []string{defaultPrimaryIP}, warnings, nil
+	}
+	if opts.Skip {
+		return []string{defaultPrimaryIP}, warnings, nil
+	}
+
+	if strings.TrimSpace(opts.PrimaryIP) != "" {
+		primaryIPs, err := parsePrimaryIPs(opts.PrimaryIP)
+		if err != nil {
+			return nil, warnings, err
+		}
+		return primaryIPs, warnings, nil
+	}
+
+	if goosFn() == "darwin" {
+		warnings = append(warnings, "macOS detected, fallback to placeholder primary_ip")
+		return []string{defaultPrimaryIP}, warnings, nil
+	}
+
+	candidates := localIPv4CandidatesFn()
+	switch len(candidates) {
+	case 0:
+		warnings = append(warnings, "failed to probe local IPv4, fallback to placeholder primary_ip")
+		return []string{defaultPrimaryIP}, warnings, nil
+	case 1:
+		return []string{candidates[0].IP}, warnings, nil
+	}
+
+	structured := config.IsStructuredOutput()
+	for _, candidate := range candidates {
+		if candidate.IP != defaultPrimaryIP {
+			continue
+		}
+		if !structured {
+			if beforePrompt != nil {
+				beforePrompt()
+			}
+			printLocalIPv4Candidates(errWriter, candidates, style)
+			fmt.Fprintln(errWriter, style.ok(formatConfigureKV("primary_ip", defaultPrimaryIP+" (from demo)")))
+		}
+		return []string{defaultPrimaryIP}, warnings, nil
+	}
+
+	nonInteractive := opts.NonInteractive || structured || strings.TrimSpace(os.Getenv("PIG_NON_INTERACTIVE")) != ""
+	if nonInteractive {
+		if !structured {
+			if beforePrompt != nil {
+				beforePrompt()
+			}
+			printLocalIPv4Candidates(errWriter, candidates, style)
+		}
+		return nil, warnings, fmt.Errorf("multiple IP candidates found, specify --ip in non-interactive mode")
+	}
+
+	if beforePrompt != nil {
+		beforePrompt()
+	}
+	printLocalIPv4Candidates(errWriter, candidates, style)
+
+	fmt.Fprint(errWriter, style.inputPrompt(fmt.Sprintf("INPUT primary_ip candidate number [1-%d] or IPv4 address:", len(candidates))))
+	var input string
+	if _, err := fmt.Fscanln(inReader, &input); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, warnings, fmt.Errorf("multiple IP candidates found, specify --ip in non-interactive mode")
+		}
+		return nil, warnings, fmt.Errorf("failed to read primary ip: %w", err)
+	}
+	selected, err := selectPrimaryIP(input, candidates)
+	if err != nil {
+		return nil, warnings, err
+	}
+	return []string{selected}, warnings, nil
+}
+
+func parsePrimaryIPs(raw string) ([]string, error) {
+	parts := strings.Split(strings.TrimSpace(raw), ",")
+	if len(parts) > MaxConfigureIPs {
+		return nil, fmt.Errorf("--ip accepts at most %d comma-separated IPv4 addresses", MaxConfigureIPs)
+	}
+	primaryIPs := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for index, part := range parts {
+		ip := strings.TrimSpace(part)
+		if ip == "" {
+			return nil, fmt.Errorf("invalid primary ip at position %d: empty value", index+1)
+		}
+		parsed := net.ParseIP(ip)
+		if parsed == nil || parsed.To4() == nil {
+			return nil, fmt.Errorf("invalid primary ip at position %d: %s", index+1, ip)
+		}
+		normalized := parsed.To4().String()
+		if _, exists := seen[normalized]; exists {
+			return nil, fmt.Errorf("duplicate primary ip at position %d: %s", index+1, normalized)
+		}
+		seen[normalized] = struct{}{}
+		primaryIPs = append(primaryIPs, normalized)
+	}
+	return primaryIPs, nil
+}
+
+func normalizeConfigureDomain(domain string) (string, error) {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return DefaultConfigureDomain, nil
+	}
+	if len(domain) > 253 {
+		return "", fmt.Errorf("invalid domain: %s", domain)
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", fmt.Errorf("invalid domain: %s", domain)
+		}
+		for _, r := range label {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' {
+				continue
+			}
+			return "", fmt.Errorf("invalid domain: %s", domain)
+		}
+	}
+	return domain, nil
+}
+
+type localIPv4Candidate struct {
+	IP         string
+	Interfaces []string
+}
+
+func printLocalIPv4Candidates(w io.Writer, candidates []localIPv4Candidate, style configureTextStyle) {
+	if w == nil || len(candidates) == 0 {
+		return
+	}
+	fmt.Fprintln(w, style.warn("Multiple IP address candidates found:"))
+	width := len(strconv.Itoa(len(candidates)))
+	for i, candidate := range candidates {
+		index := fmt.Sprintf("%*d", width, i+1)
+		ip := fmt.Sprintf("%-15s", candidate.IP)
+		fmt.Fprintf(w, "    (%s) %s  %s\n",
+			style.paint(configureANSICyan, index),
+			style.paint(configureANSIRed, ip),
+			style.paint(configureANSIYellow, strings.Join(candidate.Interfaces, ", ")),
+		)
+	}
+}
+
+func selectPrimaryIP(input string, candidates []localIPv4Candidate) (string, error) {
+	input = strings.TrimSpace(input)
+	if isDecimal(input) {
+		selection, err := strconv.Atoi(input)
+		if err != nil || selection < 1 || selection > len(candidates) {
+			return "", fmt.Errorf("invalid primary ip selection: %s (valid range: 1-%d)", input, len(candidates))
+		}
+		return candidates[selection-1].IP, nil
+	}
+	if parsed := net.ParseIP(input); parsed == nil || parsed.To4() == nil {
+		return "", fmt.Errorf("invalid primary ip: %s", input)
+	} else {
+		return parsed.To4().String(), nil
+	}
+}
+
+func isDecimal(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func localIPv4Candidates() []localIPv4Candidate {
+	interfacesByIP := make(map[string]map[string]struct{})
+	ifaces, err := networkInterfacesFn()
+	if err != nil {
+		return nil
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := interfaceAddrsFn(iface)
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.IsLoopback() {
+				continue
+			}
+			ip = ip.To4()
+			if ip == nil {
+				continue
+			}
+			s := ip.String()
+			interfaces, ok := interfacesByIP[s]
+			if !ok {
+				interfaces = make(map[string]struct{})
+				interfacesByIP[s] = interfaces
+			}
+			interfaces[iface.Name] = struct{}{}
+		}
+	}
+
+	out := make([]localIPv4Candidate, 0, len(interfacesByIP))
+	for ip, interfaceSet := range interfacesByIP {
+		interfaces := make([]string, 0, len(interfaceSet))
+		for name := range interfaceSet {
+			interfaces = append(interfaces, name)
+		}
+		slices.Sort(interfaces)
+		out = append(out, localIPv4Candidate{IP: ip, Interfaces: interfaces})
+	}
+	slices.SortFunc(out, func(a, b localIPv4Candidate) int {
+		return bytes.Compare(net.ParseIP(a.IP).To4(), net.ParseIP(b.IP).To4())
+	})
+	return out
+}
 
 func runPreflightChecks(opts ConfigureOptions, mode, primaryIP string) ([]string, error) {
 	if opts.DisablePreflight {
@@ -83,14 +322,6 @@ func checkAutoModeWarnings(requestedMode string) []string {
 	return warnings
 }
 
-func hasDebPkgManager() bool {
-	return commandExists("apt") || commandExists("apt-get") || commandExists("brew")
-}
-
-func hasRpmPkgManager() bool {
-	return commandExists("dnf") || (config.OSMajor == 7 && commandExists("yum")) || commandExists("zypper") || commandExists("brew")
-}
-
 func checkPackageManagerWarnings() ([]string, error) {
 	if goosFn() != "linux" {
 		return nil, nil
@@ -154,14 +385,6 @@ func checkSudoWarnings(skip bool) []string {
 		return []string{fmt.Sprintf("sudo=%s missing nopasswd, configure sudoers for deployment", currentUser)}
 	}
 	return nil
-}
-
-func buildConfigureSSHArgs(port string, trailing ...string) []string {
-	args := []string{"-oBatchMode=yes", "-o", "StrictHostKeyChecking no", "-o", "ConnectTimeout=2"}
-	if port != "" {
-		args = append(args, "-p", port)
-	}
-	return append(args, trailing...)
 }
 
 func checkLocalSSHWarnings(port string) []string {
@@ -272,4 +495,20 @@ func detectedGOARCH() string {
 		return v
 	}
 	return runtime.GOARCH
+}
+
+func hasDebPkgManager() bool {
+	return commandExists("apt") || commandExists("apt-get") || commandExists("brew")
+}
+
+func hasRpmPkgManager() bool {
+	return commandExists("dnf") || (config.OSMajor == 7 && commandExists("yum")) || commandExists("zypper") || commandExists("brew")
+}
+
+func buildConfigureSSHArgs(port string, trailing ...string) []string {
+	args := []string{"-oBatchMode=yes", "-o", "StrictHostKeyChecking no", "-o", "ConnectTimeout=2"}
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+	return append(args, trailing...)
 }

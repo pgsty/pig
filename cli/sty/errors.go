@@ -3,6 +3,8 @@ package sty
 import (
 	"errors"
 	"fmt"
+
+	"pig/internal/output"
 )
 
 // commandError gives legacy text executors stable structured status codes
@@ -20,7 +22,7 @@ func commandFailed(code int, err error) error {
 	if err == nil {
 		return nil
 	}
-	var coded interface{ StatusCode() int }
+	var coded output.StatusCoder
 	if errors.As(err, &coded) {
 		return err
 	}

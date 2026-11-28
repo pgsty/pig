@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"reflect"
 	"strings"
 	"testing"
@@ -477,19 +478,19 @@ func TestExtMutationGuards(t *testing.T) {
 
 		addRes := AddExtensions(0, []string{"missing"}, true)
 		addData := addRes.Data.(*ExtensionAddData)
-		if addRes.Success || addData.PgVersion != PostgresDefaultMajorVersion || !addData.AutoConfirm || len(addData.Failed) != 1 || addData.Failed[0].Name != "missing" {
+		if addRes.Success || addData.PgVersion != pgver.DefaultMajor || !addData.AutoConfirm || len(addData.Failed) != 1 || addData.Failed[0].Name != "missing" {
 			t.Errorf("AddExtensions default/notfound unexpected: res=%+v data=%+v", addRes, addData)
 		}
 
 		rmRes := RmExtensions(0, []string{"missing"}, true)
 		rmData := rmRes.Data.(*ExtensionRmData)
-		if rmRes.Success || rmData.PgVersion != PostgresDefaultMajorVersion || !rmData.AutoConfirm || len(rmData.Failed) != 1 || rmData.Failed[0].Name != "missing" {
+		if rmRes.Success || rmData.PgVersion != pgver.DefaultMajor || !rmData.AutoConfirm || len(rmData.Failed) != 1 || rmData.Failed[0].Name != "missing" {
 			t.Errorf("RmExtensions default/notfound unexpected: res=%+v data=%+v", rmRes, rmData)
 		}
 
 		upRes := UpgradeExtensions(0, []string{"missing"}, true)
 		upData := upRes.Data.(*ExtensionUpdateData)
-		if upRes.Success || upData.PgVersion != PostgresDefaultMajorVersion || !upData.AutoConfirm || len(upData.Failed) != 1 || upData.Failed[0].Name != "missing" {
+		if upRes.Success || upData.PgVersion != pgver.DefaultMajor || !upData.AutoConfirm || len(upData.Failed) != 1 || upData.Failed[0].Name != "missing" {
 			t.Errorf("UpgradeExtensions default/notfound unexpected: res=%+v data=%+v", upRes, upData)
 		}
 	})
@@ -675,29 +676,6 @@ func TestLinkPostgresResultValidation(t *testing.T) {
 			t.Fatalf("unexpected result: %+v", res)
 		}
 	})
-}
-
-func TestPackageManagerCmd(t *testing.T) {
-	withExtResultEnv(t, Catalog, Postgres, "", "", "", "")
-	tests := []struct {
-		osType, osVersion, want string
-	}{
-		{config.DistroEL, "7", "yum"},
-		{config.DistroEL, "8", "dnf"},
-		{config.DistroEL, "9", "dnf"},
-		{config.DistroEL, "10", "dnf"},
-		{config.DistroDEB, "12", "apt-get"},
-		{config.DistroDEB, "22.04", "apt-get"},
-		{config.DistroMAC, "", ""},
-		{"unknown", "", ""},
-	}
-	for _, tt := range tests {
-		config.OSType = tt.osType
-		config.OSVersion = tt.osVersion
-		if got := PackageManagerCmd(); got != tt.want {
-			t.Errorf("PackageManagerCmd(%s, %s) = %q, want %q", tt.osType, tt.osVersion, got, tt.want)
-		}
-	}
 }
 
 /********************

@@ -16,6 +16,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v4"
 )
 
 var (
@@ -36,8 +37,8 @@ var (
 	OSVersionFull         string // 9.6 / 22.04 / 12 from VERSION_ID
 	OSVersionCode         string // OS full version string
 	CurrentUser           string // current user
-	NodeHostname          string // hostname from /etc/hostname
-	NodeCPUCount          int    // cpu count from /proc/cpuinfo
+	NodeHostname          string // hostname from os.Hostname()
+	NodeCPUCount          int    // cpu count from runtime.NumCPU()
 )
 
 const (
@@ -111,7 +112,10 @@ const (
 // ValidOutputFormats contains all valid output format values for CLI flag
 var ValidOutputFormats = []string{OUTPUT_TEXT, OUTPUT_YAML, OUTPUT_JSON, OUTPUT_JSON_PRETTY}
 
-// NormalizeOutputFormat trims and lowercases format and reports whether it is valid.
+// OutputFormat is the global output format setting (default: text)
+var OutputFormat = OUTPUT_TEXT
+
+// NormalizeOutputFormat normalizes and validates a CLI output format string.
 func NormalizeOutputFormat(format string) (string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(format))
 	for _, valid := range ValidOutputFormats {
@@ -122,13 +126,55 @@ func NormalizeOutputFormat(format string) (string, bool) {
 	return normalized, false
 }
 
-// OutputFormat is the global output format setting (default: text)
-var OutputFormat = OUTPUT_TEXT
+// IsStructuredFormat reports whether format is a machine-readable output mode.
+func IsStructuredFormat(format string) bool {
+	return format == OUTPUT_YAML || format == OUTPUT_JSON || format == OUTPUT_JSON_PRETTY
+}
 
 // IsStructuredOutput returns true if the current output format is structured (YAML/JSON)
 // rather than plain text. Useful for suppressing progress output in structured mode.
 func IsStructuredOutput() bool {
-	return OutputFormat == OUTPUT_YAML || OutputFormat == OUTPUT_JSON || OutputFormat == OUTPUT_JSON_PRETTY
+	return IsStructuredFormat(OutputFormat)
+}
+
+// NormalizeArch maps common architecture aliases to canonical Go/DEB names ("amd64" or "arm64").
+func NormalizeArch(arch string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "amd64", "x86_64", "x64":
+		return "amd64", true
+	case "arm64", "aarch64", "arm64v8", "armv8":
+		return "arm64", true
+	default:
+		return "", false
+	}
+}
+
+// RPMArch maps common architecture aliases to RPM names ("x86_64" or "aarch64").
+// Unknown inputs are returned lowercased and trimmed with ok=false.
+func RPMArch(arch string) (string, bool) {
+	norm, ok := NormalizeArch(arch)
+	if !ok {
+		return strings.ToLower(strings.TrimSpace(arch)), false
+	}
+	if norm == "arm64" {
+		return "aarch64", true
+	}
+	return "x86_64", true
+}
+
+// PackageManagerCmd returns the canonical package manager binary for the current OS.
+func PackageManagerCmd() string {
+	switch OSType {
+	case DistroEL:
+		if OSVersion == "7" || OSMajor == 7 {
+			return "yum"
+		}
+		return "dnf"
+	case DistroDEB:
+		return "apt-get"
+	default:
+		return ""
+	}
 }
 
 // Build information. Populated at build-time via ldflags.
@@ -186,10 +232,10 @@ func InitConfigWithOptions(inventory, pigstyHome string, options InitOptions) er
 		return err
 	}
 
-	// load specified config file if provided
+	// load specified config file if provided (merged without replacing ConfigFile)
 	cfgPath := viper.GetString("config")
 	if cfgPath != "" {
-		if err := InitConfigFile(cfgPath); err != nil {
+		if err := loadExtraConfigFile(cfgPath); err != nil {
 			return err
 		}
 	}
@@ -315,19 +361,44 @@ func validatePigstyHome(pigstyHomePath string) bool {
 	return false
 }
 
-func expandHomePath(value string) string {
+// ExpandHomePath expands a leading "~" or "~/" using HomeDir (falling back to
+// os.UserHomeDir if HomeDir is unset). Errors resolving home leave value unchanged.
+func ExpandHomePath(value string) string {
 	value = strings.TrimSpace(value)
+	expanded, err := ExpandHomePathE(value)
+	if err != nil {
+		return value
+	}
+	return expanded
+}
+
+// ExpandHomePathE expands a leading "~" or "~/" using HomeDir (falling back to
+// os.UserHomeDir if HomeDir is unset), preserving whitespace in filesystem names.
+func ExpandHomePathE(value string) (string, error) {
+	sepPrefix := "~" + string(os.PathSeparator)
+	if value != "~" && !strings.HasPrefix(value, "~/") && !strings.HasPrefix(value, sepPrefix) {
+		return value, nil
+	}
+	home := HomeDir
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+	}
 	if value == "~" {
-		return HomeDir
+		return home, nil
 	}
-	if strings.HasPrefix(value, "~/") {
-		return filepath.Join(HomeDir, strings.TrimPrefix(value, "~/"))
+	rest := strings.TrimPrefix(value, "~/")
+	if rest == value {
+		rest = strings.TrimPrefix(value, sepPrefix)
 	}
-	return value
+	return filepath.Join(home, rest), nil
 }
 
 func resolveInventoryCandidate(value, base string) string {
-	value = expandHomePath(value)
+	value = ExpandHomePath(value)
 	if value == "" {
 		return ""
 	}
@@ -337,44 +408,111 @@ func resolveInventoryCandidate(value, base string) string {
 	return filepath.Clean(value)
 }
 
-// InitConfigFile will init the config file with provided path
-func InitConfigFile(cfgPath string) error {
-	viper.SetConfigType("yml")
-	viper.SetDefault("license", "")
-	viper.SetDefault("region", "default")
-	viper.SetDefault("home", filepath.Join(HomeDir, "pigsty"))
+// GetLicense returns the configured license token from ~/.pig/config.yml or env.
+func GetLicense() string {
+	return viper.GetString("license")
+}
 
-	var cfgSource string
-	if cfgPath != "" {
-		cfgSource = "CLI"
-		logrus.Debugf("config file %s is given through CLI", cfgPath)
-	} else {
-		cfgPath = os.Getenv("PIGSTY_CONFIG")
-		if cfgPath != "" {
-			logrus.Debugf("config file %s is given through ENV", cfgPath)
-			cfgSource = "ENV"
+// SaveLicense changes the primary file only. The active Viper instance also
+// contains environment and supplementary settings that must never be persisted.
+func SaveLicense(lic string) error {
+	if err := prepareConfigFile(); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(ConfigFile)
+	if err != nil {
+		return err
+	}
+	raw, err = configWithLicense(raw, lic)
+	if err != nil {
+		return fmt.Errorf("update primary config %s: %w", ConfigFile, err)
+	}
+	// A private sibling keeps the old configuration intact on a failed write.
+	tmp, err := os.CreateTemp(ConfigDir, ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), ConfigFile); err != nil {
+		return err
+	}
+	viper.Set("license", lic)
+	return nil
+}
+
+func configWithLicense(raw []byte, lic string) ([]byte, error) {
+	var docs []yaml.Node
+	if err := yaml.Load(raw, &docs, yaml.WithV3Defaults(), yaml.WithAllDocuments()); err != nil {
+		return nil, errors.New("invalid YAML")
+	}
+	// Empty and comment-only configurations have no document node.
+	if len(docs) == 0 {
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			raw = append(raw, '\n')
+		}
+		entry, err := yaml.Marshal(map[string]string{"license": lic})
+		return append(raw, entry...), err
+	}
+	root := docs[0].Content[0]
+	if root.Kind == yaml.ScalarNode && root.ShortTag() == "!!null" {
+		root.Kind, root.Tag, root.Value, root.Style = yaml.MappingNode, "!!map", "", 0
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, errors.New("expected a mapping")
+	}
+	token := new(yaml.Node)
+	for i := 0; i < len(root.Content); i += 2 {
+		if strings.EqualFold(root.Content[i].Value, "license") {
+			token = root.Content[i+1]
+			break
 		}
 	}
-	if cfgPath != "" && filepath.Ext(cfgPath) != ".yml" {
-		return fmt.Errorf("given config file %q does not have .yml extension", cfgPath)
+	if token.Kind == 0 {
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "license"}, token)
 	}
+	token.SetString(lic)
+	stream := make([]*yaml.Node, len(docs))
+	for i := range docs {
+		stream[i] = &docs[i]
+	}
+	return yaml.Dump(stream, yaml.WithV3Defaults(), yaml.WithAllDocuments(), yaml.WithLineWidth(-1))
+}
+
+// loadExtraConfigFile merges an explicit supplementary .yml config file into
+// viper without hijacking viper's active write target (~/.pig/config.yml).
+func loadExtraConfigFile(cfgPath string) error {
 	if cfgPath == "" {
 		return nil
 	}
-
-	PigstyConfig = cfgPath
-	viper.SetConfigFile(cfgPath)
-	viper.SetEnvPrefix("PIGSTY")
-	viper.AutomaticEnv()
-	if err := viper.ReadInConfig(); err != nil {
+	if filepath.Ext(cfgPath) != ".yml" {
+		return fmt.Errorf("given config file %q does not have .yml extension", cfgPath)
+	}
+	logrus.Debugf("config file %s is given through CLI", cfgPath)
+	extra := viper.New()
+	extra.SetConfigType("yml")
+	extra.SetConfigFile(cfgPath)
+	if err := extra.ReadInConfig(); err != nil {
 		var configFileNotFoundError viper.ConfigFileNotFoundError
 		if errors.As(err, &configFileNotFoundError) || errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("config file from %s not found: %s", cfgSource, cfgPath)
+			return fmt.Errorf("config file from CLI not found: %s", cfgPath)
 		}
-		return fmt.Errorf("failed to read config file from %s (%s): %w", cfgSource, cfgPath, err)
-	} else {
-		logrus.Debugf("config loaded from %s: %s", cfgSource, cfgPath)
+		return fmt.Errorf("failed to read config file from CLI (%s): %w", cfgPath, err)
 	}
+	if err := viper.MergeConfigMap(extra.AllSettings()); err != nil {
+		return fmt.Errorf("failed to merge config file from CLI (%s): %w", cfgPath, err)
+	}
+	logrus.Debugf("config loaded from CLI: %s", cfgPath)
 	return nil
 }
 

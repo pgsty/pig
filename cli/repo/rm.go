@@ -69,17 +69,9 @@ func RmRepos(modules []string, doUpdate bool) *output.Result {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
 	}
 
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  manager.OsDistroCode,
-		Arch:  manager.OsArch,
-		Type:  manager.OsType,
-		Major: manager.OsMajorVersion,
-	}
-
 	// Prepare data structure
 	data := &RepoRmData{
-		OSEnv:            osEnv,
+		OSEnv:            manager.osEnv(),
 		RequestedModules: requestedModules,
 		RemovedRepos:     []*RemovedRepoItem{},
 	}
@@ -240,11 +232,7 @@ func buildRmReposResult(data *RepoRmData, _ int) *output.Result {
 		if data.UpdateResult.Error != "" {
 			msg = fmt.Sprintf("cache update failed: %s", data.UpdateResult.Error)
 		}
-		result := output.Fail(output.CodeRepoCacheUpdateFailed, msg).WithData(data)
-		if failCount > 0 {
-			result.Detail = fmt.Sprintf("failed: %d module(s)", failCount)
-		}
-		return result
+		return output.Fail(output.CodeRepoCacheUpdateFailed, msg).WithData(data)
 	}
 
 	message := fmt.Sprintf("Ensured %d module(s) absent", successCount)
@@ -268,19 +256,11 @@ func UpdateCache() *output.Result {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
 	}
 
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  manager.OsDistroCode,
-		Arch:  manager.OsArch,
-		Type:  manager.OsType,
-		Major: manager.OsMajorVersion,
-	}
-
 	updateCmd := strings.Join(manager.UpdateCmd, " ")
 
 	// Prepare data structure
 	data := &RepoUpdateData{
-		OSEnv:   osEnv,
+		OSEnv:   manager.osEnv(),
 		Command: updateCmd,
 	}
 

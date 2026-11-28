@@ -2,10 +2,10 @@ package ext
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 	"time"
@@ -26,8 +26,8 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	}
 
 	if pgVer == 0 {
-		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", PostgresDefaultMajorVersion)
-		pgVer = PostgresDefaultMajorVersion
+		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", pgver.DefaultMajor)
+		pgVer = pgver.DefaultMajor
 	}
 
 	if importPath == "" {
@@ -182,11 +182,8 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 // DownloadRPM downloads RPM packages and dependencies with dnf (repotrack on EL7).
 func DownloadRPM(pkgNames []string, workDir string) ([]string, error) {
 	osarch := config.OSArch
-	switch osarch {
-	case "x86_64", "amd64":
-		osarch = "x86_64,noarch"
-	case "aarch64", "arm64":
-		osarch = "aarch64,noarch"
+	if rpmArch, ok := config.RPMArch(osarch); ok {
+		osarch = rpmArch + ",noarch"
 	}
 
 	downloadCmds := []string{"dnf", "download", "--resolve", "--alldeps", "--arch", osarch}
@@ -195,7 +192,7 @@ func DownloadRPM(pkgNames []string, workDir string) ([]string, error) {
 	}
 	downloadCmds = append(downloadCmds, pkgNames...)
 	logrus.Infof("download commands: %s", strings.Join(downloadCmds, " "))
-	if err := sudoCommandInDir(downloadCmds, workDir); err != nil {
+	if err := utils.SudoCommandInDir(downloadCmds, workDir); err != nil {
 		return nil, fmt.Errorf("failed to download packages: %w", err)
 	} else {
 		logrus.Infof("downloaded %s successfully", strings.Join(pkgNames, " "))
@@ -239,7 +236,7 @@ func DownloadDEB(pkgNames []string, workDir string) ([]string, error) {
 	downloadCmds = append(downloadCmds, candidates...)
 
 	logrus.Infof("download commands: %s", strings.Join(downloadCmds, " "))
-	if err := sudoCommandInDir(downloadCmds, workDir); err != nil {
+	if err := utils.SudoCommandInDir(downloadCmds, workDir); err != nil {
 		return nil, fmt.Errorf("failed to download packages: %w", err)
 	} else {
 		logrus.Infof("downloaded %s successfully", strings.Join(candidates, " "))
@@ -305,55 +302,6 @@ func parseAptDependsOutput(out string) []string {
 		}
 	}
 	return deps
-}
-
-func runCommandInDir(args []string, workDir string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no command specified")
-	}
-	cmd := exec.Command(args[0], args[1:]...)
-	if workDir != "" {
-		cmd.Dir = workDir
-	}
-	if os.Getenv("PIG_NON_INTERACTIVE") == "" && !config.IsStructuredOutput() {
-		cmd.Stdin = os.Stdin
-	}
-	if config.IsStructuredOutput() {
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
-	} else {
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-	}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("command failed: %w", err)
-	}
-	return nil
-}
-
-func sudoCommandInDir(args []string, workDir string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("no command specified")
-	}
-
-	if nosudoEnv := os.Getenv("PIG_NO_SUDO"); nosudoEnv == "1" || nosudoEnv == "true" {
-		logrus.Debugf("PIG_NO_SUDO set, executing without sudo in %s: %v", workDir, args)
-		return runCommandInDir(args, workDir)
-	}
-
-	finalArgs := args
-	if isRoot := os.Geteuid() == 0 || config.CurrentUser == "root"; !isRoot {
-		if _, err := exec.LookPath("sudo"); err == nil {
-			if os.Getenv("PIG_NON_INTERACTIVE") != "" || config.IsStructuredOutput() {
-				finalArgs = append([]string{"sudo", "-n"}, args...)
-			} else {
-				finalArgs = append([]string{"sudo"}, args...)
-			}
-		} else {
-			logrus.Warnf("sudo command not available, trying to execute directly")
-		}
-	}
-	return runCommandInDir(finalArgs, workDir)
 }
 
 // validateTool checks if the required tools are installed

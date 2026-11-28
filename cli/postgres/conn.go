@@ -37,10 +37,10 @@ func Ps(cfg *Config, opts *PsOptions) error {
 
 	// Validate identifiers to prevent SQL injection
 	if opts != nil {
-		if !ValidateIdentifier(opts.User) {
+		if !utils.ValidateIdentifier(opts.User) {
 			return fmt.Errorf("invalid username: %s", opts.User)
 		}
-		if !ValidateIdentifier(opts.Database) {
+		if !utils.ValidateIdentifier(opts.Database) {
 			return fmt.Errorf("invalid database name: %s", opts.Database)
 		}
 	}
@@ -67,7 +67,7 @@ func Ps(cfg *Config, opts *PsOptions) error {
 		return err
 	}
 	cmdArgs = append(cmdArgs, "-d", "postgres", "-c", sql)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -101,10 +101,10 @@ func validateKillOptions(opts *KillOptions) error {
 		return fmt.Errorf("invalid watch interval: %d (must be >= 0)", opts.Watch)
 	}
 
-	if !ValidateIdentifier(opts.User) {
+	if !utils.ValidateIdentifier(opts.User) {
 		return fmt.Errorf("invalid username: %s", opts.User)
 	}
-	if !ValidateIdentifier(opts.Db) {
+	if !utils.ValidateIdentifier(opts.Db) {
 		return fmt.Errorf("invalid database name: %s", opts.Db)
 	}
 	// State can contain spaces (e.g., "idle in transaction"), validate against known values.
@@ -196,7 +196,7 @@ func Kill(cfg *Config, opts *KillOptions) error {
 			return err
 		}
 		cmdArgs = append(cmdArgs, "-d", "postgres", "-c", sql)
-		PrintHint(cmdArgs)
+		utils.PrintHint(cmdArgs)
 		if err := utils.DBSUCommand(dbsu, cmdArgs); err != nil {
 			return err
 		}
@@ -239,7 +239,7 @@ func Psql(cfg *Config, dbname string, opts *PsqlOptions) error {
 		return err
 	}
 
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	if !config.IsStructuredOutput() && os.Getenv("PIG_NON_INTERACTIVE") == "" {
 		return utils.DBSUCommandPassthrough(dbsu, cmdArgs)
 	}
@@ -268,7 +268,7 @@ func buildPsqlArgs(psqlPath string, cfg *Config, dbname string, opts *PsqlOption
 	if dbname == "" {
 		dbname = "postgres"
 	}
-	if !ValidateIdentifier(dbname) {
+	if !utils.ValidateIdentifier(dbname) {
 		return nil, fmt.Errorf("invalid database name: %s", dbname)
 	}
 

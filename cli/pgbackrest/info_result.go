@@ -54,13 +54,6 @@ func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
 	return output.OK("pgBackRest backup info retrieved", data)
 }
 
-func infoReadFailure(err error) *output.Result {
-	if errors.Is(err, errInvalidInfoJSON) {
-		return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").WithDetail(err.Error())
-	}
-	return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").WithDetail(err.Error())
-}
-
 // containsAny checks if s contains any of the substrings. This is reserved
 // for classifying native pgbackrest output; pig's own configuration errors
 // are classified via sentinel errors (pbConfigErrorResult).
@@ -73,25 +66,6 @@ func containsAny(s string, substrings ...string) bool {
 	return false
 }
 
-// combineCommandError merges command output and error message for better diagnostics.
-func combineCommandError(output string, err error) string {
-	outMsg := strings.TrimSpace(output)
-	if err == nil {
-		return outMsg
-	}
-	errMsg := strings.TrimSpace(err.Error())
-	if outMsg == "" {
-		return errMsg
-	}
-	if errMsg == "" {
-		return outMsg
-	}
-	if strings.Contains(errMsg, outMsg) {
-		return errMsg
-	}
-	return outMsg + "\n" + errMsg
-}
-
 // isStanzaNotFoundMessage checks if a status message indicates stanza is missing.
 func isStanzaNotFoundMessage(message string) bool {
 	lower := strings.ToLower(message)
@@ -100,4 +74,11 @@ func isStanzaNotFoundMessage(message string) bool {
 		return true
 	}
 	return false
+}
+
+func infoReadFailure(err error) *output.Result {
+	if errors.Is(err, errInvalidInfoJSON) {
+		return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").WithDetail(err.Error())
+	}
+	return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").WithDetail(err.Error())
 }

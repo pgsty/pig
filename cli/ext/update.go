@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"time"
 
@@ -16,7 +17,7 @@ func UpgradeExtensions(pgVer int, names []string, yes bool) *output.Result {
 	// Safety: never auto-upgrade everything. Without explicit targets, do nothing.
 	if len(names) == 0 {
 		if pgVer == 0 {
-			pgVer = PostgresDefaultMajorVersion
+			pgVer = pgver.DefaultMajor
 		}
 		data := &ExtensionUpdateData{
 			PgVersion:   pgVer,

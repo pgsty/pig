@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"pig/internal/utils"
 )
 
 // ============================================================================
@@ -143,8 +145,6 @@ type InfoOptions struct {
 	Set    string // Specific backup set to show
 	Raw    bool   // Raw output mode (pass through pgbackrest output)
 }
-
-var errInvalidInfoJSON = errors.New("pgbackrest info returned invalid JSON")
 
 func fetchInfoJSON(effCfg *Config, set string) (string, []PgBackRestInfo, error) {
 	args := []string{"--output=json", "--log-level-console=error"}
@@ -300,15 +300,7 @@ func printDetailedInfo(info *PgBackRestInfo) {
 func formatLocalTimePITR(t time.Time) string {
 	local := t.Local()
 	_, offset := local.Zone()
-	hours := offset / 3600
-	mins := (offset % 3600) / 60
-	if mins < 0 {
-		mins = -mins
-	}
-	if mins == 0 {
-		return fmt.Sprintf("%s%+03d", local.Format("2006-01-02 15:04:05"), hours)
-	}
-	return fmt.Sprintf("%s%+03d:%02d", local.Format("2006-01-02 15:04:05"), hours, mins)
+	return local.Format("2006-01-02 15:04:05") + utils.FormatTimezoneOffset(offset)
 }
 
 // formatLocalTimePITRQuoted formats time in local timezone with quotes for PITR
@@ -554,3 +546,5 @@ func listStanzas(cfg *Config) error {
 
 	return nil
 }
+
+var errInvalidInfoJSON = errors.New("pgbackrest info returned invalid JSON")

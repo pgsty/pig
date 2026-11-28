@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"pig/internal/utils"
 	"strconv"
 	"strings"
 	"syscall"
@@ -58,7 +59,7 @@ func ensureLocalSSH(ctx context.Context) (string, error) {
 	}
 
 	publicPath := privateKey + ".pub"
-	if !regularFile(publicPath) {
+	if !utils.IsRegularFileNoFollow(publicPath) {
 		if info, statErr := os.Lstat(publicPath); statErr == nil {
 			return "warning", fmt.Errorf("refusing unsafe SSH public key: %s (%s)", publicPath, info.Mode())
 		} else if !os.IsNotExist(statErr) {
@@ -130,7 +131,7 @@ func localSSHPrivateKeys(sshDir string) []string {
 	keys := make([]string, 0, 3)
 	for _, name := range []string{"id_rsa", "id_ed25519", "id_ecdsa"} {
 		path := filepath.Join(sshDir, name)
-		if regularFile(path) {
+		if utils.IsRegularFileNoFollow(path) {
 			keys = append(keys, path)
 		}
 	}

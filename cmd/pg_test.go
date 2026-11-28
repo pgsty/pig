@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"io"
 	"os"
 	"os/exec"
@@ -18,6 +16,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -892,7 +893,10 @@ func TestPgInitForceUninitializedDirNeedsNoConfirmation(t *testing.T) {
 		return nil
 	}
 	executed := false
-	pgInitCommandExec = func(*postgrescli.Config, *postgrescli.InitOptions) error {
+	pgInitCommandExec = func(_ *postgrescli.Config, opts *postgrescli.InitOptions) error {
+		if !opts.Force || opts.Yes {
+			t.Fatal("--force must reach the operation without granting confirmation")
+		}
 		executed = true
 		return nil
 	}

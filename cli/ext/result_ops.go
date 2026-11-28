@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 )
 
 /********************
@@ -56,14 +57,6 @@ func ListExtensions(query string, pgVer int) *output.Result {
 	}
 
 	return output.OK(message, data)
-}
-
-func lookupCatalogExt(name string) (*Extension, bool) {
-	if e, ok := Catalog.ExtNameMap[name]; ok {
-		return e, true
-	}
-	e, ok := Catalog.ExtPkgMap[name]
-	return e, ok
 }
 
 // GetExtensionInfo returns a structured Result for the ext info command
@@ -206,7 +199,7 @@ func getGlobalAvailability(osCode, arch string) *output.Result {
 
 		// Use the OS-compatible active PostgreSQL version list
 		normArch := normalizeMatrixArch(arch)
-		for _, pg := range PostgresActiveMajorVersionsForOS(osCode) {
+		for _, pg := range pgver.ActiveForOS(osCode) {
 			if matrix != nil {
 				entry := matrix.Get(osCode, normArch, pg)
 				if entry != nil && entry.State == PkgAvail {
@@ -395,4 +388,12 @@ func ScanExtensionsResult() *output.Result {
 
 	message := fmt.Sprintf("PostgreSQL %d: scanned %d extensions", Postgres.MajorVersion, len(extensions))
 	return output.OK(message, data)
+}
+
+func lookupCatalogExt(name string) (*Extension, bool) {
+	if e, ok := Catalog.ExtNameMap[name]; ok {
+		return e, true
+	}
+	e, ok := Catalog.ExtPkgMap[name]
+	return e, ok
 }

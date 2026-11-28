@@ -87,14 +87,11 @@ func installBuiltPackage(pkg string) error {
 	}
 
 	logrus.Infof("installing local build artifact: %s", artifact)
-	switch config.OSType {
-	case config.DistroEL:
-		return utils.SudoCommand([]string{"dnf", "install", "-y", artifact})
-	case config.DistroDEB:
-		return utils.SudoCommand([]string{"apt-get", "install", "-y", artifact})
-	default:
+	pkgMgr := config.PackageManagerCmd()
+	if pkgMgr == "" {
 		return fmt.Errorf("unsupported OS type for package install: %s", config.OSType)
 	}
+	return utils.SudoCommand([]string{pkgMgr, "install", "-y", artifact})
 }
 
 type packageArtifact struct {

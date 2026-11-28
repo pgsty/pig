@@ -35,7 +35,7 @@ func TestUsePigstyMirrorSourceRewritesDownloadURLs(t *testing.T) {
 		},
 	}
 
-	usePigstyMirrorSource()
+	get.UseChinaMirror()
 
 	if get.Source != get.ViaCC {
 		t.Fatalf("Source = %q, want %q", get.Source, get.ViaCC)

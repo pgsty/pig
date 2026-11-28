@@ -4,6 +4,7 @@ import (
 	"math"
 	"pig/cli/ext"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"testing"
 )
 
@@ -43,22 +44,22 @@ func TestCalculateTuneParams_OLTP_8C32G500G(t *testing.T) {
 
 	assertEqual(t, "shared_buffers", m["shared_buffers"], "8192MB")
 	assertEqual(t, "maintenance_work_mem", m["maintenance_work_mem"], "2048MB")
-	assertEqual(t, "work_mem", m["work_mem"], "81MB")       // floor(8192/100)=81
+	assertEqual(t, "work_mem", m["work_mem"], "81MB") // floor(8192/100)=81
 	assertEqual(t, "effective_cache_size", m["effective_cache_size"], "24576MB")
 	assertEqual(t, "huge_pages", m["huge_pages"], "try")
 	assertEqual(t, "hash_mem_multiplier", m["hash_mem_multiplier"], "8.0")
 	assertEqual(t, "max_connections", m["max_connections"], "100")
 
-	assertEqual(t, "max_worker_processes", m["max_worker_processes"], "16") // max(8+8,16)=16
-	assertEqual(t, "max_parallel_workers", m["max_parallel_workers"], "4") // ceil(8*0.5)=4
-	assertEqual(t, "max_parallel_workers_per_gather", m["max_parallel_workers_per_gather"], "2") // clamp(floor(8*0.2)=1,2,8)=2
+	assertEqual(t, "max_worker_processes", m["max_worker_processes"], "16")                        // max(8+8,16)=16
+	assertEqual(t, "max_parallel_workers", m["max_parallel_workers"], "4")                         // ceil(8*0.5)=4
+	assertEqual(t, "max_parallel_workers_per_gather", m["max_parallel_workers_per_gather"], "2")   // clamp(floor(8*0.2)=1,2,8)=2
 	assertEqual(t, "max_parallel_maintenance_workers", m["max_parallel_maintenance_workers"], "3") // ceil(8*0.33)=3
 
 	// size_twentieth = clamp(ceil(500/20),1,100) = 25
 	assertEqual(t, "min_wal_size", m["min_wal_size"], "25GB")
-	assertEqual(t, "max_wal_size", m["max_wal_size"], "100GB")      // min(25*4,2000)
+	assertEqual(t, "max_wal_size", m["max_wal_size"], "100GB")                     // min(25*4,2000)
 	assertEqual(t, "max_slot_wal_keep_size", m["max_slot_wal_keep_size"], "150GB") // min(25*6,3000)
-	assertEqual(t, "temp_file_limit", m["temp_file_limit"], "25GB") // min(25*1,200)
+	assertEqual(t, "temp_file_limit", m["temp_file_limit"], "25GB")                // min(25*1,200)
 
 	assertEqual(t, "random_page_cost", m["random_page_cost"], "1.1")
 	assertEqual(t, "effective_io_concurrency", m["effective_io_concurrency"], "200")
@@ -75,11 +76,11 @@ func TestCalculateTuneParams_OLAP_64C256G2T(t *testing.T) {
 	m := paramMap(params)
 
 	assertEqual(t, "shared_buffers", m["shared_buffers"], "65536MB")
-	assertEqual(t, "maintenance_work_mem", m["maintenance_work_mem"], "32768MB") // SB*0.5
-	assertEqual(t, "work_mem", m["work_mem"], "655MB")                          // floor(65536/100)=655
-	assertEqual(t, "max_worker_processes", m["max_worker_processes"], "76")      // max(64+12,20)=76
-	assertEqual(t, "max_parallel_workers", m["max_parallel_workers"], "52")      // ceil(64*0.8)=52
-	assertEqual(t, "max_parallel_workers_per_gather", m["max_parallel_workers_per_gather"], "32") // floor(64*0.5)=32, no cap
+	assertEqual(t, "maintenance_work_mem", m["maintenance_work_mem"], "32768MB")                    // SB*0.5
+	assertEqual(t, "work_mem", m["work_mem"], "655MB")                                              // floor(65536/100)=655
+	assertEqual(t, "max_worker_processes", m["max_worker_processes"], "76")                         // max(64+12,20)=76
+	assertEqual(t, "max_parallel_workers", m["max_parallel_workers"], "52")                         // ceil(64*0.8)=52
+	assertEqual(t, "max_parallel_workers_per_gather", m["max_parallel_workers_per_gather"], "32")   // floor(64*0.5)=32, no cap
 	assertEqual(t, "max_parallel_maintenance_workers", m["max_parallel_maintenance_workers"], "22") // ceil(64*0.33)=22
 
 	// size_twentieth = clamp(ceil(2000/20),1,100) = 100
@@ -96,10 +97,10 @@ func TestCalculateTuneParams_Tiny_2C2G50G(t *testing.T) {
 	m := paramMap(params)
 
 	assertEqual(t, "shared_buffers", m["shared_buffers"], "512MB")
-	assertEqual(t, "max_parallel_workers", m["max_parallel_workers"], "1")                        // floor(2*0.5)=1
+	assertEqual(t, "max_parallel_workers", m["max_parallel_workers"], "1")                         // floor(2*0.5)=1
 	assertEqual(t, "max_parallel_workers_per_gather", m["max_parallel_workers_per_gather"], "0")   // fixed 0
 	assertEqual(t, "max_parallel_maintenance_workers", m["max_parallel_maintenance_workers"], "1") // floor(2*0.33)=0, max(0,1)=1
-	assertEqual(t, "work_mem", m["work_mem"], "16MB")                                             // floor(512/100)=5, clamp(5,16,256)=16
+	assertEqual(t, "work_mem", m["work_mem"], "16MB")                                              // floor(512/100)=5, clamp(5,16,256)=16
 	assertEqual(t, "max_worker_processes", m["max_worker_processes"], "12")                        // max(2+4,12)=12
 }
 
@@ -161,7 +162,7 @@ func TestResolvePgVersionFallsBackToDefaultMajor(t *testing.T) {
 
 	got := resolvePgVersion(&Config{PgData: t.TempDir(), DbSU: dbsu})
 	if got != 18 {
-		t.Fatalf("resolvePgVersion fallback = %d, want %d", got, ext.PostgresDefaultMajorVersion)
+		t.Fatalf("resolvePgVersion fallback = %d, want %d", got, pgver.DefaultMajor)
 	}
 }
 

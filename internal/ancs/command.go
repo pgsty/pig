@@ -111,10 +111,6 @@ func FromCommand(cmd *cobra.Command) *CommandSchema {
 	return cs
 }
 
-// useArgRegex matches both <arg> and [arg] patterns in Cobra Use strings.
-// Group 1: required arg content (from <...>); Group 2: optional arg content (from [...]).
-var useArgRegex = regexp.MustCompile(`<([^>]+)>|\[([^\]]+)\]`)
-
 // parseArgsFromUse extracts arguments from a Cobra Use string.
 // Patterns:
 //   - <arg>    → required, not variadic
@@ -123,6 +119,8 @@ var useArgRegex = regexp.MustCompile(`<([^>]+)>|\[([^\]]+)\]`)
 //   - [arg...] → optional, variadic
 //
 // Arguments are returned in their original order as they appear in the Use string.
+var useArgPattern = regexp.MustCompile(`<([^>]+)>|\[([^\]]+)\]`)
+
 func parseArgsFromUse(use string) []Argument {
 	var args []Argument
 
@@ -135,7 +133,7 @@ func parseArgsFromUse(use string) []Argument {
 	argPart := strings.Join(parts[1:], " ")
 
 	// Find all arguments in order
-	for _, match := range useArgRegex.FindAllStringSubmatch(argPart, -1) {
+	for _, match := range useArgPattern.FindAllStringSubmatch(argPart, -1) {
 		var name string
 		var required bool
 

@@ -43,7 +43,7 @@ func Init(opts InitOptions) error {
 
 	get.NetworkCondition()
 	if opts.Mirror {
-		usePigstyMirrorSource()
+		get.UseChinaMirror()
 	}
 	var ver *get.VersionInfo
 	if get.AllVersions == nil {
@@ -83,15 +83,6 @@ func Init(opts InitOptions) error {
 	return nil
 }
 
-func usePigstyMirrorSource() {
-	get.Source = get.ViaCC
-	get.Region = "china"
-	for i := range get.AllVersions {
-		filename := fmt.Sprintf("pigsty-%s.tgz", get.AllVersions[i].Version)
-		get.AllVersions[i].DownloadURL = fmt.Sprintf("%s/src/%s", config.RepoPigstyCC, filename)
-	}
-}
-
 type DownloadOptions struct {
 	Version     string
 	DownloadDir string
@@ -108,7 +99,7 @@ func Download(opts DownloadOptions) error {
 	logrus.Info("fetching pigsty version info...")
 	get.NetworkCondition()
 	if opts.Mirror {
-		usePigstyMirrorSource()
+		get.UseChinaMirror()
 	}
 	if get.AllVersions == nil {
 		logrus.Errorf("Fail to get pigsty version list")
@@ -159,7 +150,7 @@ func ListVersionsWithOptions(opts ListOptions) error {
 	logrus.Info("fetching pigsty version info...")
 	get.NetworkCondition()
 	if opts.Mirror {
-		usePigstyMirrorSource()
+		get.UseChinaMirror()
 	}
 	if get.AllVersions == nil {
 		logrus.Errorf("Fail to list pigsty versions")

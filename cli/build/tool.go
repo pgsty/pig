@@ -2,52 +2,38 @@ package build
 
 import (
 	"fmt"
-	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 
 	"github.com/sirupsen/logrus"
 )
 
-// essential build tools for different linux distros
-var buildTools = map[string][]string{
-	"el8": {
+// Essential build tools shared by distro family.
+var (
+	elBuildTools = []string{
 		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "rpmdevtools", "dnf-utils", "pgdg-srpm-macros",
 		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "openssl-devel", "krb5-devel",
-	},
-	"el9": {
-		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "rpmdevtools", "dnf-utils", "pgdg-srpm-macros",
-		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "openssl-devel", "krb5-devel",
-	},
-	"el10": {
-		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "rpmdevtools", "dnf-utils", "pgdg-srpm-macros",
-		"readline-devel", "zlib-devel", "libxml2-devel", "lz4-devel", "libzstd-devel", "openssl-devel", "krb5-devel",
-	},
-	"d12": {
+	}
+	debBuildTools = []string{
 		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "debhelper", "devscripts", "fakeroot",
 		"libreadline-dev", "zlib1g-dev", "libxml2-dev", "libxslt1-dev", "liblz4-dev", "libzstd-dev", "libkrb5-dev", "postgresql-all", "postgresql-server-dev-all",
-	},
-	"d13": {
-		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "debhelper", "devscripts", "fakeroot",
-		"libreadline-dev", "zlib1g-dev", "libxml2-dev", "libxslt1-dev", "liblz4-dev", "libzstd-dev", "libkrb5-dev", "postgresql-all", "postgresql-server-dev-all",
-	},
-	"u22": {
-		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "debhelper", "devscripts", "fakeroot",
-		"libreadline-dev", "zlib1g-dev", "libxml2-dev", "libxslt1-dev", "liblz4-dev", "libzstd-dev", "libkrb5-dev", "postgresql-all", "postgresql-server-dev-all",
-	},
-	"u24": {
-		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "debhelper", "devscripts", "fakeroot",
-		"libreadline-dev", "zlib1g-dev", "libxml2-dev", "libxslt1-dev", "liblz4-dev", "libzstd-dev", "libkrb5-dev", "postgresql-all", "postgresql-server-dev-all",
-	},
-	"u26": {
-		"make", "cmake", "ninja-build", "pkg-config", "lld", "git", "lz4", "unzip", "ncdu", "rsync", "vray", "jq", "debhelper", "devscripts", "fakeroot",
-		"libreadline-dev", "zlib1g-dev", "libxml2-dev", "libxslt1-dev", "liblz4-dev", "libzstd-dev", "libkrb5-dev", "postgresql-all", "postgresql-server-dev-all",
-	},
-}
+	}
+	buildTools = map[string][]string{
+		"el8":  elBuildTools,
+		"el9":  elBuildTools,
+		"el10": elBuildTools,
+		"d12":  debBuildTools,
+		"d13":  debBuildTools,
+		"u22":  debBuildTools,
+		"u24":  debBuildTools,
+		"u26":  debBuildTools,
+	}
+)
 
 func postgresELBuildPackages() []string {
-	versions := ext.PostgresActiveMajorVersionsAscForOS(config.OSCode)
+	versions := pgver.ActiveAscForOS(config.OSCode)
 	packages := make([]string, 0, len(versions)*2)
 	for _, version := range versions {
 		packages = append(packages,
@@ -59,19 +45,19 @@ func postgresELBuildPackages() []string {
 }
 
 func postgresBetaBuildPackages() []string {
-	if !ext.IsBetaPGMajor(ext.PostgresBetaMajorVersion) || !ext.SupportsOSPG(config.OSCode, ext.PostgresBetaMajorVersion) {
+	if !pgver.IsBeta(pgver.BetaMajor) || !pgver.SupportsOS(config.OSCode, pgver.BetaMajor) {
 		return nil
 	}
 	switch config.OSType {
 	case config.DistroEL:
 		return []string{
-			fmt.Sprintf("postgresql%d-devel", ext.PostgresBetaMajorVersion),
-			fmt.Sprintf("postgresql%d-server", ext.PostgresBetaMajorVersion),
+			fmt.Sprintf("postgresql%d-devel", pgver.BetaMajor),
+			fmt.Sprintf("postgresql%d-server", pgver.BetaMajor),
 		}
 	case config.DistroDEB:
 		return []string{
-			fmt.Sprintf("postgresql-%d", ext.PostgresBetaMajorVersion),
-			fmt.Sprintf("postgresql-server-dev-%d", ext.PostgresBetaMajorVersion),
+			fmt.Sprintf("postgresql-%d", pgver.BetaMajor),
+			fmt.Sprintf("postgresql-server-dev-%d", pgver.BetaMajor),
 		}
 	default:
 		return nil
@@ -104,7 +90,7 @@ func buildToolInstallCommand(mode string, includeBeta bool) ([]string, error) {
 		tools = filteredTools
 	}
 
-	pkgMgr := ext.PackageManagerCmd()
+	pkgMgr := config.PackageManagerCmd()
 	switch config.OSType {
 	case config.DistroEL, config.DistroDEB:
 		if pkgMgr == "" {

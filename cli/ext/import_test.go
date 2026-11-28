@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"pig/internal/config"
+	"pig/internal/utils"
 	"reflect"
 	"strings"
 	"testing"
@@ -71,8 +72,8 @@ func TestRunCommandInDirDoesNotChangeProcessWorkingDir(t *testing.T) {
 	}
 
 	workDir := t.TempDir()
-	if err := runCommandInDir([]string{"sh", "-c", "touch marker.file"}, workDir); err != nil {
-		t.Fatalf("runCommandInDir failed: %v", err)
+	if err := utils.CommandInDir([]string{"sh", "-c", "touch marker.file"}, workDir); err != nil {
+		t.Fatalf("CommandInDir failed: %v", err)
 	}
 
 	if _, err := os.Stat(filepath.Join(workDir, "marker.file")); err != nil {
@@ -120,7 +121,7 @@ func TestSudoCommandInDirNonInteractive(t *testing.T) {
 			_, _ = in.WriteString("sentinel\n")
 			_, _ = in.Seek(0, 0)
 			os.Stdin = in
-			if err := sudoCommandInDir([]string{"sh", "-c", `pwd -P > cwd; if read -r line; then printf '%s' "$line" > input; else : > input; fi`}, dir); err != nil {
+			if err := utils.SudoCommandInDir([]string{"sh", "-c", `pwd -P > cwd; if read -r line; then printf '%s' "$line" > input; else : > input; fi`}, dir); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := os.ReadFile(filepath.Join(dir, "input"))

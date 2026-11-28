@@ -215,7 +215,7 @@ func resolveCacheRepos(absBase string, repos []string) ([]string, error) {
 		return nil, fmt.Errorf("offline package must include the pigsty repository")
 	}
 	marker := filepath.Join(absBase, "pigsty", "repo_complete")
-	if !regularFileAt(marker) {
+	if !utils.IsRegularFileNoFollow(marker) {
 		return nil, fmt.Errorf("pigsty repository is missing a regular repo_complete marker: %s", marker)
 	}
 	return included, nil
@@ -266,11 +266,8 @@ func printFinalPackageInfo(pkgPath string) error {
 	logrus.Infof("offline package md5  : %s", checksum)
 
 	osarch := config.OSArch
-	switch config.OSArch {
-	case "amd64":
-		osarch = "x86_64"
-	case "arm64":
-		osarch = "aarch64"
+	if rpmArch, ok := config.RPMArch(config.OSArch); ok {
+		osarch = rpmArch
 	}
 	inferName := fmt.Sprintf("pigsty-pkg-v%s.%s.%s.tgz", config.PigstyVersion, config.OSCode, osarch)
 	logrus.Infof("offline package arch : %s", osarch)
@@ -513,17 +510,9 @@ func CacheWithResult(dirPath, pkgPath string, repos []string) *output.Result {
 	startTime := time.Now()
 	dirPath, pkgPath, repos = cacheDefaults(dirPath, pkgPath, repos)
 
-	// Build OS environment info
-	osEnv := &OSEnvironment{
-		Code:  config.OSCode,
-		Arch:  config.OSArch,
-		Type:  config.OSType,
-		Major: config.OSMajor,
-	}
-
 	// Prepare data structure
 	data := &RepoCacheData{
-		OSEnv:          osEnv,
+		OSEnv:          currentOSEnv(),
 		SourceDir:      dirPath,
 		TargetPkg:      pkgPath,
 		RequestedRepos: append([]string(nil), repos...),

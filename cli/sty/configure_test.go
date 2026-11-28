@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"pig/cli/ext"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/inventory"
 	"regexp"
 	"slices"
@@ -25,27 +25,27 @@ func mutateTemplate(content string, opts mutationOptions) (string, []string, []s
 }
 
 func betaPGMajorString() string {
-	return fmt.Sprintf("%d", ext.PostgresBetaMajorVersion)
+	return fmt.Sprintf("%d", pgver.BetaMajor)
 }
 
 func betaPGMode() string {
-	return fmt.Sprintf("pg%d", ext.PostgresBetaMajorVersion)
+	return fmt.Sprintf("pg%d", pgver.BetaMajor)
 }
 
 func betaPGMainPackage() string {
-	return fmt.Sprintf("pg%d-main", ext.PostgresBetaMajorVersion)
+	return fmt.Sprintf("pg%d-main", pgver.BetaMajor)
 }
 
 func betaPGVersionLine() string {
-	return fmt.Sprintf("pg_version: %d", ext.PostgresBetaMajorVersion)
+	return fmt.Sprintf("pg_version: %d", pgver.BetaMajor)
 }
 
 func withSimulatedBetaPG(t *testing.T, betaMajor int) {
 	t.Helper()
-	oldBeta := ext.PostgresBetaMajorVersion
-	ext.PostgresBetaMajorVersion = betaMajor
+	oldBeta := pgver.BetaMajor
+	pgver.BetaMajor = betaMajor
 	t.Cleanup(func() {
-		ext.PostgresBetaMajorVersion = oldBeta
+		pgver.BetaMajor = oldBeta
 	})
 }
 
@@ -359,13 +359,13 @@ func TestMutateTemplateBetaPGEnablesBetaRepoModule(t *testing.T) {
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
 		Mode:      "meta",
-		PGVersion: ext.PostgresBetaMajorVersion,
+		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatalf("mutateTemplate error: %v", err)
 	}
 	if !strings.Contains(got, "node_repo_modules: 'node,infra,pgsql,beta'") {
-		t.Fatalf("expected beta repo module for PG%d, got:\n%s", ext.PostgresBetaMajorVersion, got)
+		t.Fatalf("expected beta repo module for PG%d, got:\n%s", pgver.BetaMajor, got)
 	}
 	if !strings.Contains(got, betaPGVersionLine()) || !strings.Contains(got, betaPGMainPackage()) {
 		t.Fatalf("expected beta pg version and package alias replacement, got:\n%s", got)
@@ -385,10 +385,10 @@ func TestMutateTemplateBetaPGRepoModuleIdempotent(t *testing.T) {
     repo_modules: node,infra,pgsql
     pg_version: %d
     pg_packages: [ %s ]
-`, ext.PostgresBetaMajorVersion, betaPGMainPackage())
+`, pgver.BetaMajor, betaPGMainPackage())
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
 		Mode:      betaPGMode(),
-		PGVersion: ext.PostgresBetaMajorVersion,
+		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatalf("mutateTemplate error: %v", err)
@@ -420,7 +420,7 @@ func TestMutateTemplateBetaPGRepoModuleOrderVariants(t *testing.T) {
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
 		Mode:      "supabase",
-		PGVersion: ext.PostgresBetaMajorVersion,
+		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatalf("mutateTemplate error: %v", err)
@@ -451,7 +451,7 @@ func TestMutateTemplateBetaPGRepoModuleMissingWarns(t *testing.T) {
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
 		Mode:      "rich",
-		PGVersion: ext.PostgresBetaMajorVersion,
+		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatalf("mutateTemplate error: %v", err)
@@ -478,7 +478,7 @@ func TestMutateTemplateBetaPGRepoModuleIgnoresComments(t *testing.T) {
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
 		Mode:      "meta",
-		PGVersion: ext.PostgresBetaMajorVersion,
+		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatalf("mutateTemplate error: %v", err)
@@ -504,7 +504,7 @@ func TestMutateTemplateBetaPGSkipsPinnedKernelModes(t *testing.T) {
 	for _, mode := range []string{"mssql", "polar", "fork/mssql", "fork/polar"} {
 		got, _, warnings, err := mutateTemplate(content, mutationOptions{
 			Mode:      mode,
-			PGVersion: ext.PostgresBetaMajorVersion,
+			PGVersion: pgver.BetaMajor,
 		})
 		if err != nil {
 			t.Fatalf("mutateTemplate error for %s: %v", mode, err)
@@ -528,7 +528,7 @@ func TestMutateTemplatePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 		locked int
 	}{
 		{mode: "pg19", locked: 19},
-		{mode: betaPGMode(), locked: ext.PostgresBetaMajorVersion},
+		{mode: betaPGMode(), locked: pgver.BetaMajor},
 		{mode: "pg21", locked: 21},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
@@ -565,9 +565,9 @@ func TestMutateTemplateBetaSkippedOnceMajorIsStable(t *testing.T) {
 	withSimulatedBetaPG(t, 20)
 	// GA tripwire: once the current beta enters the stable active window, it
 	// must no longer inject the beta repo module.
-	oldActive := ext.PostgresActiveMajorVersions
-	ext.PostgresActiveMajorVersions = []int{ext.PostgresBetaMajorVersion, 19, 18, 17, 16}
-	defer func() { ext.PostgresActiveMajorVersions = oldActive }()
+	oldActive := pgver.ActiveMajors
+	pgver.ActiveMajors = []int{pgver.BetaMajor, 19, 18, 17, 16}
+	defer func() { pgver.ActiveMajors = oldActive }()
 
 	content := `all:
   vars:
@@ -576,7 +576,7 @@ func TestMutateTemplateBetaSkippedOnceMajorIsStable(t *testing.T) {
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
 		Mode:      "meta",
-		PGVersion: ext.PostgresBetaMajorVersion,
+		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatalf("mutateTemplate error: %v", err)
@@ -585,7 +585,7 @@ func TestMutateTemplateBetaSkippedOnceMajorIsStable(t *testing.T) {
 		t.Fatalf("beta module must not be injected for stable major, got:\n%s", got)
 	}
 	if !strings.Contains(got, betaPGVersionLine()) {
-		t.Fatalf("expected pg_version updated to beta PG%d, got:\n%s", ext.PostgresBetaMajorVersion, got)
+		t.Fatalf("expected pg_version updated to beta PG%d, got:\n%s", pgver.BetaMajor, got)
 	}
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
@@ -601,7 +601,7 @@ func TestMutateTemplateFixedPGMajorUsesEffectiveVersion(t *testing.T) {
     pg_packages: [ pg18-main ]
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
-		Mode: "pg18", PGVersion: ext.PostgresBetaMajorVersion,
+		Mode: "pg18", PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1577,7 +1577,7 @@ func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
     node_repo_modules: node,infra,pgsql,beta
     pg_version: %d
     pg_packages: [ %s ]
-`, ext.PostgresBetaMajorVersion, betaPGMainPackage())
+`, pgver.BetaMajor, betaPGMainPackage())
 	if err := os.WriteFile(filepath.Join(confDir, betaPGMode()+".yml"), []byte(template), 0644); err != nil {
 		t.Fatalf("write template: %v", err)
 	}
@@ -1607,7 +1607,7 @@ func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 	if data.PGVersion != "16" {
 		t.Fatalf("expected reported pg_version to preserve requested flag, got %q", data.PGVersion)
 	}
-	if data.EffectivePGVersion != strconv.Itoa(ext.PostgresBetaMajorVersion) {
+	if data.EffectivePGVersion != strconv.Itoa(pgver.BetaMajor) {
 		t.Fatalf("effective pg_version = %q", data.EffectivePGVersion)
 	}
 	if len(data.Warnings) != 1 || !strings.Contains(data.Warnings[0], "ignored") {

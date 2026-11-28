@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"pig/cli/get"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -114,19 +116,16 @@ func (m *Manager) LoadData(data []byte) error {
 	}
 
 	// Filter available repos and build maps
-	m.Data = make([]*Repository, 0)
+	m.Data = make([]*Repository, 0, len(tmpData))
 	m.List = make([]*Repository, 0)
 	m.Map = make(map[string]*Repository)
 	m.Module = make(map[string][]string)
-	for i := range tmpData {
-		repoPointer := &tmpData[i]
-		repoPointer.Distro = repoPointer.InferOS()
-		m.Data = append(m.Data, repoPointer)
-	}
 
 	isLinuxDistro := m.OsType == config.DistroEL || m.OsType == config.DistroDEB
-	for _, repo := range m.Data {
+	for i := range tmpData {
+		repo := &tmpData[i]
 		repo.Distro = repo.InferOS()
+		m.Data = append(m.Data, repo)
 		m.applyRepositoryDefaults(repo)
 
 		// It's user's responsibility to ensure the repo name is unique for all the combinations of os, arch
@@ -213,7 +212,12 @@ func (m *Manager) addDefaultModules() {
 	switch m.OsType {
 	case config.DistroEL:
 		m.Module["pigsty"] = m.availableRepos("pigsty-infra", "pigsty-pgsql")
-		m.Module["pgdg"] = m.availableRepos("pgdg-common", "pgdg19", "pgdg18", "pgdg17", "pgdg16", "pgdg15")
+		pgdgCandidates := make([]string, 0, len(pgver.ActiveMajors)+1)
+		pgdgCandidates = append(pgdgCandidates, "pgdg-common")
+		for _, v := range pgver.ActiveMajors {
+			pgdgCandidates = append(pgdgCandidates, "pgdg"+strconv.Itoa(v))
+		}
+		m.Module["pgdg"] = m.availableRepos(pgdgCandidates...)
 		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgdg"], m.Module["node"])
 	case config.DistroDEB:
 		m.Module["pigsty"] = m.availableRepos("pigsty-infra", "pigsty-pgsql")

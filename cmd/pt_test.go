@@ -18,7 +18,7 @@ import (
 )
 
 func TestRedactSetArgs(t *testing.T) {
-	got := redactSetArgs([]string{
+	got := patroni.RedactSetArgs([]string{
 		"primary_conninfo=host=db password=secret",
 		"ttl=60",
 		"malformed-secret",
@@ -31,7 +31,7 @@ func TestRedactSetArgs(t *testing.T) {
 		"<redacted>",
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("redactSetArgs() = %#v, want %#v", got, want)
+		t.Fatalf("patroni.RedactSetArgs() = %#v, want %#v", got, want)
 	}
 }
 
@@ -288,7 +288,7 @@ func TestPatroniSetCommandValidationTranslationPlanAndConfirmation(t *testing.T)
 
 func TestPatroniSetRestartHintRequiresExplicitCluster(t *testing.T) {
 	raw := captureStderr(t, func() {
-		printPatroniSetHints([]string{"shared_buffers=4GB"})
+		patroni.PrintSetHints([]string{"shared_buffers=4GB"})
 	})
 	if !strings.Contains(raw, "$ pig pt list") ||
 		!strings.Contains(raw, "pig pt restart CLUSTER --pending") {
@@ -303,7 +303,7 @@ func TestPatroniSetRestartHintRequiresExplicitCluster(t *testing.T) {
 		t.Fatalf("restart hint emitted invalid replayable command: %q", raw)
 	}
 	raw = captureStderr(t, func() {
-		printPatroniSetHints([]string{"work_mem=4MB"})
+		patroni.PrintSetHints([]string{"work_mem=4MB"})
 	})
 	if !strings.Contains(raw, "If the change was applied") {
 		t.Fatalf("non-restart hint claims an unverified change: %q", raw)

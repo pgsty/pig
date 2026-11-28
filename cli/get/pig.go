@@ -54,13 +54,8 @@ func UpdatePig(pigVer, region string) error {
 	var filename, packageURL, downloadTo string
 	switch config.OSType {
 	case config.DistroEL:
-		osarch := config.OSArch
-		switch osarch {
-		case "amd64", "x86_64":
-			osarch = "x86_64"
-		case "arm64", "aarch64":
-			osarch = "aarch64"
-		default:
+		osarch, ok := config.RPMArch(config.OSArch)
+		if !ok {
 			return fmt.Errorf("unsupported arch: %s on %s %s", config.OSArch, config.OSType, config.OSCode)
 		}
 		logrus.Debugf("osarch=%s, pig=%s", osarch, pigVer)
@@ -76,12 +71,12 @@ func UpdatePig(pigVer, region string) error {
 	default:
 		return fmt.Errorf("unsupported platform: %s (%s)", config.OSVendor, config.OSType)
 	}
-	downloadTo = fmt.Sprintf("/tmp/%s", filename)
-
-	logrus.Infof("wipe destination file %s", downloadTo)
-	if err := utils.DelFile(downloadTo); err != nil {
-		return fmt.Errorf("failed to wipe destination file: %v", err)
+	tmpDir, err := os.MkdirTemp("", "pig-update-*")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary download directory: %w", err)
 	}
+	defer os.RemoveAll(tmpDir)
+	downloadTo = filepath.Join(tmpDir, filename)
 
 	logrus.Infof("downloading pig %s package from %s to %s", config.OSType, packageURL, downloadTo)
 	if err := utils.DownloadFile(packageURL, downloadTo); err != nil {
@@ -204,10 +199,10 @@ func fetchLatestPigVersion(latestURL string) (string, error) {
 	return version, nil
 }
 
-var pigSemverRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
+var pigVersionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-(?:a|b|c|alpha|beta|rc)\d+)?$`)
 
 func ValidVersion(version string) bool {
-	return pigSemverRe.MatchString(version)
+	return pigVersionPattern.MatchString(version)
 }
 
 func PrintInstallMethod() {

@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	stycli "pig/cli/sty"
+	grafanacli "pig/cli/grafana"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 
 	"github.com/spf13/cobra"
 )
@@ -73,10 +77,10 @@ func TestStyGrafanaDumpDirectoryOptionMapping(t *testing.T) {
 	config.OutputFormat = config.OUTPUT_TEXT
 	pigstyGrafanaDumpDir = "/tmp/grafana-snapshot"
 
-	var got stycli.GrafanaOptions
-	pigstyGrafanaDumpExec = func(options stycli.GrafanaOptions) *output.Result {
+	var got grafanacli.GrafanaOptions
+	pigstyGrafanaDumpExec = func(options grafanacli.GrafanaOptions) *output.Result {
 		got = options
-		return output.OK("dumped", &stycli.GrafanaActionData{Kind: stycli.GrafanaDumpKind})
+		return output.OK("dumped", &grafanacli.GrafanaActionData{Kind: grafanacli.GrafanaDumpKind})
 	}
 	_ = captureStdout(t, func() {
 		if err := pigstyGrafanaDumpCmd.RunE(pigstyGrafanaDumpCmd, nil); err != nil {
@@ -88,6 +92,49 @@ func TestStyGrafanaDumpDirectoryOptionMapping(t *testing.T) {
 	}
 }
 
+func TestStyGrafanaLoadSourceExitCodes(t *testing.T) {
+	t.Cleanup(saveStyGrafanaState())
+	config.PigstyHome = ""
+	root := filepath.Join(t.TempDir(), "grafana")
+	if err := os.MkdirAll(filepath.Join(root, "folder", "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, content string
+		code, exit          int
+	}{
+		{"syntax error", "dashboard.json", `{"title":!}`, output.CodeStyGrafanaInvalidArgs, 2},
+		{"truncated JSON", "dashboard.json", `{"title":`, output.CodeStyGrafanaConfigInvalid, 8},
+		{"multiple values", "dashboard.json", "{} {}", output.CodeStyGrafanaConfigInvalid, 8},
+		{"non-dashboard below folder", "folder/note", "", output.CodeStyGrafanaConfigInvalid, 8},
+		{"nested dashboard", "folder/nested/dashboard.json", "", output.CodeStyGrafanaConfigInvalid, 8},
+		{"nested corpus", "folder", "", output.CodeStyGrafanaConfigInvalid, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(root, tc.path)
+			if tc.content != "" {
+				if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, format := range []string{config.OUTPUT_TEXT, config.OUTPUT_JSON} {
+				config.OutputFormat = format
+				var err error
+				raw := captureStdout(t, func() { err = pigstyGrafanaLoadCmd.RunE(pigstyGrafanaLoadCmd, []string{path}) })
+				if got := utils.ExitCode(err); got != tc.exit {
+					t.Fatalf("%s exit = %d, want %d: %v", format, got, tc.exit, err)
+				}
+				if format == config.OUTPUT_JSON {
+					var result output.Result
+					if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Success || result.Code != tc.code {
+						t.Fatalf("unexpected JSON result: %q, err=%v", raw, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestStyGrafanaListUsesConnectionOptions(t *testing.T) {
 	restore := saveStyGrafanaState()
 	defer restore()
@@ -96,10 +143,10 @@ func TestStyGrafanaListUsesConnectionOptions(t *testing.T) {
 	config.PigstyConfig = "/etc/pigsty.yml"
 	pigstyGrafanaEndpoint = "https://grafana.example/ui"
 
-	var got stycli.GrafanaOptions
-	pigstyGrafanaListExec = func(options stycli.GrafanaOptions) *output.Result {
+	var got grafanacli.GrafanaOptions
+	pigstyGrafanaListExec = func(options grafanacli.GrafanaOptions) *output.Result {
 		got = options
-		return output.OK("listed", &stycli.GrafanaListData{Kind: stycli.GrafanaListKind, Dashboards: []stycli.GrafanaDashboardListItem{}})
+		return output.OK("listed", &grafanacli.GrafanaListData{Kind: grafanacli.GrafanaListKind, Dashboards: []grafanacli.GrafanaDashboardListItem{}})
 	}
 	_ = captureStdout(t, func() {
 		if err := pigstyGrafanaListCmd.RunE(pigstyGrafanaListCmd, nil); err != nil {
@@ -121,10 +168,10 @@ func TestStyGrafanaOptionMapping(t *testing.T) {
 	pigstyGrafanaUsername = "operator"
 	pigstyGrafanaPassword = "raw-secret"
 
-	var got stycli.GrafanaOptions
-	pigstyGrafanaInitExec = func(options stycli.GrafanaOptions) *output.Result {
+	var got grafanacli.GrafanaOptions
+	pigstyGrafanaInitExec = func(options grafanacli.GrafanaOptions) *output.Result {
 		got = options
-		return output.OK("initialized", &stycli.GrafanaActionData{Kind: stycli.GrafanaInitKind})
+		return output.OK("initialized", &grafanacli.GrafanaActionData{Kind: grafanacli.GrafanaInitKind})
 	}
 	_ = captureStdout(t, func() {
 		if err := pigstyGrafanaInitCmd.RunE(pigstyGrafanaInitCmd, []string{"/srv/grafana/pgsql"}); err != nil {
@@ -152,13 +199,13 @@ func TestStyGrafanaPreferenceArgumentMapping(t *testing.T) {
 	defer restore()
 	config.OutputFormat = config.OUTPUT_TEXT
 	var language, style string
-	pigstyGrafanaLangExec = func(_ stycli.GrafanaOptions, value string) *output.Result {
+	pigstyGrafanaLangExec = func(_ grafanacli.GrafanaOptions, value string) *output.Result {
 		language = value
-		return output.OK("language", &stycli.GrafanaActionData{Kind: stycli.GrafanaLangKind})
+		return output.OK("language", &grafanacli.GrafanaActionData{Kind: grafanacli.GrafanaLangKind})
 	}
-	pigstyGrafanaStyleExec = func(_ stycli.GrafanaOptions, value string) *output.Result {
+	pigstyGrafanaStyleExec = func(_ grafanacli.GrafanaOptions, value string) *output.Result {
 		style = value
-		return output.OK("style", &stycli.GrafanaActionData{Kind: stycli.GrafanaStyleKind})
+		return output.OK("style", &grafanacli.GrafanaActionData{Kind: grafanacli.GrafanaStyleKind})
 	}
 	_ = captureStdout(t, func() {
 		if err := pigstyGrafanaLangCmd.RunE(pigstyGrafanaLangCmd, []string{"zh-cn"}); err != nil {
@@ -177,12 +224,12 @@ func TestStyGrafanaTextConfirmationPinsPlan(t *testing.T) {
 	restore := saveStyGrafanaState()
 	defer restore()
 	config.OutputFormat = config.OUTPUT_TEXT
-	var calls []stycli.GrafanaOptions
-	pigstyGrafanaCleanExec = func(options stycli.GrafanaOptions) *output.Result {
+	var calls []grafanacli.GrafanaOptions
+	pigstyGrafanaCleanExec = func(options grafanacli.GrafanaOptions) *output.Result {
 		calls = append(calls, options)
-		data := &stycli.GrafanaActionData{
-			Kind: stycli.GrafanaCleanKind, PlanDigest: "fixed-plan",
-			Results: []stycli.GrafanaObjectResult{{ObjectKind: "dashboard", UID: "owned", Action: "delete", Status: "planned"}},
+		data := &grafanacli.GrafanaActionData{
+			Kind: grafanacli.GrafanaCleanKind, PlanDigest: "fixed-plan",
+			Results: []grafanacli.GrafanaObjectResult{{ObjectKind: "dashboard", UID: "owned", Action: "delete", Status: "planned"}},
 		}
 		if !options.Yes {
 			return output.Fail(output.CodeStyGrafanaConfirmationRequired, "confirmation required").WithData(data)
@@ -212,11 +259,11 @@ func TestStyGrafanaStructuredConfirmationFailsClosed(t *testing.T) {
 	defer restore()
 	config.OutputFormat = config.OUTPUT_JSON
 	prompts := 0
-	pigstyGrafanaCleanExec = func(options stycli.GrafanaOptions) *output.Result {
+	pigstyGrafanaCleanExec = func(options grafanacli.GrafanaOptions) *output.Result {
 		if options.Yes {
 			t.Fatal("structured output synthesized confirmation")
 		}
-		return output.Fail(output.CodeStyGrafanaConfirmationRequired, "confirmation required").WithData(&stycli.GrafanaActionData{Kind: stycli.GrafanaCleanKind})
+		return output.Fail(output.CodeStyGrafanaConfirmationRequired, "confirmation required").WithData(&grafanacli.GrafanaActionData{Kind: grafanacli.GrafanaCleanKind})
 	}
 	highRiskTextConfirm = func(string, string) error {
 		prompts++
@@ -227,7 +274,7 @@ func TestStyGrafanaStructuredConfirmationFailsClosed(t *testing.T) {
 			t.Fatal("structured clean without --yes succeeded")
 		}
 	})
-	if prompts != 0 || !strings.Contains(raw, `"kind":"`+stycli.GrafanaCleanKind+`"`) || strings.Contains(raw, `"next_actions"`) {
+	if prompts != 0 || !strings.Contains(raw, `"kind":"`+grafanacli.GrafanaCleanKind+`"`) || strings.Contains(raw, `"next_actions"`) {
 		t.Fatalf("prompts=%d output=%q", prompts, raw)
 	}
 }

@@ -4,17 +4,17 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"pig/internal/pgver"
+	"pig/inventory"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	"pig/cli/ext"
-	"pig/inventory"
 )
 
 type mutationOptions struct {
 	Mode             string
+	TemplateDoc      *inventory.Document
 	PrimaryIP        string
 	PrimaryIPs       []string
 	Domain           string
@@ -35,11 +35,7 @@ type templateMutationResult struct {
 	DiscardedIPs       []string
 }
 
-var (
-	configurePlaceholderIP = regexp.MustCompile(`\b10\.10\.10\.[0-9]{1,3}\b`)
-	pgMajorTemplateMode    = regexp.MustCompile(`^pg[0-9]+$`)
-	passwordAlphabet       = []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
-)
+var configurePlaceholderIP = regexp.MustCompile(`\b10\.10\.10\.[0-9]{1,3}\b`)
 
 type configurePlaceholderResult struct {
 	Content      string
@@ -63,12 +59,19 @@ func validateConfigureIPReplacementPlan(content, mode string, primaryIPs []strin
 	if len(primaryIPs) == 0 || strings.HasPrefix(mode, "build/") {
 		return nil
 	}
-	if len(primaryIPs) > MaxConfigureIPs {
-		primaryIPs = primaryIPs[:MaxConfigureIPs]
-	}
 	doc, err := inventory.Parse(mode+".yml", []byte(content))
 	if err != nil {
 		return fmt.Errorf("failed to parse inventory template: %w", err)
+	}
+	return validateConfigureIPReplacementPlanDoc(doc, mode, primaryIPs)
+}
+
+func validateConfigureIPReplacementPlanDoc(doc *inventory.Document, mode string, primaryIPs []string) error {
+	if len(primaryIPs) == 0 || strings.HasPrefix(mode, "build/") {
+		return nil
+	}
+	if len(primaryIPs) > MaxConfigureIPs {
+		primaryIPs = primaryIPs[:MaxConfigureIPs]
 	}
 
 	consumed := make(map[string]struct{}, len(primaryIPs))
@@ -178,7 +181,11 @@ func isDomainTokenByte(value byte) bool {
 }
 
 func mutateTemplateDocument(content string, opts mutationOptions) (*templateMutationResult, error) {
-	if err := validateConfigureIPReplacementPlan(content, opts.Mode, configureMutationIPs(opts)); err != nil {
+	if opts.TemplateDoc != nil {
+		if err := validateConfigureIPReplacementPlanDoc(opts.TemplateDoc, opts.Mode, configureMutationIPs(opts)); err != nil {
+			return nil, err
+		}
+	} else if err := validateConfigureIPReplacementPlan(content, opts.Mode, configureMutationIPs(opts)); err != nil {
 		return nil, err
 	}
 	placeholderResult := replaceConfigurePlaceholdersDetailed(content, opts)
@@ -301,7 +308,7 @@ func applyTemplatePGVersion(mutation *inventory.Mutation, globals *inventory.Map
 
 	// Beta majors beyond the stable window ship from the PGDG testing repos.
 	// Only all.vars module lists are changed; group/host overrides remain intact.
-	if ext.IsBetaPGMajor(effectiveVersion) {
+	if pgver.IsBeta(effectiveVersion) {
 		enabled, err := enableBetaRepoModules(mutation)
 		if err != nil {
 			return 0, nil, err
@@ -412,6 +419,8 @@ func pgVersionOverrideWarnings(doc *inventory.Document, target int) []string {
 	}
 	return warnings
 }
+
+var pgMajorTemplateMode = regexp.MustCompile(`^pg[0-9]+$`)
 
 func mappingInteger(mapping *inventory.MappingEditor, key string) (int, bool) {
 	value, ok := mapping.Lookup(key)
@@ -607,6 +616,8 @@ func formatInventoryDiagnostics(prefix string, diagnostics []inventory.Diagnosti
 	}
 	return prefix
 }
+
+var passwordAlphabet = []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
 func randomPassword(length int) (string, error) {
 	if length <= 0 {

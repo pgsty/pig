@@ -57,7 +57,7 @@ func RunPsqlMaintenance(cfg *Config, dbname, sql string) error {
 		return err
 	}
 	cmdArgs = append(cmdArgs, "-d", dbname, "-c", sql)
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
@@ -115,13 +115,6 @@ func joinSQLParts(parts ...string) string {
 		segments = append(segments, part)
 	}
 	return strings.Join(segments, " ")
-}
-
-func joinTableRef(schema, table string) string {
-	if schema != "" {
-		return schema + "." + table
-	}
-	return table
 }
 
 func buildMaintSQL(task *maintTask) string {
@@ -187,10 +180,10 @@ func validateMaintOptions(dbname, schema, table string) error {
 	if err := ValidateMaintenanceDatabase(dbname); err != nil {
 		return err
 	}
-	if !ValidateIdentifier(schema) {
+	if !utils.ValidateIdentifier(schema) {
 		return fmt.Errorf("invalid schema name: %s", schema)
 	}
-	if !ValidateIdentifier(table) {
+	if !utils.ValidateIdentifier(table) {
 		return fmt.Errorf("invalid table name: %s", table)
 	}
 	return nil
@@ -200,27 +193,6 @@ func validateMaintOptions(dbname, schema, table string) error {
 // cannot run per-schema inside a PL/pgSQL DO block.
 func ValidateVacuumOptions(schema, table string) error {
 	return validateVacuumTarget("", schema, table)
-}
-
-func validateVacuumTarget(dbname, schema, table string) error {
-	if err := validateMaintOptions(dbname, schema, table); err != nil {
-		return err
-	}
-	if schema != "" && table == "" {
-		return fmt.Errorf("--schema requires --table; for a whole schema, use native vacuumdb --schema")
-	}
-	return nil
-}
-
-func runMaintenance(cfg *Config, dbname string, opts MaintOptions, task maintTask) error {
-	task.schema, task.table = opts.Schema, opts.Table
-	if opts.All {
-		return runMaintAllDatabases(cfg, &task)
-	}
-	if dbname == "" {
-		dbname = "postgres"
-	}
-	return maintRunPsqlMaintenance(cfg, dbname, buildMaintSQL(&task))
 }
 
 // ============================================================================
@@ -282,13 +254,8 @@ func Analyze(cfg *Config, dbname string, opts *MaintOptions) error {
 // Freeze
 // ============================================================================
 
-// FreezeOptions contains options for Freeze command
-type FreezeOptions struct {
-	All     bool
-	Schema  string
-	Table   string
-	Verbose bool
-}
+// FreezeOptions contains options for Freeze command.
+type FreezeOptions = MaintOptions
 
 // Freeze runs VACUUM FREEZE on database
 func Freeze(cfg *Config, dbname string, opts *FreezeOptions) error {
@@ -373,6 +340,34 @@ func Repack(cfg *Config, dbname string, opts *RepackOptions) error {
 		}
 	}
 
-	PrintHint(cmdArgs)
+	utils.PrintHint(cmdArgs)
 	return utils.DBSUCommand(dbsu, cmdArgs)
+}
+
+func joinTableRef(schema, table string) string {
+	if schema != "" {
+		return schema + "." + table
+	}
+	return table
+}
+
+func validateVacuumTarget(dbname, schema, table string) error {
+	if err := validateMaintOptions(dbname, schema, table); err != nil {
+		return err
+	}
+	if schema != "" && table == "" {
+		return fmt.Errorf("--schema requires --table; for a whole schema, use native vacuumdb --schema")
+	}
+	return nil
+}
+
+func runMaintenance(cfg *Config, dbname string, opts MaintOptions, task maintTask) error {
+	task.schema, task.table = opts.Schema, opts.Table
+	if opts.All {
+		return runMaintAllDatabases(cfg, &task)
+	}
+	if dbname == "" {
+		dbname = "postgres"
+	}
+	return maintRunPsqlMaintenance(cfg, dbname, buildMaintSQL(&task))
 }

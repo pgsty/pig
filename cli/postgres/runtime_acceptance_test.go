@@ -147,7 +147,11 @@ func TestRuntimeInitDistinguishesUnknownAndRunning(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			result := InitResult(cfg, &InitOptions{Force: true, Yes: true})
+			opts := &InitOptions{Force: true, Yes: true}
+			if err := InitDB(cfg, opts); err == nil || errors.Is(err, errInitRunning) == invalid {
+				t.Fatalf("unexpected text init error for invalid=%t: %v", invalid, err)
+			}
+			result := InitResult(cfg, opts)
 			if result.Success || result.Code != want {
 				t.Fatalf("unexpected init result: %+v", result)
 			}

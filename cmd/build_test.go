@@ -107,9 +107,9 @@ func TestBuildRepoModulesAddsBeta(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildRepoModules(tt.args, tt.beta)
+			got := build.BuildRepoModules(tt.args, tt.beta)
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("buildRepoModules(%v, %v) = %v, want %v", tt.args, tt.beta, got, tt.want)
+				t.Fatalf("build.BuildRepoModules(%v, %v) = %v, want %v", tt.args, tt.beta, got, tt.want)
 			}
 		})
 	}

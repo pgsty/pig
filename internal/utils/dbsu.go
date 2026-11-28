@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -97,13 +98,26 @@ func DBSUCommand(dbsu string, args []string) error {
 	return runDBSUCommand(dbsu, args, false)
 }
 
-// DBSUCommandQuiet detaches stdin, stdout and stderr and preserves the process error.
-func DBSUCommandQuiet(dbsu string, args []string) error {
+// DBSUCommandTo directs both child streams to a scoped writer. A nil writer
+// preserves the standalone command's terminal and stdout/stderr routing.
+func DBSUCommandTo(dbsu string, args []string, w io.Writer) error {
+	if w == nil {
+		return DBSUCommand(dbsu, args)
+	}
 	cmd, err := BuildDBSUCommand(dbsu, args)
 	if err != nil {
 		return err
 	}
-	return cmd.Run()
+	configureCmdIO(cmd)
+	// A shared writer gives os/exec a single pipe. In particular, callers can
+	// supply an ordinary buffer without concurrent writes from two goroutines.
+	tail := NewTailBuffer(dbsuDiagnosticLimit)
+	stream := io.MultiWriter(w, tail)
+	cmd.Stdout, cmd.Stderr = stream, stream
+	if err := cmd.Run(); err != nil {
+		return dbsuCommandError(DBSUCommandResult{Stderr: tail.String()}, err)
+	}
+	return nil
 }
 
 // DBSUCommandPreserveStdout executes a command as DBSU while keeping stdout
@@ -143,10 +157,16 @@ func BuildDBSUCommand(dbsu string, args []string) (*exec.Cmd, error) {
 	return buildDBSUCmd(dbsu, args), nil
 }
 
+// IsNonInteractive reports whether prompts and interactive terminal stdin
+// must be suppressed (either PIG_NON_INTERACTIVE is set or output is structured).
+func IsNonInteractive() bool {
+	return os.Getenv("PIG_NON_INTERACTIVE") != "" || config.IsStructuredOutput()
+}
+
 func runDBSUCommand(dbsu string, args []string, preserveStdout bool) error {
 	stdout, stderr := commandWriters(config.IsStructuredOutput(), preserveStdout)
 	var stdin io.Reader
-	if preserveStdout || (os.Getenv("PIG_NON_INTERACTIVE") == "" && !config.IsStructuredOutput()) {
+	if preserveStdout || !IsNonInteractive() {
 		stdin = os.Stdin
 	}
 	result, err := executeDBSUCommand(dbsu, args, stdin, stdout, stderr)
@@ -303,7 +323,7 @@ func buildDBSUCmd(dbsu string, args []string) *exec.Cmd {
 	}
 
 	sudoArgs := []string{"-H", "-u", dbsu, "--"}
-	if os.Getenv("PIG_NON_INTERACTIVE") != "" || config.IsStructuredOutput() {
+	if IsNonInteractive() {
 		sudoArgs = []string{"-n", "-H", "-u", dbsu, "--"}
 	}
 	sudoArgs = append(sudoArgs, args...)
@@ -311,14 +331,14 @@ func buildDBSUCmd(dbsu string, args []string) *exec.Cmd {
 	return exec.Command("sudo", sudoArgs...)
 }
 
-var shellSafeWord = regexp.MustCompile(`^[a-zA-Z0-9@%+=:,./_-]+$`)
+var shellSafeArgRegex = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
 
-// ShellQuote renders one argument for a POSIX shell command.
-func ShellQuote(arg string) string {
-	if shellSafeWord.MatchString(arg) {
+// ShellQuoteArg renders one argument shell-safe using POSIX single-quote escaping.
+func ShellQuoteArg(arg string) string {
+	if shellSafeArgRegex.MatchString(arg) {
 		return arg
 	}
-	return "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
 // ShellQuoteArgs joins args into a shell-safe command string.
@@ -326,7 +346,110 @@ func ShellQuote(arg string) string {
 func ShellQuoteArgs(args []string) string {
 	quoted := make([]string, len(args))
 	for i, arg := range args {
-		quoted[i] = ShellQuote(arg)
+		quoted[i] = ShellQuoteArg(arg)
 	}
 	return strings.Join(quoted, " ")
+}
+
+// ResolvePathAsDBSU resolves a filesystem path canonically as dbsu via readlink -f --.
+func ResolvePathAsDBSU(dbsu, path string) (string, error) {
+	out, err := DBSUCommandStdout(dbsu, []string{"readlink", "-f", "--", path})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// SamePathAsDBSU reports whether left and right resolve to the same path as dbsu.
+func SamePathAsDBSU(dbsu, left, right string) (bool, error) {
+	if left == "" || right == "" {
+		return false, nil
+	}
+	if filepath.Clean(left) == filepath.Clean(right) {
+		return true, nil
+	}
+	leftResolved, leftErr := ResolvePathAsDBSU(dbsu, left)
+	rightResolved, rightErr := ResolvePathAsDBSU(dbsu, right)
+	if leftErr != nil || rightErr != nil || leftResolved == "" || rightResolved == "" {
+		if leftErr != nil {
+			return false, leftErr
+		}
+		if rightErr != nil {
+			return false, rightErr
+		}
+		return false, fmt.Errorf("failed to resolve paths %q and %q", left, right)
+	}
+	return filepath.Clean(leftResolved) == filepath.Clean(rightResolved), nil
+}
+
+// IsDirEmptyAsDBSU reports whether dir contains no entries as dbsu.
+// It switches cwd to / before exec'ing find so GNU find does not fail when
+// the caller's working directory is unreadable by dbsu.
+func IsDirEmptyAsDBSU(dbsu, dir string) (bool, error) {
+	out, err := DBSUCommandStdout(dbsu, []string{
+		"sh", "-c", `cd / && exec find "$1" -mindepth 1 -maxdepth 1 -print -quit`, "sh", dir,
+	})
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "", nil
+}
+
+// IsPermissionError reports whether err or captured subprocess output indicates
+// a filesystem, sudo, or privilege-escalation permission failure.
+func IsPermissionError(err error, output string) bool {
+	if err != nil && errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	var errMsg string
+	if err != nil {
+		errMsg = strings.ToLower(err.Error())
+		if strings.Contains(errMsg, "sudo") {
+			return true
+		}
+	}
+	msg := strings.ToLower(strings.TrimSpace(output + " " + errMsg))
+	if msg == "" {
+		return false
+	}
+	return strings.Contains(msg, "permission denied") ||
+		strings.Contains(msg, "operation not permitted") ||
+		strings.Contains(msg, "not permitted") ||
+		strings.Contains(msg, "not allowed") ||
+		strings.Contains(msg, "not in the sudoers") ||
+		strings.Contains(msg, "a password is required") ||
+		strings.Contains(msg, "no tty present") ||
+		strings.Contains(msg, "a terminal is required") ||
+		strings.Contains(msg, "authentication failure") ||
+		strings.Contains(msg, "authentication is required") ||
+		strings.Contains(msg, "sudo:")
+}
+
+// CombineCommandError merges captured subprocess output and error message
+// without duplicating output already embedded in err.Error().
+func CombineCommandError(output string, err error) string {
+	outMsg := strings.TrimSpace(output)
+	if err == nil {
+		return outMsg
+	}
+	errMsg := strings.TrimSpace(err.Error())
+	if outMsg == "" {
+		return errMsg
+	}
+	if errMsg == "" {
+		return outMsg
+	}
+	if strings.Contains(errMsg, outMsg) {
+		return errMsg
+	}
+	return outMsg + "\n" + errMsg
+}
+
+// DBSUCommandQuiet detaches stdin, stdout and stderr and preserves the process error.
+func DBSUCommandQuiet(dbsu string, args []string) error {
+	cmd, err := BuildDBSUCommand(dbsu, args)
+	if err != nil {
+		return err
+	}
+	return cmd.Run()
 }

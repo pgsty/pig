@@ -6,7 +6,7 @@ pig context command - collects environment context snapshot for AI agents.
 package context
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -23,6 +23,7 @@ import (
 	"pig/cli/postgres"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 
 	"github.com/sirupsen/logrus"
@@ -265,20 +266,6 @@ func (h *HostInfo) text() string {
 		sb.WriteString(fmt.Sprintf("  OS: %s  Kernel: %s\n", h.OS, h.Kernel))
 	}
 	return sb.String()
-}
-
-func writeStatusHeader(sb *strings.Builder, name string, available, active bool, activeText, inactiveText, inactiveColor string) bool {
-	sb.WriteString("\n")
-	if !available {
-		fmt.Fprintf(sb, "%s: %s Not Available\n", name, colorizeStatus("○", colorGray))
-		return false
-	}
-	icon, text, color := "○", inactiveText, inactiveColor
-	if active {
-		icon, text, color = "●", activeText, utils.ColorGreen
-	}
-	fmt.Fprintf(sb, "%s: %s %s\n", name, colorizeStatus(icon, color), text)
-	return true
 }
 
 // text returns formatted text for PostgresContext
@@ -646,19 +633,9 @@ func calculateVersionNumFromString(version string) int {
 }
 
 func parseVersionParts(version string) (major int, minor int) {
-	version = strings.TrimSpace(version)
-	if version == "" {
+	major, minor, err := pgver.Parse(version)
+	if err != nil {
 		return 0, 0
-	}
-	version = strings.TrimPrefix(strings.ToLower(version), "pg")
-	version = strings.TrimSpace(version)
-	if version == "" {
-		return 0, 0
-	}
-	parts := strings.Split(version, ".")
-	major, _ = strconv.Atoi(strings.TrimSpace(parts[0]))
-	if len(parts) > 1 {
-		minor, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
 	}
 	return major, minor
 }
@@ -878,61 +855,48 @@ func collectPgBackRestContext() *PgBackRestContext {
 
 	ctx.Available = true
 
-	// Try to get info using pgbackrest.InfoResult
-	cfg := &pgbackrest.Config{}
-	opts := &pgbackrest.InfoOptions{}
-	result := pgbackrest.InfoResult(cfg, opts)
-
-	if result == nil {
-		logrus.Debug("pgbackrest info failed or returned nil result")
+	infos, err := pgbackrest.LoadInfo(&pgbackrest.Config{}, "")
+	if err != nil {
+		if errors.Is(err, pgbackrest.ErrConfigNotFound) || errors.Is(err, pgbackrest.ErrStanzaNotFound) {
+			ctx.Configured = false
+			return ctx
+		}
+		// Config exists, even if info command fails
+		logrus.Debugf("pgbackrest info failed: %v", err)
+		ctx.Configured = true
+		return ctx
+	}
+	if len(infos) == 0 {
 		ctx.Configured = false
 		return ctx
 	}
-	if result.Code == output.CodePbConfigNotFound || result.Code == output.CodePbStanzaNotFound {
-		ctx.Configured = false
-		return ctx
+
+	// Use the first stanza for context (pgbackrest info returns an array).
+	info := infos[0]
+	if len(infos) == 1 && info.Status.Code != 0 {
+		lower := strings.ToLower(info.Status.Message)
+		if strings.Contains(lower, "stanza") &&
+			(strings.Contains(lower, "not found") || strings.Contains(lower, "missing") || strings.Contains(lower, "does not exist")) {
+			ctx.Configured = false
+			return ctx
+		}
 	}
 
-	// Config exists, even if info command fails
 	ctx.Configured = true
+	ctx.Stanza = info.Name
+	ctx.BackupCount = len(info.Backup)
 
-	// Extract data from result
-	if result.Data == nil {
-		return ctx
-	}
-
-	// pb info structured output now embeds pgBackRest native JSON into Result.Data.
-	// Parse it back into PgBackRestInfo to extract a minimal context summary.
-	var raw json.RawMessage
-	switch v := result.Data.(type) {
-	case output.EmbeddedJSON:
-		raw = v.Raw
-	case *output.EmbeddedJSON:
-		if v != nil {
-			raw = v.Raw
+	// Find most recent backup by stop timestamp.
+	var latest *pgbackrest.BackupInfo
+	for i := range info.Backup {
+		b := &info.Backup[i]
+		if latest == nil || b.Timestamp.Stop > latest.Timestamp.Stop {
+			latest = b
 		}
 	}
-	if len(raw) > 0 {
-		var infos []pgbackrest.PgBackRestInfo
-		if err := json.Unmarshal(raw, &infos); err == nil && len(infos) > 0 {
-			// Use the first stanza for context (pgbackrest info returns an array).
-			info := infos[0]
-			ctx.Stanza = info.Name
-			ctx.BackupCount = len(info.Backup)
-
-			// Find most recent backup by stop timestamp.
-			var latest *pgbackrest.BackupInfo
-			for i := range info.Backup {
-				b := &info.Backup[i]
-				if latest == nil || b.Timestamp.Stop > latest.Timestamp.Stop {
-					latest = b
-				}
-			}
-			if latest != nil {
-				ctx.LastBackup = latest.Label
-				ctx.LastBackupTime = latest.Timestamp.Stop
-			}
-		}
+	if latest != nil {
+		ctx.LastBackup = latest.Label
+		ctx.LastBackupTime = latest.Timestamp.Stop
 	}
 
 	return ctx
@@ -965,4 +929,18 @@ func collectExtensionsContext() *ExtensionsContext {
 	}
 
 	return ctx
+}
+
+func writeStatusHeader(sb *strings.Builder, name string, available, active bool, activeText, inactiveText, inactiveColor string) bool {
+	sb.WriteString("\n")
+	if !available {
+		fmt.Fprintf(sb, "%s: %s Not Available\n", name, colorizeStatus("○", colorGray))
+		return false
+	}
+	icon, text, color := "○", inactiveText, inactiveColor
+	if active {
+		icon, text, color = "●", activeText, utils.ColorGreen
+	}
+	fmt.Fprintf(sb, "%s: %s %s\n", name, colorizeStatus(icon, color), text)
+	return true
 }

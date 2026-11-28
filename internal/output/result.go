@@ -1,9 +1,31 @@
 package output
 
 import (
+	"errors"
 	"fmt"
+	"pig/internal/config"
 	"strings"
 )
+
+// StatusCoder is implemented by typed domain errors that carry a semantic
+// MMCCNN status code so the command layer can map them uniformly.
+type StatusCoder interface {
+	error
+	StatusCode() int
+}
+
+// StatusCodeOf extracts the semantic MMCCNN status code from err via
+// StatusCoder, or returns fallback when err carries no non-zero status code.
+func StatusCodeOf(err error, fallback int) int {
+	if err == nil {
+		return 0
+	}
+	var coded StatusCoder
+	if errors.As(err, &coded) && coded.StatusCode() != 0 {
+		return coded.StatusCode()
+	}
+	return fallback
+}
 
 // APIVersion is the structured output envelope schema version, embedded in
 // every Result and Plan so programmatic consumers can detect contract changes.
@@ -115,13 +137,13 @@ func (r *Result) Render(format string) ([]byte, error) {
 		return nil, fmt.Errorf("cannot render nil Result")
 	}
 	switch format {
-	case "yaml":
+	case config.OUTPUT_YAML:
 		return r.YAML()
-	case "json":
+	case config.OUTPUT_JSON:
 		return r.JSON()
-	case "json-pretty":
+	case config.OUTPUT_JSON_PRETTY:
 		return r.JSONPretty()
-	case "text":
+	case config.OUTPUT_TEXT:
 		return []byte(r.Text()), nil
 	case "text-color":
 		return []byte(r.ColorText()), nil

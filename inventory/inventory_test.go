@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goccy/go-yaml/lexer"
-	"github.com/goccy/go-yaml/token"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -874,20 +872,198 @@ func TestPigstyConfCorpusCommentIndexComplete(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := 0
-		for _, item := range lexer.Tokenize(string(source)) {
-			if item != nil && item.Type == token.CommentType {
-				want++
-			}
-		}
-		if len(doc.comments) != want {
-			t.Fatalf("%s: indexed comments=%d, lexer comments=%d", file, len(doc.comments), want)
-		}
+		indexedByText := make(map[string]int, len(doc.comments))
 		for _, comment := range doc.comments {
 			if !comment.valid(len(source)) || source[comment.start] != '#' {
 				t.Fatalf("%s: invalid comment span %+v", file, comment)
 			}
+			lineIdx := doc.positionAt(comment.start).Line - 1
+			lineStart := doc.lineStarts[lineIdx]
+			if comment.start > lineStart && source[comment.start-1] != ' ' && source[comment.start-1] != '\t' {
+				t.Fatalf("%s: comment span %+v not preceded by whitespace", file, comment)
+			}
+			if comment.end < len(source) && source[comment.end] != '\n' && source[comment.end] != '\r' {
+				t.Fatalf("%s: comment span %+v does not end at line boundary", file, comment)
+			}
+			indexedByText[string(source[comment.start:comment.end])]++
 		}
+		// Every comment attached by yaml.v4's parser must appear in doc.comments.
+		var rawDoc yaml.Node
+		if err := yaml.Unmarshal(source, &rawDoc); err != nil {
+			t.Fatal(err)
+		}
+		var checkYAMLComments func(*yaml.Node)
+		checkYAMLComments = func(n *yaml.Node) {
+			if n == nil {
+				return
+			}
+			for _, block := range []string{n.HeadComment, n.LineComment, n.FootComment} {
+				for _, line := range strings.Split(block, "\n") {
+					trimmed := strings.TrimSpace(line)
+					if strings.HasPrefix(trimmed, "#") && indexedByText[trimmed] == 0 {
+						t.Fatalf("%s: yaml.v4 comment %q missing from doc.comments", file, trimmed)
+					}
+				}
+			}
+			for _, child := range n.Content {
+				checkYAMLComments(child)
+			}
+		}
+		checkYAMLComments(&rawDoc)
+	}
+}
+
+func TestCommentIndexEdgeCases(t *testing.T) {
+	source := []byte(strings.Join([]string{
+		"# leading comment",
+		"--- # doc header comment",
+		"all:",
+		"  vars:",
+		`    "key # quoted": "val \" # quoted \\" # after double quote`,
+		`    single: 'line1 '' # still single`,
+		`      # still single' # after single quote`,
+		`    url: https://example.com/#frag # after url`,
+		`    anchored: &anc "a # b" # after anchor`,
+		`    tagged: !!str 'c # d' # after tag`,
+		`    block: |- # block header comment`,
+		`      # body comment-like line`,
+		`      echo "hello # world"`,
+		`    indented: | # auto-indent block header`,
+		`        # body line at indent 8`,
+		`      # comment between key and body indent`,
+		`    flow_map: {a: "x # y", # flow map comment`,
+		`      b: 1} # after flow map`,
+		`    flow_seq: [1, # flow seq comment`,
+		`      'z # w'] # after flow seq`,
+		`    empty_comment: 1 #`,
+		`... # trailing doc comment`,
+		`# eof comment without newline`,
+	}, "\r\n"))
+
+	doc, err := Parse("edge-comments.yml", source)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	want := []string{
+		"# leading comment",
+		"# doc header comment",
+		"# after double quote",
+		"# after single quote",
+		"# after url",
+		"# after anchor",
+		"# after tag",
+		"# block header comment",
+		"# auto-indent block header",
+		"# comment between key and body indent",
+		"# flow map comment",
+		"# after flow map",
+		"# flow seq comment",
+		"# after flow seq",
+		"#",
+		"# trailing doc comment",
+		"# eof comment without newline",
+	}
+	var got []string
+	for _, span := range doc.comments {
+		got = append(got, string(doc.source[span.start:span.end]))
+	}
+	if len(got) != len(want) {
+		t.Fatalf("indexed %d comments:\n got=%q\nwant=%q", len(got), got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("comment[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestStyledScalarPropertiesPreserveCommentEdits(t *testing.T) {
+	for _, tc := range []struct{ name, header, body string }{
+		{"literal", "&a\n      |-", "      first\n      # example: value"},
+		{"folded", "!!str # property\n      >2-", "      first\n      # example: value"},
+		{"single quoted", "&a # property\n      'first", "      # example: value' # trailing"},
+		{"double quoted", "!!str # property\n      &a # property\n      \"first", "      # example: value\" # trailing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "all:\n  vars:\n    note: " + tc.header + "\n" + tc.body + "\n    # enabled: true\n"
+			source = strings.ReplaceAll(source, "\n", "\r\n")
+			doc, err := Parse("test.yml", []byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc.CommentedKeyCount("example") != 0 || doc.CommentedKeyCount("enabled") != 1 {
+				t.Fatal("block or quoted body was indexed as a comment")
+			}
+			note, ok := doc.Lookup(Keys("all", "vars", "note"))
+			wantRaw, _, quoted := strings.Cut(tc.header+"\n"+tc.body, " # trailing")
+			if !quoted {
+				wantRaw += "\n"
+			}
+			if !ok || note.Scalar == nil || note.Scalar.Raw != strings.ReplaceAll(wantRaw, "\n", "\r\n") {
+				t.Fatalf("incorrect scalar source range: %+v", note)
+			}
+			editor := doc.Edit()
+			if _, err := editor.UncommentKey("example"); err != nil {
+				t.Fatal(err)
+			}
+			if count, err := editor.ReplaceAll("example", "changed", WithLiteralTargets(LiteralComments)); err != nil || count != 0 {
+				t.Fatalf("comment-only replacement: count=%d err=%v", count, err)
+			}
+			if _, err := editor.UncommentKey("enabled"); err != nil {
+				t.Fatal(err)
+			}
+			if count, err := editor.ReplaceAll("property", "changed", WithLiteralTargets(LiteralScalars)); count != 0 || err != nil {
+				t.Fatalf("scalar-only edit reached a property comment: count=%d err=%v", count, err)
+			}
+			count, err := editor.ReplaceAll("property", "annotation")
+			if err != nil || count != strings.Count(tc.header, "property") {
+				t.Fatalf("property comment was not editable: count=%d err=%v", count, err)
+			}
+			next, _, err := editor.Commit()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.ReplaceAll(strings.Replace(source, "# enabled:", "enabled:", 1), "# property", "# annotation")
+			if string(next.Bytes()) != want {
+				t.Fatalf("candidate differs outside requested edit: %q", next.Bytes())
+			}
+		})
+	}
+}
+
+func TestDeleteBlockScalarPreservesFollowingEntry(t *testing.T) {
+	const prefix = "all:\n  vars:\n"
+	const suffix = "    # keep comment\n    neighbor: true\n"
+	for _, entry := range []string{
+		"    note: !!str # header\n      |2-\n      text\n      # in scalar\n",
+		"    ? note\n    : >2-\n      text\n      # in scalar\n",
+	} {
+		doc, err := Parse("inventory.yml", []byte(prefix+entry+suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		editor := doc.Edit()
+		if err := editor.Delete(Keys("all", "vars", "note")); err != nil {
+			t.Fatal(err)
+		}
+		next, _, err := editor.Commit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(next.Bytes()); got != prefix+suffix {
+			t.Fatalf("adjacent entry changed: %q", got)
+		}
+	}
+}
+
+func TestEmptyBlockScalarLeavesDedentedCommentEditable(t *testing.T) {
+	const source = "all:\n  vars:\n    note: |\n        \n      # outside: true\n    neighbor: true\n"
+	doc, err := Parse("inventory.yml", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.CommentedKeyCount("outside") != 1 {
+		t.Fatal("dedented comment after an empty scalar is missing")
 	}
 }
 

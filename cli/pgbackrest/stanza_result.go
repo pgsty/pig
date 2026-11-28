@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 // PbStanzaResultData contains stanza operation result in a simplified, agent-friendly format.
@@ -21,33 +22,6 @@ type PbStanzaResultData struct {
 	NoOnline  bool   `json:"no_online,omitempty" yaml:"no_online,omitempty"` // Offline mode (create/upgrade only)
 	Force     bool   `json:"force,omitempty" yaml:"force,omitempty"`         // Force flag (create/delete only)
 	Deleted   bool   `json:"deleted,omitempty" yaml:"deleted,omitempty"`     // Whether stanza was deleted (delete only)
-}
-
-func runStanzaResult(cfg *Config, data PbStanzaResultData, args []string, failCode int, success string) *output.Result {
-	effCfg, err := GetEffectiveConfig(cfg)
-	if err != nil {
-		return pbConfigErrorResult(err, failCode, "Failed to get pgBackRest configuration")
-	}
-	action := data.Operation
-	command := "stanza-" + action
-	out, err := RunPgBackRestOutput(effCfg, command, args)
-	if err != nil {
-		message := combineCommandError(out, err)
-		switch {
-		case action == "create" && !data.Force && isStanzaExistsMessage(message):
-			return output.Fail(output.CodePbStanzaExists, "Stanza already exists").WithDetail("Use --force to recreate the stanza")
-		case action == "upgrade" && isStanzaNotFoundMessage(message):
-			return output.Fail(output.CodePbStanzaNotFound, "Stanza does not exist").WithDetail("Create stanza first with: pig pb create")
-		case action == "delete" && isStanzaNotFoundMessage(message):
-			return output.Fail(output.CodePbStanzaNotFound, "Stanza does not exist").WithDetail("Cannot delete non-existent stanza")
-		case containsAny(message, "permission denied", "Permission denied"):
-			return output.Fail(output.CodePbPermissionDenied, "Permission denied during stanza "+action).WithDetail(commandFailure(command, err).Error())
-		default:
-			return output.Fail(failCode, "Stanza "+action+" failed").WithDetail(commandFailure(command, err).Error())
-		}
-	}
-	data.Stanza = effCfg.Stanza
-	return output.OK(success, &data)
 }
 
 func CreateResult(cfg *Config, opts *CreateOptions) *output.Result {
@@ -109,4 +83,31 @@ func AmbiguousStanzaResult(cfg *Config, stanzas []string, err error) *output.Res
 func isStanzaExistsMessage(message string) bool {
 	lower := strings.ToLower(message)
 	return strings.Contains(lower, "stanza") && strings.Contains(lower, "exists") && !isStanzaNotFoundMessage(lower)
+}
+
+func runStanzaResult(cfg *Config, data PbStanzaResultData, args []string, failCode int, success string) *output.Result {
+	effCfg, err := GetEffectiveConfig(cfg)
+	if err != nil {
+		return pbConfigErrorResult(err, failCode, "Failed to get pgBackRest configuration")
+	}
+	action := data.Operation
+	command := "stanza-" + action
+	out, err := RunPgBackRestOutput(effCfg, command, args)
+	if err != nil {
+		message := utils.CombineCommandError(out, err)
+		switch {
+		case action == "create" && !data.Force && isStanzaExistsMessage(message):
+			return output.Fail(output.CodePbStanzaExists, "Stanza already exists").WithDetail("Use --force to recreate the stanza")
+		case action == "upgrade" && isStanzaNotFoundMessage(message):
+			return output.Fail(output.CodePbStanzaNotFound, "Stanza does not exist").WithDetail("Create stanza first with: pig pb create")
+		case action == "delete" && isStanzaNotFoundMessage(message):
+			return output.Fail(output.CodePbStanzaNotFound, "Stanza does not exist").WithDetail("Cannot delete non-existent stanza")
+		case containsAny(message, "permission denied", "Permission denied"):
+			return output.Fail(output.CodePbPermissionDenied, "Permission denied during stanza "+action).WithDetail(commandFailure(command, err).Error())
+		default:
+			return output.Fail(failCode, "Stanza "+action+" failed").WithDetail(commandFailure(command, err).Error())
+		}
+	}
+	data.Stanza = effCfg.Stanza
+	return output.OK(success, &data)
 }

@@ -2,6 +2,7 @@ package utils
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -21,7 +22,20 @@ const (
 
 // PrintHint prints a command hint to stderr in blue.
 func PrintHint(cmdArgs []string) {
-	fmt.Fprintf(os.Stderr, "%s$ %s%s\n", ColorBlue, strings.Join(cmdArgs, " "), ColorReset)
+	PrintHintTo(os.Stderr, cmdArgs)
+}
+
+// DiagnosticWriter uses the normal console when no scoped output was supplied.
+func DiagnosticWriter(w io.Writer) io.Writer {
+	if w == nil {
+		return os.Stderr
+	}
+	return w
+}
+
+// PrintHintTo writes a command hint to the caller's diagnostic stream.
+func PrintHintTo(w io.Writer, cmdArgs []string) {
+	fmt.Fprintf(DiagnosticWriter(w), "%s$ %s%s\n", ColorBlue, strings.Join(cmdArgs, " "), ColorReset)
 }
 
 // PrintWarn prints a warning message to stderr in yellow.

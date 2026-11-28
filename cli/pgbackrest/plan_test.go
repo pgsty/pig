@@ -16,6 +16,7 @@ import (
 
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 // writeTestConfig writes a pgbackrest.conf into a temp dir and returns its path.
@@ -431,12 +432,12 @@ func TestQuoteArgShellSafety(t *testing.T) {
 		{"`cmd`", "'`cmd`'"},
 		{"a b", "'a b'"},
 		{"a;b", "'a;b'"},
-		{"it's", `'it'"'"'s'`},
+		{"it's", `'it'\''s'`},
 		{"", "''"},
 	}
 	for _, tt := range tests {
-		if got := QuoteShellArg(tt.in); got != tt.want {
-			t.Errorf("QuoteShellArg(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := utils.ShellQuoteArg(tt.in); got != tt.want {
+			t.Errorf("utils.ShellQuoteArg(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }

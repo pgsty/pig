@@ -22,13 +22,6 @@ type BackupOptions struct {
 	Force bool   // Skip primary role check
 }
 
-func buildBackupArgs(opts *BackupOptions) []string {
-	if opts != nil && opts.Type != "" {
-		return []string{"--type=" + opts.Type}
-	}
-	return nil
-}
-
 // Backup creates a physical backup.
 // Backup can only run on the primary instance.
 // Note: pgBackRest automatically determines backup type if not specified:
@@ -77,14 +70,6 @@ func backupRolePostgresConfig(cfg *Config) *postgres.Config {
 		pgConfig.PgData = pgPath
 	}
 	return pgConfig
-}
-
-type primaryRoleFailure struct {
-	code      int
-	message   string
-	detail    string
-	textErr   error
-	detectErr bool
 }
 
 // verifyPrimaryRole checks whether the stanza's PostgreSQL instance is primary,
@@ -159,4 +144,19 @@ func Expire(cfg *Config, opts *ExpireOptions) error {
 	}
 
 	return RunPgBackRest(effCfg, "expire", args, true)
+}
+
+func buildBackupArgs(opts *BackupOptions) []string {
+	if opts != nil && opts.Type != "" {
+		return []string{"--type=" + opts.Type}
+	}
+	return nil
+}
+
+type primaryRoleFailure struct {
+	code      int
+	message   string
+	detail    string
+	textErr   error
+	detectErr bool
 }

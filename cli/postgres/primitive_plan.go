@@ -61,7 +61,7 @@ func BuildRepackPlan(cfg *Config, dbname string, opts *RepackOptions) *output.Pl
 	if opts != nil {
 		maint = &opts.MaintOptions
 	}
-	target := maintenanceTarget(dbname, maint)
+	target := maintTarget(dbname, maint)
 	jobs := 1
 	if opts != nil && opts.Jobs > 0 {
 		jobs = opts.Jobs
@@ -106,7 +106,7 @@ func BuildVacuumPlan(cfg *Config, dbname string, opts *VacuumOptions) *output.Pl
 	if opts != nil {
 		maint = &opts.MaintOptions
 	}
-	target := maintenanceTarget(dbname, maint)
+	target := maintTarget(dbname, maint)
 	mode := "VACUUM"
 	confirmation := "none"
 	risks := []string{"This primitive does not coordinate Patroni, traffic draining, or maintenance windows."}
@@ -219,7 +219,7 @@ func appendMaintOptions(parts *[]string, all bool, schema, table string, verbose
 	}
 }
 
-func maintenanceTarget(dbname string, opts *MaintOptions) string {
+func maintTarget(dbname string, opts *MaintOptions) string {
 	if opts != nil && opts.All {
 		return "all databases"
 	}

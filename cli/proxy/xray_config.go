@@ -1,4 +1,4 @@
-package build
+package proxy
 
 import (
 	"crypto/ecdh"
@@ -144,14 +144,22 @@ func validProxyHost(host string) bool {
 	return true
 }
 
+func parseProxyPort(port string) (int, error) {
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, fmt.Errorf("port must be between 1 and 65535")
+	}
+	return p, nil
+}
+
 func proxyEndpoint(value string) (string, int, error) {
 	host, port, err := net.SplitHostPort(value)
 	if err != nil || !validProxyHost(host) {
 		return "", 0, fmt.Errorf("expected a valid host:port endpoint")
 	}
-	p, err := strconv.Atoi(port)
-	if err != nil || p < 1 || p > 65535 {
-		return "", 0, fmt.Errorf("port must be between 1 and 65535")
+	p, err := parseProxyPort(port)
+	if err != nil {
+		return "", 0, err
 	}
 	return host, p, nil
 }

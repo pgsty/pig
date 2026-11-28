@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"pig/cli/ext"
+	"pig/internal/pgver"
 	"runtime"
 	"strconv"
 	"strings"
@@ -158,8 +158,8 @@ func CalculateTuneParams(spec TuneSpec, prof tuneProfile, maxConn int,
 	cpu := spec.CPU
 	useCeil := prof.CeilParallel
 
-	mwp := maxInt(cpu+prof.WorkerProcessesBase, prof.WorkerProcessesMin)
-	mpw := maxInt(roundParallel(float64(cpu)*prof.ParallelWorkerRatio, useCeil), prof.ParallelWorkerMin)
+	mwp := max(cpu+prof.WorkerProcessesBase, prof.WorkerProcessesMin)
+	mpw := max(roundParallel(float64(cpu)*prof.ParallelWorkerRatio, useCeil), prof.ParallelWorkerMin)
 
 	var mpwg int
 	if prof.ParallelGatherFixed >= 0 {
@@ -168,7 +168,7 @@ func CalculateTuneParams(spec TuneSpec, prof tuneProfile, maxConn int,
 		mpwg = clampOpt(floorInt(float64(cpu)*prof.ParallelGatherRatio), prof.ParallelGatherMin, prof.ParallelGatherMax)
 	}
 
-	mpmw := maxInt(roundParallel(float64(cpu)*prof.ParallelMaintRatio, useCeil), prof.ParallelMaintMin)
+	mpmw := max(roundParallel(float64(cpu)*prof.ParallelMaintRatio, useCeil), prof.ParallelMaintMin)
 
 	params = append(params,
 		TuneParam{"max_worker_processes", itoa(mwp), "cpu", 0},
@@ -177,6 +177,7 @@ func CalculateTuneParams(spec TuneSpec, prof tuneProfile, maxConn int,
 		TuneParam{"max_parallel_maintenance_workers", itoa(mpmw), "cpu", 0},
 	)
 
+	// io_workers was introduced in PostgreSQL 18 and removed in PostgreSQL 19.
 	if pgVersion == 18 {
 		var iow int
 		if prof.IOWorkerFixed >= 0 {
@@ -199,10 +200,10 @@ func CalculateTuneParams(spec TuneSpec, prof tuneProfile, maxConn int,
 	// Disk / WAL
 	sizeTwentieth := clampOpt(ceilInt(float64(spec.DiskGB)/20.0), 1, 100)
 	params = append(params,
-		TuneParam{"min_wal_size", gb(minInt(sizeTwentieth, 200)), "disk", 0},
-		TuneParam{"max_wal_size", gb(minInt(sizeTwentieth*4, 2000)), "disk", 0},
-		TuneParam{"max_slot_wal_keep_size", gb(minInt(sizeTwentieth*6, 3000)), "disk", 0},
-		TuneParam{"temp_file_limit", gb(minInt(sizeTwentieth*prof.TempFileFactor, prof.TempFileCap)), "disk", 0},
+		TuneParam{"min_wal_size", gb(min(sizeTwentieth, 200)), "disk", 0},
+		TuneParam{"max_wal_size", gb(min(sizeTwentieth*4, 2000)), "disk", 0},
+		TuneParam{"max_slot_wal_keep_size", gb(min(sizeTwentieth*6, 3000)), "disk", 0},
+		TuneParam{"temp_file_limit", gb(min(sizeTwentieth*prof.TempFileFactor, prof.TempFileCap)), "disk", 0},
 	)
 
 	return params
@@ -287,8 +288,8 @@ func resolvePgVersion(cfg *Config) int {
 	if err == nil && pg != nil {
 		return pg.MajorVersion
 	}
-	logrus.Warnf("cannot detect PG version, assuming %d", ext.PostgresDefaultMajorVersion)
-	return ext.PostgresDefaultMajorVersion
+	logrus.Warnf("cannot detect PG version, assuming %d", pgver.DefaultMajor)
+	return pgver.DefaultMajor
 }
 
 // ============================================================================
@@ -314,20 +315,6 @@ func clampOpt(v, lo, hi int) int {
 		return hi
 	}
 	return v
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

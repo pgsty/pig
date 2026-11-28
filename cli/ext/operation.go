@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -44,8 +45,8 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 
 	pgVer := opts.PgVersion
 	if pgVer == 0 {
-		logrus.Debugf("using default postgres version: %d", PostgresDefaultMajorVersion)
-		pgVer = PostgresDefaultMajorVersion
+		logrus.Debugf("using default postgres version: %d", pgver.DefaultMajor)
+		pgVer = pgver.DefaultMajor
 	}
 
 	// Check OS support.
@@ -92,7 +93,7 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 }
 
 func buildPackageManagerCommand(op pkgOp, yes bool, packages []string) []string {
-	pkgMgr := PackageManagerCmd()
+	pkgMgr := config.PackageManagerCmd()
 	cmd := []string{}
 
 	switch op {

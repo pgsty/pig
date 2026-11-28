@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"pig/internal/pgver"
 	"slices"
 	"strings"
 	"testing"
@@ -178,7 +179,7 @@ func TestEmbeddedCatalogPGAuditPackageResolution(t *testing.T) {
 					}
 				})
 
-				for _, pgVer := range PostgresActiveMajorVersionsForOS(osCode) {
+				for _, pgVer := range pgver.ActiveForOS(osCode) {
 					want := fmt.Sprintf("pgaudit_%d", pgVer)
 					for _, name := range []string{"pgaudit", fmt.Sprintf("pg%d-sec", pgVer), "pgsql-sec"} {
 						t.Run(fmt.Sprintf("pg%d/%s", pgVer, name), func(t *testing.T) {

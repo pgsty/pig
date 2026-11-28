@@ -143,7 +143,7 @@ func removalSafetyAllowed(t *testing.T, major int, names, want []string, yes boo
 	if !slices.Equal(affected, want) {
 		t.Errorf("plan packages = %v, want %v", affected, want)
 	}
-	command := []string{PackageManagerCmd(), "remove"}
+	command := []string{config.PackageManagerCmd(), "remove"}
 	if yes {
 		command = append(command, "-y")
 	}
@@ -360,7 +360,7 @@ func TestRemovalSafetyAliasAuthorizationHasExactScope(t *testing.T) {
 
 func TestRemovalSafetyYumUsesSameBoundary(t *testing.T) {
 	t.Cleanup(withResolveAliasTestEnv(t, config.DistroEL, "7", "el7", "amd64", loadEmbeddedCatalogForTest(t)))
-	if got := PackageManagerCmd(); got != "yum" {
+	if got := config.PackageManagerCmd(); got != "yum" {
 		t.Fatalf("EL7 package manager = %q, want yum", got)
 	}
 	t.Run("blocked", func(t *testing.T) {
@@ -381,7 +381,7 @@ func TestRemovalSafetyDoesNotProtectInstallOrUpdate(t *testing.T) {
 				if config.OSType == config.DistroEL {
 					want = []string{"postgresql18-contrib", "postgresql18-server", "pgedge-18", "orioledb-18"}
 				}
-				command := []string{PackageManagerCmd(), operation}
+				command := []string{config.PackageManagerCmd(), operation}
 				var result *output.Result
 				if operation == "install" {
 					plan := BuildAddPlan(18, names, true)

@@ -2,6 +2,7 @@ package ext
 
 import (
 	"fmt"
+	"pig/internal/pgver"
 	"strings"
 	"testing"
 
@@ -188,7 +189,7 @@ func TestLoadAliasMapNormalizesLegacyInfraPackageNames(t *testing.T) {
 
 func TestLoadAliasMapIncludesPG19LegacyPG14AndBetaStaticAliases(t *testing.T) {
 	withSimulatedBetaPG(t, 20)
-	beta := PostgresBetaMajorVersion
+	beta := pgver.BetaMajor
 	tests := []struct {
 		name   string
 		osType string

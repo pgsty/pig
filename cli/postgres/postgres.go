@@ -52,22 +52,6 @@ const (
 	DefaultSystemdService = "postgres"
 )
 
-// ValidateIdentifier checks if a string is a valid PostgreSQL identifier.
-// This is a convenience wrapper around utils.ValidateIdentifier.
-func ValidateIdentifier(s string) bool {
-	return utils.ValidateIdentifier(s)
-}
-
-// EscapeSQLString escapes single quotes in a string for SQL.
-// This is a convenience wrapper around utils.EscapeSQLString.
-func EscapeSQLString(value string) string {
-	return utils.EscapeSQLString(value)
-}
-
-func validPort(port int) bool {
-	return port >= 1 && port <= 65535
-}
-
 // ============================================================================
 // Configuration (set by cmd layer via flags)
 // ============================================================================
@@ -219,18 +203,6 @@ func resolvePathAsDBSU(dbsu, path string) (string, error) {
 // ============================================================================
 // Output Helpers
 // ============================================================================
-
-// PrintHint prints command hint in blue color.
-// This is a convenience wrapper around utils.PrintHint.
-func PrintHint(cmdArgs []string) {
-	utils.PrintHint(cmdArgs)
-}
-
-// RunSystemctl runs systemctl command as root (via sudo if needed).
-// This is a convenience wrapper around utils.RunSystemctl.
-func RunSystemctl(action, service string) error {
-	return utils.RunSystemctl(action, service)
-}
 
 // RunCommandQuiet runs a command as DBSU and prints output, but does not
 // propagate command failures to its diagnostic caller.

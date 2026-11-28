@@ -465,7 +465,7 @@ func resolveInventorySource(explicit, pigstyHome string) InventorySourceDescript
 		return inspectInventoryCandidate(descriptor, value, InventorySourceEnvironment, cwd, "")
 	}
 	if value := strings.TrimSpace(viperString("inventory")); value != "" {
-		expanded := expandHomePath(value)
+		expanded := ExpandHomePath(value)
 		if !filepath.IsAbs(expanded) && pigstyHome == "" {
 			descriptor.Tier = InventorySourceConfig
 			descriptor.Type = InventorySourceUnsupported
