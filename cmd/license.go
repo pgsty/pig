@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"pig/cli/license"
 	"pig/internal/config"
+	"pig/internal/output"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -54,7 +55,7 @@ var licenseStatusCmd = &cobra.Command{
 	Aliases:     []string{"st", "s"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license status", args, nil, func() error {
+		return runLegacyStructured(output.MODULE_STY, "pig license status", args, nil, func() error {
 			lic := viper.GetString("license")
 			if lic == "" {
 				logrus.Warnf("No active license configured")
@@ -80,7 +81,7 @@ var licenseIssueCmd = &cobra.Command{
 	Aliases:     []string{"i", "iss"},
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license issue", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig license issue", args, map[string]interface{}{
 			"by":    issueBy,
 			"start": issueStart,
 			"type":  issueType,
@@ -158,7 +159,7 @@ var licenseVerifyCmd = &cobra.Command{
 	Aliases:     []string{"v"},
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license verify", []string{"<redacted>"}, nil, func() error {
+		return runLegacyStructured(output.MODULE_STY, "pig license verify", []string{"<redacted>"}, nil, func() error {
 			logrus.Debug("Starting license verification process")
 			lic, err := license.GetLicense(args[0])
 			if err != nil {
@@ -187,7 +188,7 @@ var licenseListCmd = &cobra.Command{
 	Aliases:     []string{"l", "ls"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license list", args, nil, func() error {
+		return runLegacyStructured(output.MODULE_STY, "pig license list", args, nil, func() error {
 			fmt.Println(license.Manager.LicenseType())
 			logrus.Debug("Reading license history")
 			license.ReadHistory()
@@ -204,7 +205,7 @@ var licenseAddCmd = &cobra.Command{
 	Aliases:     []string{"a"},
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig license add", []string{"<redacted>"}, nil, func() error {
+		return runLegacyStructured(output.MODULE_STY, "pig license add", []string{"<redacted>"}, nil, func() error {
 			logrus.Debug("Starting license add process")
 			// Get and validate the license
 			lic, err := license.GetLicense(args[0])

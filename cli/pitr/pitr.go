@@ -136,6 +136,13 @@ func (e *PITRError) Unwrap() error {
 	return e.Err
 }
 
+func (e *PITRError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
+}
+
 // ============================================================================
 // Main Entry Point
 // ============================================================================

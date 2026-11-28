@@ -5,14 +5,11 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
-	"errors"
 	"fmt"
-	"strings"
 
 	"pig/cli/pitr"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/utils"
 
 	"github.com/spf13/cobra"
 )
@@ -130,27 +127,19 @@ The command uses the same execution privilege strategy as other pig commands:
 			pitrOpts.Time != "" || pitrOpts.Name != "" ||
 			pitrOpts.LSN != "" || pitrOpts.XID != ""
 
-		if !hasTarget {
-			if config.IsStructuredOutput() {
-				return handleAuxResult(
-					output.Fail(output.CodePITRInvalidArgs, "invalid or missing recovery target").
-						WithDetail("choose one of: --default, --immediate, --time, --name, --lsn, --xid"),
-				)
-			}
-			if err := cmd.Help(); err != nil {
-				return err
-			}
-			return &utils.ExitCodeError{
-				Code:   output.ExitCode(output.CodePITRInvalidArgs),
-				Err:    &pitr.PITRError{Code: output.CodePITRInvalidArgs, Err: fmt.Errorf("invalid or missing recovery target")},
-				Silent: true,
-			}
-		}
-		if err := rejectRestoreExtraArgsBeforeDash(cmd, args, output.CodePITRInvalidArgs); err != nil {
+		if err := validateRestoreRequest(
+			cmd, args, hasTarget, pitrOpts.DataDir, output.CodePITRInvalidArgs,
+			"invalid or missing recovery target",
+			"choose one of: --default, --immediate, --time, --name, --lsn, --xid",
+			&pitr.PITRError{Code: output.CodePITRInvalidArgs, Err: fmt.Errorf("invalid or missing recovery target")},
+		); err != nil {
 			return err
 		}
-		if cmd.Flags().Changed("data") && strings.TrimSpace(pitrOpts.DataDir) == "" {
-			return restoreInvalidParamsError(output.CodePITRInvalidArgs, fmt.Errorf("data directory (-D/--data) cannot be empty"))
+		if err := resolveCallerPaths(
+			pathOption{"config", &pitrOpts.ConfigPath},
+			pathOption{"data", &pitrOpts.DataDir},
+		); err != nil {
+			return restoreInvalidParamsError(output.CodePITRInvalidArgs, err)
 		}
 		if err := pitr.ValidateOptions(pitrOpts); err != nil {
 			return restoreInvalidParamsError(output.CodePITRInvalidArgs, err)
@@ -161,7 +150,7 @@ The command uses the same execution privilege strategy as other pig commands:
 		if pitrOpts.Plan {
 			plan, err := pitr.Plan(pitrOpts)
 			if err != nil {
-				return handlePITRPlanError(cmd, err)
+				return handleCodedCommandError(cmd, err, output.CodePITRPrecheckFailed, "")
 			}
 			return handlePlanOutput(plan)
 		}
@@ -192,21 +181,6 @@ func preparePITRStructuredOptions(opts *pitr.Options) {
 	if opts != nil {
 		opts.Quiet = true
 	}
-}
-
-func handlePITRPlanError(cmd *cobra.Command, err error) error {
-	if err == nil {
-		return nil
-	}
-	code := output.CodePITRPrecheckFailed
-	var pitrErr *pitr.PITRError
-	if errors.As(err, &pitrErr) {
-		code = pitrErr.Code
-	}
-	if config.IsStructuredOutput() {
-		return handleAuxResult(output.Fail(code, err.Error()))
-	}
-	return runtimeCommandError(cmd, &utils.ExitCodeError{Code: output.ExitCode(code), Err: err})
 }
 
 func init() {

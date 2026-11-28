@@ -119,6 +119,8 @@ func FromCommand(cmd *cobra.Command) *CommandSchema {
 //   - [arg...] → optional, variadic
 //
 // Arguments are returned in their original order as they appear in the Use string.
+var useArgPattern = regexp.MustCompile(`<([^>]+)>|\[([^\]]+)\]`)
+
 func parseArgsFromUse(use string) []Argument {
 	var args []Argument
 
@@ -128,15 +130,10 @@ func parseArgsFromUse(use string) []Argument {
 		return args
 	}
 
-	// Combined regex to match both <arg> and [arg] patterns, preserving order
-	// Group 1: required arg content (from <...>)
-	// Group 2: optional arg content (from [...])
-	argRe := regexp.MustCompile(`<([^>]+)>|\[([^\]]+)\]`)
-
 	argPart := strings.Join(parts[1:], " ")
 
 	// Find all arguments in order
-	for _, match := range argRe.FindAllStringSubmatch(argPart, -1) {
+	for _, match := range useArgPattern.FindAllStringSubmatch(argPart, -1) {
 		var name string
 		var required bool
 

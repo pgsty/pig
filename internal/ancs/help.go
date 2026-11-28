@@ -8,14 +8,18 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
 	"pig/internal/config"
 )
 
-// originalHelpFuncs stores the original help function for each command
-var originalHelpFuncs = map[*cobra.Command]func(*cobra.Command, []string){}
+// originalHelpFuncs stores the original help function for each command.
+var (
+	originalHelpFuncsMu sync.Mutex
+	originalHelpFuncs   = map[*cobra.Command]func(*cobra.Command, []string){}
+)
 
 // AgentHintText is the hint message shown at the bottom of text-mode help output.
 // It informs human users about machine-readable output options.
@@ -29,11 +33,13 @@ func SetupHelp(rootCmd *cobra.Command) {
 		return
 	}
 	// First pass: capture original help funcs before any mutation.
+	originalHelpFuncsMu.Lock()
 	walkCommands(rootCmd, func(cmd *cobra.Command) {
 		if _, ok := originalHelpFuncs[cmd]; !ok {
 			originalHelpFuncs[cmd] = cmd.HelpFunc()
 		}
 	})
+	originalHelpFuncsMu.Unlock()
 	// Second pass: set custom help func for all commands.
 	walkCommands(rootCmd, func(cmd *cobra.Command) {
 		cmd.SetHelpFunc(HelpFunc)
@@ -46,23 +52,16 @@ func HelpFunc(cmd *cobra.Command, args []string) {
 	// Get format from flag directly since help runs before PersistentPreRunE
 	format := getOutputFormat(cmd)
 
-	switch format {
-	case config.OUTPUT_YAML:
+	if config.IsStructuredFormat(format) {
 		if err := RenderHelp(cmd, format); err != nil {
 			fmt.Fprintf(os.Stderr, "Error rendering help: %v\n", err)
 			// Fall back to original help on error
 			callOriginalHelp(cmd, args, false)
 		}
-	case config.OUTPUT_JSON, config.OUTPUT_JSON_PRETTY:
-		if err := RenderHelp(cmd, format); err != nil {
-			fmt.Fprintf(os.Stderr, "Error rendering help: %v\n", err)
-			// Fall back to original help on error
-			callOriginalHelp(cmd, args, false)
-		}
-	default:
-		// For text format, use original help
-		callOriginalHelp(cmd, args, true)
+		return
 	}
+	// For text format, use original help
+	callOriginalHelp(cmd, args, true)
 }
 
 // getOutputFormat retrieves the output format from the command's flags.
@@ -99,7 +98,10 @@ func getOutputFormat(cmd *cobra.Command) string {
 // callOriginalHelp invokes the original help function and appends the agent hint.
 // If no original function was saved, it uses the default cobra help.
 func callOriginalHelp(cmd *cobra.Command, args []string, withHint bool) {
-	if originalHelpFunc, ok := originalHelpFuncs[cmd]; ok && originalHelpFunc != nil {
+	originalHelpFuncsMu.Lock()
+	originalHelpFunc, ok := originalHelpFuncs[cmd]
+	originalHelpFuncsMu.Unlock()
+	if ok && originalHelpFunc != nil {
 		// Guard against recursive help func (e.g., if originalHelpFunc == HelpFunc)
 		if sameHelpFunc(originalHelpFunc, HelpFunc) {
 			defaultHelp := (&cobra.Command{}).HelpFunc()
@@ -153,6 +155,25 @@ func walkCommands(root *cobra.Command, fn func(*cobra.Command)) {
 	}
 }
 
+type structuredSerializer interface {
+	YAML() ([]byte, error)
+	JSON() ([]byte, error)
+	JSONPretty() ([]byte, error)
+}
+
+func serializeStructuredHelp(s structuredSerializer, format string) ([]byte, error) {
+	switch format {
+	case config.OUTPUT_YAML:
+		return s.YAML()
+	case config.OUTPUT_JSON:
+		return s.JSON()
+	case config.OUTPUT_JSON_PRETTY:
+		return s.JSONPretty()
+	default:
+		return nil, fmt.Errorf("unsupported format: %s", format)
+	}
+}
+
 // RenderHelp outputs the command schema in the specified format.
 // For the root command, it outputs the complete CapabilityMap.
 // For subcommands, it outputs the CommandSchema.
@@ -162,46 +183,22 @@ func RenderHelp(cmd *cobra.Command, format string) error {
 		return fmt.Errorf("cannot render help for nil command")
 	}
 
-	var data []byte
-	var err error
-
-	// Check if this is the root command (no parent)
+	var target structuredSerializer
 	if cmd.Parent() == nil {
-		// Root command: output complete capability map
 		capMap := BuildCapabilityMap(cmd)
 		if capMap == nil {
 			return fmt.Errorf("failed to build capability map")
 		}
-
-		switch format {
-		case config.OUTPUT_YAML:
-			data, err = capMap.YAML()
-		case config.OUTPUT_JSON:
-			data, err = capMap.JSON()
-		case config.OUTPUT_JSON_PRETTY:
-			data, err = capMap.JSONPretty()
-		default:
-			return fmt.Errorf("unsupported format: %s", format)
-		}
+		target = capMap
 	} else {
-		// Subcommand: output command schema
 		schema := FromCommand(cmd)
 		if schema == nil {
 			return fmt.Errorf("failed to extract command schema")
 		}
-
-		switch format {
-		case config.OUTPUT_YAML:
-			data, err = schema.YAML()
-		case config.OUTPUT_JSON:
-			data, err = schema.JSON()
-		case config.OUTPUT_JSON_PRETTY:
-			data, err = schema.JSONPretty()
-		default:
-			return fmt.Errorf("unsupported format: %s", format)
-		}
+		target = schema
 	}
 
+	data, err := serializeStructuredHelp(target, format)
 	if err != nil {
 		return fmt.Errorf("failed to serialize: %w", err)
 	}

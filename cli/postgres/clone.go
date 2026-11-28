@@ -127,6 +127,13 @@ func (e *CloneError) Unwrap() error {
 	return e.Err
 }
 
+func (e *CloneError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
+}
+
 func NormalizeCloneOptions(opts *CloneOptions) (*CloneOptions, error) {
 	if opts == nil {
 		return nil, fmt.Errorf("clone options are required")

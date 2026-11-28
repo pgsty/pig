@@ -30,16 +30,6 @@ var (
 	outputFormat string   // output format: text, yaml, json
 )
 
-const (
-	legacyModuleBuild = output.MODULE_BUILD
-	legacyModuleDo    = output.MODULE_DO
-	legacyModuleExt   = output.MODULE_EXT
-	legacyModulePb    = output.MODULE_PB
-	legacyModulePg    = output.MODULE_PG
-	legacyModuleSty   = output.MODULE_STY
-	legacyModulePt    = output.MODULE_PT
-)
-
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
 	Use:   "pig",
@@ -56,13 +46,7 @@ var rootCmd = &cobra.Command{
 	Annotations: map[string]string{
 		"flags.output.choices": "text,yaml,json,json-pretty",
 	},
-	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		if err := initAllForCommand(cmd); err != nil {
-			return err
-		}
-		applyStructuredOutputSilence(cmd)
-		return nil
-	},
+	PersistentPreRunE: commandModulePreRun,
 }
 
 func commandModulePreRun(cmd *cobra.Command, args []string) error {
@@ -417,15 +401,7 @@ func patroniNativeBoundary(args []string) (int, bool) {
 		"-H": true, "--home": true,
 		"--log-level": true, "--log-path": true,
 	}
-	localCommands := map[string]bool{
-		"help":  true,
-		"set":   true,
-		"start": true, "up": true,
-		"stop": true, "dn": true,
-		"service": true, "svc": true,
-		"status": true, "st": true,
-		"log": true, "l": true,
-	}
+	localCommands := patroniLocalCommandNames()
 
 	for i := commandIndex + 1; i < len(args); i++ {
 		arg := args[i]
@@ -436,7 +412,7 @@ func patroniNativeBoundary(args []string) (int, bool) {
 			i++
 			continue
 		}
-		if ptOptionWithInlineValue(arg) || strings.HasPrefix(arg, "-") {
+		if strings.HasPrefix(arg, "-") {
 			continue
 		}
 		if localCommands[arg] {
@@ -445,6 +421,20 @@ func patroniNativeBoundary(args []string) (int, bool) {
 		return i, true
 	}
 	return 0, false
+}
+
+func patroniLocalCommandNames() map[string]bool {
+	names := map[string]bool{"help": true}
+	if patroniCmd == nil {
+		return names
+	}
+	for _, sub := range patroniCmd.Commands() {
+		names[sub.Name()] = true
+		for _, alias := range sub.Aliases {
+			names[alias] = true
+		}
+	}
+	return names
 }
 
 func topLevelCommandIndex(args []string) int {
@@ -466,41 +456,12 @@ func topLevelCommandIndex(args []string) int {
 			i++
 			continue
 		}
-		if rootOptionWithInlineValue(arg) || strings.HasPrefix(arg, "-") {
+		if strings.HasPrefix(arg, "-") {
 			continue
 		}
 		return i
 	}
 	return -1
-}
-
-func rootOptionWithInlineValue(arg string) bool {
-	for _, prefix := range []string{
-		"--output=", "-o=", "-o",
-		"--inventory=", "-i=", "-i",
-		"--home=", "-H=", "-H",
-		"--log-level=", "--log-path=",
-	} {
-		if strings.HasPrefix(arg, prefix) && arg != strings.TrimSuffix(prefix, "=") {
-			return true
-		}
-	}
-	return false
-}
-
-func ptOptionWithInlineValue(arg string) bool {
-	if rootOptionWithInlineValue(arg) {
-		return true
-	}
-	for _, prefix := range []string{
-		"--config-file=", "-c=", "-c",
-		"--dbsu=", "--dcs-url=", "-d=", "-d", "--dcs=",
-	} {
-		if strings.HasPrefix(arg, prefix) && arg != strings.TrimSuffix(prefix, "=") {
-			return true
-		}
-	}
-	return false
 }
 
 func init() {

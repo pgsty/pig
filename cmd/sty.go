@@ -140,7 +140,7 @@ requires interactive EULA acceptance or --accept-eula.`,
   pig sty init 4                 # get & install specific version v4 latest
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(legacyModuleSty, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
+		return runLegacyStructuredKind(output.MODULE_STY, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
 			"path":        pigstyInitPath,
 			"force":       pigstyInitForce,
 			"mirror":      pigstyInitMirror,
@@ -270,7 +270,7 @@ var pigstyConfCmd = &cobra.Command{
 		confMode, err := resolveStyConfigureMode(pigstyConfName, args)
 		if err != nil {
 			return structuredParamError(
-				legacyModuleSty, command, "invalid configuration mode", err.Error(),
+				output.MODULE_STY, command, "invalid configuration mode", err.Error(),
 				args, styConfigureParams(confRegion, pigstyConfName),
 			)
 		}
@@ -538,7 +538,7 @@ var pigstyListcmd = &cobra.Command{
   pig sty list all       # list all available versions
 	`,
 	RunE: func(_ *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig sty list", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig sty list", args, map[string]interface{}{
 			"mirror": pigstyListMirror,
 		}, func() error {
 			return pigstyListExec(stycli.ListOptions{Mirror: pigstyListMirror, Args: args})
@@ -553,7 +553,7 @@ var pigstyGetcmd = &cobra.Command{
 	Aliases:     []string{"g", "download"},
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleSty, "pig sty get", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig sty get", args, map[string]interface{}{
 			"version": pigstyVersion,
 			"dir":     pigstyDownloadDir,
 			"mirror":  pigstyGetMirror,
@@ -601,7 +601,7 @@ execution if the command was invoked by mistake.
 `,
 	Example: `  pig sty deploy       # run deploy.yml (or install.yml if deploy.yml not found)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(legacyModuleSty, "pig sty deploy", "pig.sty.deploy/v1", args, nil, func() error {
+		return runLegacyStructuredKind(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1", args, nil, func() error {
 			return pigstyDeployExec(stycli.DeployOptions{
 				PigstyHome:   config.PigstyHome,
 				PigstyConfig: config.PigstyConfig,

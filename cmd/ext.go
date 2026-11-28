@@ -420,14 +420,11 @@ func (e *extProbeError) Unwrap() error {
 	return e.Err
 }
 
-func extProbeErrorCode(err error) int {
-	if err == nil {
+func (e *extProbeError) StatusCode() int {
+	if e == nil {
 		return 0
 	}
-	if pe, ok := err.(*extProbeError); ok {
-		return pe.Code
-	}
-	return output.CodeExtensionInvalidArgs
+	return e.Code
 }
 
 // Fixed kernel aliases can be used with the implicit PostgreSQL default. An
@@ -496,6 +493,6 @@ func handleExtProbeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	code := extProbeErrorCode(err)
+	code := output.StatusCodeOf(err, output.CodeExtensionInvalidArgs)
 	return handleAuxResult(output.Fail(code, err.Error()))
 }

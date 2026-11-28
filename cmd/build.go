@@ -102,7 +102,7 @@ var buildToolCmd = &cobra.Command{
 	Aliases:     []string{"t"},
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build tool", args, nil, func() error {
+		return runLegacyStructured(output.MODULE_BUILD, "pig build tool", args, nil, func() error {
 			var mode string
 			if len(args) > 0 {
 				mode = args[0]
@@ -151,7 +151,7 @@ var buildProxyCmd = &cobra.Command{
 		if len(structuredArgs) > 0 {
 			structuredArgs[0] = "<redacted>"
 		}
-		return runLegacyStructuredSensitiveWithNextActions(legacyModuleBuild, "pig build proxy", structuredArgs, nil, nil, func() error {
+		return runLegacyStructuredSensitiveWithNextActions(output.MODULE_BUILD, "pig build proxy", structuredArgs, nil, nil, func() error {
 			var remote, local string
 			if len(args) == 0 {
 				return build.InstallProxy()
@@ -277,7 +277,7 @@ func proxyClientOSUser() string {
 }
 
 func proxyCommandError(role string, err error) error {
-	return handleAuxResult(output.Fail(output.GenericOpFailed(legacyModuleBuild), "Xray "+role+" setup failed").WithDetail(err.Error()))
+	return handleAuxResult(output.Fail(output.GenericOpFailed(output.MODULE_BUILD), "Xray "+role+" setup failed").WithDetail(err.Error()))
 }
 
 // buildRustCmd represents the `build rust` command
@@ -288,7 +288,7 @@ var buildRustCmd = &cobra.Command{
 	Aliases:     []string{"rs"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build rust", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build rust", args, map[string]interface{}{
 			"yes":    buildRustYes,
 			"mirror": buildRustMirror,
 		}, func() error {
@@ -305,7 +305,7 @@ var buildPgrxCmd = &cobra.Command{
 	Aliases:     []string{"rx"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build pgrx", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build pgrx", args, map[string]interface{}{
 			"pgrx": buildPgrxVer,
 			"pg":   buildPgrxPg,
 			"beta": buildPgrxBeta,
@@ -324,7 +324,7 @@ var buildSpecCmd = &cobra.Command{
 	Aliases:     []string{"s"},
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build spec", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build spec", args, map[string]interface{}{
 			"force":  buildSpecForce,
 			"mirror": buildSpecMirror,
 		}, func() error {
@@ -341,7 +341,7 @@ var buildGetCmd = &cobra.Command{
 	Aliases:     []string{"g"},
 	Args:        cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build get", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build get", args, map[string]interface{}{
 			"force":  buildGetForce,
 			"mirror": buildGetMirror,
 		}, func() error {
@@ -358,7 +358,7 @@ var buildDepCmd = &cobra.Command{
 	Aliases:     []string{"d"},
 	Args:        cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build dep", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build dep", args, map[string]interface{}{
 			"pg": buildDepPg,
 		}, func() error {
 			return build.InstallDepsList(args, buildDepPg)
@@ -374,7 +374,7 @@ var buildExtCmd = &cobra.Command{
 	Aliases:     []string{"e"},
 	Args:        cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build ext", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build ext", args, map[string]interface{}{
 			"pg":     buildPkgPg,
 			"nodbg":  buildPkgNoDebug,
 			"symbol": !buildPkgNoDebug,
@@ -393,7 +393,7 @@ var buildPkgCmd = &cobra.Command{
 	Aliases:     []string{"p"},
 	Args:        cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModuleBuild, "pig build pkg", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_BUILD, "pig build pkg", args, map[string]interface{}{
 			"pg":     buildAllPg,
 			"nodbg":  buildAllNoDebug,
 			"symbol": !buildAllNoDebug,

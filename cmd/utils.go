@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -143,6 +144,73 @@ func handleAuxResult(result *output.Result) error {
 	return nil
 }
 
+func codedErrorResult(err error, fallbackCode int) *output.Result {
+	if err == nil {
+		return output.OK("completed", nil)
+	}
+	return output.Fail(output.StatusCodeOf(err, fallbackCode), err.Error())
+}
+
+func wrapCodedError(err error, fallbackPrefix string, fallbackCode int) error {
+	if err == nil {
+		return nil
+	}
+	var exitErr *utils.ExitCodeError
+	if errors.As(err, &exitErr) {
+		return err
+	}
+	var coded output.StatusCoder
+	if errors.As(err, &coded) && coded.StatusCode() != 0 {
+		return &utils.ExitCodeError{Code: output.ExitCode(coded.StatusCode()), Err: err}
+	}
+	if fallbackPrefix != "" {
+		return fmt.Errorf("%s: %w", fallbackPrefix, err)
+	}
+	if fallbackCode != 0 {
+		return &utils.ExitCodeError{Code: output.ExitCode(fallbackCode), Err: err}
+	}
+	return err
+}
+
+func handleCodedCommandError(cmd *cobra.Command, err error, fallbackCode int, fallbackPrefix string) error {
+	if err == nil {
+		return nil
+	}
+	if config.IsStructuredOutput() {
+		return handleAuxResult(codedErrorResult(err, fallbackCode))
+	}
+	return runtimeCommandError(cmd, wrapCodedError(err, fallbackPrefix, fallbackCode))
+}
+
+func preRunParamError(module int, cmd *cobra.Command, message, detail string) error {
+	if err := initOutputFormat(); err != nil {
+		return err
+	}
+	applyStructuredOutputSilence(cmd)
+	return structuredParamError(module, cmd.CommandPath(), message, detail, nil, nil)
+}
+
+type pathOption struct {
+	flag  string
+	value *string
+}
+
+// resolveCallerPaths resolves explicit relative path flags against the caller's
+// working directory before a DBSU login shell can switch cwd.
+func resolveCallerPaths(paths ...pathOption) error {
+	for _, path := range paths {
+		if path.value == nil || *path.value == "" || filepath.IsAbs(*path.value) {
+			continue
+		}
+		absolute, err := filepath.Abs(*path.value)
+		if err != nil {
+			return fmt.Errorf("resolve --%s from the caller's working directory: %w", path.flag, err)
+		}
+		*path.value = absolute
+	}
+	return nil
+}
+
 // handlePlanOutput is the single cmd-layer entry for rendering plans (M5):
 // it delegates to output.RenderPlan so there is exactly one render path.
 func handlePlanOutput(plan *output.Plan) error {
@@ -195,11 +263,7 @@ func runLegacyStructuredContractWithPolicy(module int, command, kind string, arg
 	}
 
 	if err != nil {
-		code := output.GenericOpFailed(module)
-		var coded interface{ StatusCode() int }
-		if errors.As(err, &coded) && coded.StatusCode() != 0 {
-			code = coded.StatusCode()
-		}
+		code := output.StatusCodeOf(err, output.GenericOpFailed(module))
 		result := output.Fail(code, command+" failed").
 			WithDetail(err.Error()).
 			WithData(data)
@@ -269,18 +333,25 @@ func silentRuntimeError(cmd *cobra.Command, err error) error {
 // silences cobra's duplicate "Error: ..." line — individual RunEs never need
 // to remember this. Idempotent: it runs at registration (cmd package init)
 // and again in Execute() to catch subcommands attached by later init() funcs.
-var silentExitWrapped = map[*cobra.Command]bool{}
+var (
+	silentExitWrappedMu sync.Mutex
+	silentExitWrapped   = map[*cobra.Command]bool{}
+)
 
 func wrapSilentExitSilence(cmd *cobra.Command) {
 	for _, sub := range cmd.Commands() {
 		wrapSilentExitSilence(sub)
 	}
-	if run := cmd.RunE; run != nil && !silentExitWrapped[cmd] {
+	silentExitWrappedMu.Lock()
+	run := cmd.RunE
+	alreadyWrapped := silentExitWrapped[cmd]
+	if run != nil && !alreadyWrapped {
 		silentExitWrapped[cmd] = true
 		cmd.RunE = func(c *cobra.Command, args []string) error {
 			return silenceCobraOnSilentExit(c, run(c, args))
 		}
 	}
+	silentExitWrappedMu.Unlock()
 }
 
 func structuredParamError(module int, command, message, detail string, args []string, params map[string]interface{}) error {
@@ -336,6 +407,37 @@ func requireStructuredConfirmation(module string, code int, message, command, bo
 		},
 		actions,
 	)
+}
+
+// validateRestoreRequest enforces the shared preflight checks for pb restore
+// and pitr: at least one recovery target, extra native arguments only after --,
+// and rejection of explicitly blank --data values.
+func validateRestoreRequest(cmd *cobra.Command, args []string, hasTarget bool, dataDir string, code int, missingMsg, missingDetail string, missingErr error) error {
+	if !hasTarget {
+		if config.IsStructuredOutput() {
+			return handleAuxResult(output.Fail(code, missingMsg).WithDetail(missingDetail))
+		}
+		if err := cmd.Help(); err != nil {
+			return err
+		}
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		if missingErr == nil {
+			missingErr = fmt.Errorf("invalid or missing recovery target")
+		}
+		return &utils.ExitCodeError{
+			Code:   output.ExitCode(code),
+			Err:    missingErr,
+			Silent: true,
+		}
+	}
+	if err := rejectRestoreExtraArgsBeforeDash(cmd, args, code); err != nil {
+		return err
+	}
+	if cmd.Flags().Changed("data") && strings.TrimSpace(dataDir) == "" {
+		return restoreInvalidParamsError(code, fmt.Errorf("data directory (-D/--data) cannot be empty"))
+	}
+	return nil
 }
 
 // rejectRestoreExtraArgsBeforeDash rejects stray positionals before the "--"

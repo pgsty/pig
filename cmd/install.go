@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"pig/cli/ext"
 	"pig/cli/install"
+	"pig/internal/output"
 	"pig/internal/pgver"
 
 	"github.com/sirupsen/logrus"
@@ -71,7 +72,7 @@ Examples:
 			return handlePlanOutput(plan)
 		}
 
-		return runLegacyStructured(legacyModuleExt, "pig install", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_EXT, "pig install", args, map[string]interface{}{
 			"version":        installPgVer,
 			"path":           installPgConfig,
 			"yes":            installYes,

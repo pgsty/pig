@@ -3,6 +3,7 @@ package cmd
 import (
 	"pig/cli/do"
 	"pig/internal/config"
+	"pig/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -21,7 +22,7 @@ func doRunE(operation string, params doParams, execute doExecutor) func(*cobra.C
 		if params != nil {
 			values = params()
 		}
-		return runLegacyStructured(legacyModuleDo, operation, args, values, func() error {
+		return runLegacyStructured(output.MODULE_DO, operation, args, values, func() error {
 			return execute(args)
 		})
 	}

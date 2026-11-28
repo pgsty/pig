@@ -194,6 +194,13 @@ func (e *ForkError) Unwrap() error {
 	return e.Err
 }
 
+func (e *ForkError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.Code
+}
+
 var forkNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 var forkDBSUCommand = utils.DBSUCommand

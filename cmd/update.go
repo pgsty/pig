@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"pig/cli/get"
+	"pig/internal/output"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -33,7 +34,7 @@ var updateCmd = &cobra.Command{
 		if updateMirror {
 			effectiveRegion = "china"
 		}
-		return runLegacyStructured(legacyModuleSty, "pig update", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_STY, "pig update", args, map[string]interface{}{
 			"version": updateVersion,
 			"region":  effectiveRegion,
 			"mirror":  updateMirror,

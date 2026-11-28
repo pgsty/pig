@@ -123,7 +123,7 @@ func TestRunLegacyStructuredUsesExecutorStatusCode(t *testing.T) {
 	defer func() { config.OutputFormat = original }()
 
 	raw := captureStdout(t, func() {
-		err := runLegacyStructured(legacyModuleSty, "pig sty test", nil, nil, func() error {
+		err := runLegacyStructured(output.MODULE_STY, "pig sty test", nil, nil, func() error {
 			return &testStatusError{code: output.CodeStyDeployDependencyMissing, err: errors.New("missing dependency")}
 		})
 		if err == nil || utils.ExitCode(err) != 4 {
@@ -497,7 +497,7 @@ func TestRunLegacyStructuredTruncatedFailureIsPureJSON(t *testing.T) {
 		os.Stdout = file
 		var runErr error
 		stderr := captureStderr(t, func() {
-			runErr = runLegacyStructuredContractWithPolicy(legacyModuleSty, "test download", "", nil, nil, nil,
+			runErr = runLegacyStructuredContractWithPolicy(output.MODULE_STY, "test download", "", nil, nil, nil,
 				legacyStructuredPolicy{RedactCapturedOutput: redact}, func() error {
 					fmt.Fprintln(os.Stdout, "download context")
 					fmt.Fprint(os.Stdout, strings.Repeat("progress\n", legacyOutputCaptureLimit))

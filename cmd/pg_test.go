@@ -583,10 +583,10 @@ func captureStderr(t *testing.T, fn func()) string {
 }
 
 func TestForkErrorResultPreservesForkErrorCode(t *testing.T) {
-	result := forkErrorResult(&postgrescli.ForkError{
+	result := codedErrorResult(&postgrescli.ForkError{
 		Code: output.CodeForkInvalidArgs,
 		Err:  fmt.Errorf("unsafe destination data directory: /"),
-	})
+	}, output.CodeForkPrecheckFailed)
 	if result.Success {
 		t.Fatal("fork error result should be unsuccessful")
 	}

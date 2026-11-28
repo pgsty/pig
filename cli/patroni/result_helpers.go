@@ -39,7 +39,7 @@ func patroniConfigError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var coded interface{ StatusCode() int }
+	var coded output.StatusCoder
 	if errors.As(err, &coded) {
 		return err
 	}

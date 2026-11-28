@@ -5,7 +5,6 @@ import (
 	"pig/cli/pgbackrest"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/utils"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -95,7 +94,12 @@ Control:
 func registerPgBackRestCommand() *cobra.Command {
 	// Initialize config
 	pbConfig = pgbackrest.DefaultConfig()
-	pbCmd.PersistentPreRunE = commandModulePreRun
+	pbCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if err := resolveCallerPaths(pathOption{"config", &pbConfig.ConfigPath}); err != nil {
+			return preRunParamError(output.MODULE_PB, cmd, "invalid pgBackRest path", err.Error())
+		}
+		return commandModulePreRun(cmd, args)
+	}
 
 	registerPbFlags()
 	registerPbCommands()
@@ -291,7 +295,7 @@ The retention policy is configured in pgbackrest.conf:
 				return err
 			}
 		}
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest expire", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_PB, "pig pgbackrest expire", args, map[string]interface{}{
 			"set":  pbExpireSet,
 			"plan": pbExpirePlan,
 			"yes":  pbExpireYes,
@@ -389,24 +393,19 @@ IMPORTANT: PostgreSQL must be stopped before restore.`,
 			pbRestoreTime != "" || pbRestoreName != "" ||
 			pbRestoreLSN != "" || pbRestoreXID != ""
 
-		// If no target specified, structured mode returns machine-readable error.
-		if !hasTarget {
-			if config.IsStructuredOutput() {
-				return handleAuxResult(
-					output.Fail(output.CodePbInvalidRestoreParams, "invalid restore parameters").
-						WithDetail("no recovery target specified, choose one of: --default, --immediate, --time, --name, --lsn, --xid"),
-				)
-			}
-			if err := cmd.Help(); err != nil {
-				return err
-			}
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			return &utils.ExitCodeError{
-				Code:   output.ExitCode(output.CodePbInvalidRestoreParams),
-				Err:    fmt.Errorf("invalid or missing recovery target"),
-				Silent: true,
-			}
+		if err := validateRestoreRequest(
+			cmd, args, hasTarget, pbRestoreDataDir, output.CodePbInvalidRestoreParams,
+			"invalid restore parameters",
+			"no recovery target specified, choose one of: --default, --immediate, --time, --name, --lsn, --xid",
+			nil,
+		); err != nil {
+			return err
+		}
+		if err := resolveCallerPaths(
+			pathOption{"config", &pbConfig.ConfigPath},
+			pathOption{"data", &pbRestoreDataDir},
+		); err != nil {
+			return restoreInvalidParamsError(output.CodePbInvalidRestoreParams, err)
 		}
 
 		opts := &pgbackrest.RestoreOptions{
@@ -423,13 +422,6 @@ IMPORTANT: PostgreSQL must be stopped before restore.`,
 			TargetTimeline: pbRestoreTargetTimeline,
 			ExtraArgs:      append([]string(nil), args...),
 			Yes:            pbRestoreYes,
-		}
-
-		if err := rejectRestoreExtraArgsBeforeDash(cmd, args, output.CodePbInvalidRestoreParams); err != nil {
-			return err
-		}
-		if cmd.Flags().Changed("data") && strings.TrimSpace(pbRestoreDataDir) == "" {
-			return restoreInvalidParamsError(output.CodePbInvalidRestoreParams, fmt.Errorf("data directory (-D/--data) cannot be empty"))
 		}
 		if err := pgbackrest.ValidateRestoreOptions(opts); err != nil {
 			return restoreInvalidParamsError(output.CodePbInvalidRestoreParams, err)
@@ -472,7 +464,7 @@ var pbCheckCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Verify the backup repository integrity and configuration.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest check", args, nil, func() error {
+		return runLegacyStructured(output.MODULE_PB, "pig pgbackrest check", args, nil, func() error {
 			return pgbackrest.Check(pbConfig)
 		})
 	},
@@ -486,7 +478,7 @@ var pbStartCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Allow pgBackRest to perform operations on the stanza.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest start", args, nil, func() error {
+		return runLegacyStructured(output.MODULE_PB, "pig pgbackrest start", args, nil, func() error {
 			return pgbackrest.Start(pbConfig)
 		})
 	},
@@ -502,7 +494,7 @@ var pbStopCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Long:        `Prevent pgBackRest from performing operations on the stanza (for maintenance).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest stop", args, map[string]interface{}{
+		return runLegacyStructured(output.MODULE_PB, "pig pgbackrest stop", args, map[string]interface{}{
 			"force": pbStopForce,
 		}, func() error {
 			return pgbackrest.Stop(pbConfig, &pgbackrest.StopOptions{
@@ -547,14 +539,7 @@ subcommand for real-time output.`,
 		}
 		return runLogSnapshot("pig pb log", pbLogLines,
 			func() error { return pgbackrest.LogShowJSONL(pbConfig.ConfigPath, dbsu, "", pbLogLines) },
-			func() error {
-				return runLegacyStructured(legacyModulePb, "pig pgbackrest log", args, map[string]interface{}{
-					"follow": pbLogFollow,
-					"lines":  pbLogLines,
-				}, func() error {
-					return pgbackrest.LogCat(pbConfig.ConfigPath, dbsu, "", pbLogLines)
-				})
-			})
+			func() error { return pgbackrest.LogCat(pbConfig.ConfigPath, dbsu, "", pbLogLines) })
 	},
 }
 
@@ -566,7 +551,7 @@ var pbLogListCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dbsu := pbConfig.DbSU
-		return runLegacyStructured(legacyModulePb, "pig pgbackrest log list", args, nil, func() error {
+		return runLegacyStructured(output.MODULE_PB, "pig pgbackrest log list", args, nil, func() error {
 			return pgbackrest.LogList(pbConfig.ConfigPath, dbsu)
 		})
 	},
@@ -595,13 +580,7 @@ var pbLogCatCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLogSnapshot("pig pb log show", pbLogLines,
 			func() error { return pgbackrest.LogShowJSONL(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines) },
-			func() error {
-				return runLegacyStructured(legacyModulePb, "pig pgbackrest log show", args, map[string]interface{}{
-					"lines": pbLogLines,
-				}, func() error {
-					return pgbackrest.LogCat(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
-				})
-			})
+			func() error { return pgbackrest.LogCat(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines) })
 	},
 }
 
