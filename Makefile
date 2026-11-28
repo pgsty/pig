@@ -32,9 +32,9 @@ LD_FLAGS=-X 'pig/internal/config.PigVersion=$(BUILD_PIG_VERSION)' \
 #                     Build & Release                         #
 ###############################################################
 
-build-linux-amd64:
+build-linux-amd64 amd:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LD_FLAGS) -extldflags '-static'" -o pig
-build-linux-arm64:
+build-linux-arm64 arm:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LD_FLAGS) -extldflags '-static'" -o pig
 
 rel: release
@@ -128,10 +128,6 @@ dc: docs-check
 ###############################################################
 #                         Testing                            #
 ###############################################################
-arm:
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LD_FLAGS) -extldflags '-static'" -o pig
-amd:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LD_FLAGS) -extldflags '-static'" -o pig
 2m:
 	scp pig meta:/tmp/pig; ssh meta sudo mv /tmp/pig /usr/bin/pig
 2c:

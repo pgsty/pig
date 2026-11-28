@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"pig/cli/ext"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,6 +61,28 @@ func TestReleaseMetadataVersionsAgree(t *testing.T) {
 		if check.got != wantExtCount {
 			t.Errorf("%s = %q, want %q (embedded catalog has %s entries)", check.name, check.got, wantExtCount, wantExtCount)
 		}
+	}
+}
+
+// All local build targets write the same binary. Each distinct target in a
+// multi-goal invocation must build its requested architecture in order.
+func TestLinuxBuildAliasesPreserveGoalOrder(t *testing.T) {
+	makePath, err := exec.LookPath("make")
+	if err != nil {
+		t.Skip("make is unavailable")
+	}
+	out, err := exec.Command(makePath, "-n", "-j1", "LD_FLAGS=", "build-linux-amd64", "arm", "amd", "build-linux-arm64").CombinedOutput()
+	if err != nil {
+		t.Fatalf("make dry run: %v\n%s", err, out)
+	}
+	var arches []string
+	for _, field := range strings.Fields(string(out)) {
+		if arch, ok := strings.CutPrefix(field, "GOARCH="); ok {
+			arches = append(arches, arch)
+		}
+	}
+	if want := []string{"amd64", "arm64", "amd64", "arm64"}; !slices.Equal(arches, want) {
+		t.Errorf("build order = %v, want %v", arches, want)
 	}
 }
 
