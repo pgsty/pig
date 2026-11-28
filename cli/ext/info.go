@@ -7,132 +7,113 @@ import (
 
 // FormatInfo returns a formatted string of extension information
 func (e *Extension) FormatInfo() string {
+	info := e.ToInfoData()
+	// A standalone entry can have a dependency index without a name index.
+	info.RequiredBy = e.DependsOn()
+	return info.formatCatalogInfo(e)
+}
+
+func (d *ExtensionInfoData) formatCatalogInfo(entry *Extension) string {
 	var sb strings.Builder
 
 	// Top border
 	sb.WriteString("╭──────────────────────────────────────────────────────────────────────────────────────────────╮\n")
 
 	// Name
-	sb.WriteString(fmt.Sprintf("│ %-92s │\n", e.Name))
+	fmt.Fprintf(&sb, "│ %-92s │\n", d.Name)
 	sb.WriteString("├──────────────────────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// Description
-	sb.WriteString(fmt.Sprintf("│ %-92s │\n", truncate(e.EnDesc, 92)))
+	fmt.Fprintf(&sb, "│ %-92s │\n", truncate(d.Description, 92))
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
 
-	// Basic info (removed State line)
-	sb.WriteString(fmt.Sprintf("│ Extension    │ %-77s │\n", e.Name))
-	sb.WriteString(fmt.Sprintf("│ Package      │ %-77s │\n", e.Pkg))
-	sb.WriteString(fmt.Sprintf("│ Leading Ext  │ %-77s │\n", e.LeadExt))
-	sb.WriteString(fmt.Sprintf("│ Category     │ %-77s │\n", e.Category))
-	sb.WriteString(fmt.Sprintf("│ License      │ %-77s │\n", e.License))
-	sb.WriteString(fmt.Sprintf("│ Language     │ %-77s │\n", e.Lang))
-	sb.WriteString(fmt.Sprintf("│ Website      │ %-77s │\n", truncate(e.URL, 80)))
-	sb.WriteString(fmt.Sprintf("│ Details      │ %-77s │\n", e.SummaryURL()))
-	if e.Source != "" {
-		sb.WriteString(fmt.Sprintf("│ Source       │ %-77s │\n", e.Source))
+	// Basic info
+	fmt.Fprintf(&sb, "│ Extension    │ %-77s │\n", d.Name)
+	fmt.Fprintf(&sb, "│ Package      │ %-77s │\n", d.Pkg)
+	fmt.Fprintf(&sb, "│ Leading Ext  │ %-77s │\n", d.LeadExt)
+	fmt.Fprintf(&sb, "│ Category     │ %-77s │\n", d.Category)
+	fmt.Fprintf(&sb, "│ License      │ %-77s │\n", d.License)
+	fmt.Fprintf(&sb, "│ Language     │ %-77s │\n", d.Language)
+	fmt.Fprintf(&sb, "│ Website      │ %-77s │\n", truncate(d.URL, 80))
+	fmt.Fprintf(&sb, "│ Details      │ %-77s │\n", entry.SummaryURL())
+	if d.Source != "" {
+		fmt.Fprintf(&sb, "│ Source       │ %-77s │\n", d.Source)
 	}
 
-	// Properties section - redesigned with balanced proportions
+	// Properties
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 	sb.WriteString("│ Properties                                                                                   │\n")
 	sb.WriteString("├──────────────┬────────────┬─────────────┬───────────┬────────────┬─────────────┬─────────────┤\n")
 	sb.WriteString("│  Attributes  │ Has Binary │ Has Library │ Need Load │ Create DDL │ Relocatable │   Trusted   │\n")
 	sb.WriteString("├──────────────┼────────────┼─────────────┼───────────┼────────────┼─────────────┼─────────────┤\n")
-	sb.WriteString(fmt.Sprintf("│%s│%s│%s│%s│%s│%s│%s│\n",
-		centerStr(e.GetFlag(), 14),
-		centerStr(yesNo(e.HasBin), 12),
-		centerStr(yesNo(e.HasLib), 13),
-		centerStr(yesNo(e.NeedLoad), 11),
-		centerStr(yesNo(e.NeedDDL), 12),
-		centerStr(triStateTF(e.Relocatable), 13),
-		centerStr(triStateTF(e.Trusted), 13)))
+	fmt.Fprintf(&sb, "│%s│%s│%s│%s│%s│%s│%s│\n",
+		centerStr(entry.GetFlag(), 14),
+		centerStr(yesNo(d.Properties.HasBin), 12),
+		centerStr(yesNo(d.Properties.HasLib), 13),
+		centerStr(yesNo(d.Properties.NeedLoad), 11),
+		centerStr(yesNo(d.Properties.NeedDDL), 12),
+		centerStr(triStateTF(d.Properties.Relocatable), 13),
+		centerStr(triStateTF(d.Properties.Trusted), 13))
 	sb.WriteString("├──────────────┴────────────┴─────────────┴───────────┴────────────┴─────────────┴─────────────┤\n")
 
 	// Relationship section
 	sb.WriteString("│ Relationship                                                                                 │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	sb.WriteString(fmt.Sprintf("│ Requires:    │ %-77s │\n", truncate(strings.Join(e.Requires, ", "), 77)))
-	sb.WriteString(fmt.Sprintf("│ Required By: │ %-77s │\n", truncate(strings.Join(e.DependsOn(), ", "), 77)))
-	sb.WriteString(fmt.Sprintf("│ See Also:    │ %-77s │\n", truncate(strings.Join(e.SeeAlso, ", "), 77)))
+	fmt.Fprintf(&sb, "│ Requires:    │ %-77s │\n", truncate(strings.Join(d.Requires, ", "), 77))
+	fmt.Fprintf(&sb, "│ Required By: │ %-77s │\n", truncate(strings.Join(d.RequiredBy, ", "), 77))
+	fmt.Fprintf(&sb, "│ See Also:    │ %-77s │\n", truncate(strings.Join(d.SeeAlso, ", "), 77))
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// EXT Summary section
 	sb.WriteString("│ EXT Summary                                                                                  │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	sb.WriteString(fmt.Sprintf("│ Repository   │ %-77s │\n", e.Repo))
-	sb.WriteString(fmt.Sprintf("│ Version      │ %-77s │\n", e.Version))
-	sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", strings.Join(filterActivePGVersionStrings(e.PgVer), ", ")))
-	sb.WriteString(fmt.Sprintf("│ Schemas      │ %-77s │\n", truncate(strings.Join(e.Schemas, ", "), 77)))
+	fmt.Fprintf(&sb, "│ Repository   │ %-77s │\n", entry.Repo)
+	fmt.Fprintf(&sb, "│ Version      │ %-77s │\n", d.Version)
+	fmt.Fprintf(&sb, "│ PG Version   │ %-77s │\n", strings.Join(d.PgVer, ", "))
+	fmt.Fprintf(&sb, "│ Schemas      │ %-77s │\n", truncate(strings.Join(d.Schemas, ", "), 77))
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 
-	// RPM Package section (if available)
-	if e.RpmRepo != "" {
-		sb.WriteString("│ RPM Package                                                                                  │\n")
-		sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-		sb.WriteString(fmt.Sprintf("│ Package      │ %-77s │\n", e.RpmPkg))
-		sb.WriteString(fmt.Sprintf("│ Repository   │ %-77s │\n", e.RpmRepo))
-		sb.WriteString(fmt.Sprintf("│ Version      │ %-77s │\n", e.RpmVer))
-		sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", strings.Join(filterActivePGVersionStrings(e.RpmPg), ", ")))
-		if len(e.RpmDeps) > 0 {
-			sb.WriteString(fmt.Sprintf("│ Dependency   │ %-77s │\n", truncate(strings.Join(e.RpmDeps, ", "), 77)))
-		}
-		sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
-	}
-
-	// DEB Package section (if available)
-	if e.DebRepo != "" {
-		sb.WriteString("│ DEB Package                                                                                  │\n")
-		sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-		sb.WriteString(fmt.Sprintf("│ Package      │ %-77s │\n", e.DebPkg))
-		sb.WriteString(fmt.Sprintf("│ Repository   │ %-77s │\n", e.DebRepo))
-		sb.WriteString(fmt.Sprintf("│ Version      │ %-77s │\n", e.DebVer))
-		sb.WriteString(fmt.Sprintf("│ PG Version   │ %-77s │\n", strings.Join(filterActivePGVersionStrings(e.DebPg), ", ")))
-		if len(e.DebDeps) > 0 {
-			sb.WriteString(fmt.Sprintf("│ Dependency   │ %-77s │\n", truncate(strings.Join(e.DebDeps, ", "), 77)))
-		}
-		sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
-	}
+	writeInfoPackage(&sb, "RPM", d.RpmPackage)
+	writeInfoPackage(&sb, "DEB", d.DebPackage)
 
 	// Operation section
 	sb.WriteString("│ Operation                                                                                    │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	fmt.Fprintf(&sb, "│ INSTALL      │ %-77s │\n", "pig ext add "+e.commandPackage())
-
-	// CONFIG line - check Extra["lib"] first
-	if e.NeedLoad {
-		libName := e.GetExtraString("lib")
-		if libName == "" {
-			libName = e.Name
-		}
-		sb.WriteString(fmt.Sprintf("│ CONFIG       │ %-77s │\n", fmt.Sprintf("shared_preload_libraries = '%s'", libName)))
+	fmt.Fprintf(&sb, "│ INSTALL      │ %-77s │\n", d.Operations.Install)
+	if d.Operations.Config != "" {
+		fmt.Fprintf(&sb, "│ CONFIG       │ %-77s │\n", d.Operations.Config)
 	}
-
-	// CREATE line
-	if e.NeedDDL {
-		createSQL := fmt.Sprintf("CREATE EXTENSION %s;", e.Name)
-		if len(e.Requires) > 0 {
-			createSQL = fmt.Sprintf("CREATE EXTENSION %s CASCADE;", e.Name)
-		}
-		sb.WriteString(fmt.Sprintf("│ CREATE       │ %-77s │\n", createSQL))
+	if d.Operations.Create != "" {
+		fmt.Fprintf(&sb, "│ CREATE       │ %-77s │\n", d.Operations.Create)
 	}
-
-	// BUILD line - always present
-	buildCmd := e.GetBuildCommand()
-	sb.WriteString(fmt.Sprintf("│ BUILD        │ %-77s │\n", buildCmd))
+	fmt.Fprintf(&sb, "│ BUILD        │ %-77s │\n", d.Operations.Build)
 
 	// Comments (only if comment exists)
-	if e.Comment != "" {
+	if d.Comment != "" {
 		sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
-		sb.WriteString(fmt.Sprintf("│ Comment: %-83s │\n", truncate(e.Comment, 83)))
+		fmt.Fprintf(&sb, "│ Comment: %-83s │\n", truncate(d.Comment, 83))
 		sb.WriteString("╰──────────────────────────────────────────────────────────────────────────────────────────────╯")
 	} else {
 		sb.WriteString("╰──────────────┴───────────────────────────────────────────────────────────────────────────────╯")
 	}
 
-	// Bottom border
-
 	return sb.String()
+}
+
+func writeInfoPackage(sb *strings.Builder, kind string, pkg *PackageInfo) {
+	if pkg == nil {
+		return
+	}
+	fmt.Fprintf(sb, "│ %-92s │\n", kind+" Package")
+	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
+	fmt.Fprintf(sb, "│ Package      │ %-77s │\n", pkg.Package)
+	fmt.Fprintf(sb, "│ Repository   │ %-77s │\n", pkg.Repository)
+	fmt.Fprintf(sb, "│ Version      │ %-77s │\n", pkg.Version)
+	fmt.Fprintf(sb, "│ PG Version   │ %-77s │\n", strings.Join(pkg.PgVer, ", "))
+	if len(pkg.Deps) > 0 {
+		fmt.Fprintf(sb, "│ Dependency   │ %-77s │\n", truncate(strings.Join(pkg.Deps, ", "), 77))
+	}
+	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 }
 
 // Helper functions

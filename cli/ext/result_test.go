@@ -4,6 +4,7 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package ext
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"pig/internal/config"
@@ -12,6 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 )
 
 func withExtResultEnv(t *testing.T, catalog *ExtensionCatalog, pg *PostgresInstall, osType, osCode, osArch, osVer string) {
@@ -181,6 +184,97 @@ func TestExtensionToInfoData(t *testing.T) {
 /********************
  * Query Result Tests (List / Info / Status / Avail / Scan)
  ********************/
+
+func TestExtensionInfoFallsBackToCollectedDataAfterCatalogReload(t *testing.T) {
+	catalog := loadEmbeddedCatalogForTest(t)
+	withExtResultEnv(t, catalog, nil, config.DistroEL, "el9", "amd64", "9")
+	result := GetExtensionInfo([]string{"postgis"})
+	info, ok := result.Data.(*ExtensionInfoData)
+	if !ok || !result.Success {
+		t.Fatalf("unexpected info result: %+v", result)
+	}
+	before := result.Text()
+	for _, field := range []string{"RPM Package", "DEB Package", info.Operations.Install, info.Operations.Build} {
+		if !strings.Contains(before, field) {
+			t.Fatalf("catalog detail missing %q", field)
+		}
+	}
+	wire, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded ExtensionInfoData
+	if err := json.Unmarshal(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Text() != info.Text() {
+		t.Fatal("decoded details did not use the available catalog entry")
+	}
+	if err := catalog.Load([]byte("header\n")); err != nil {
+		t.Fatal(err)
+	}
+	if after := info.Text(); after != decoded.Text() || !strings.Contains(after, info.Operations.Install) {
+		t.Fatal("detached details lost their collected operation")
+	}
+	if !strings.HasPrefix(decoded.Text(), "Extension: postgis (") {
+		t.Fatal("decoded details without a catalog entry lost their compact text format")
+	}
+}
+
+func TestExtensionInfoUsesRowSelectedByPackage(t *testing.T) {
+	first := &Extension{Name: "fixture", Pkg: "package_a", Lead: true, Version: "1", EnDesc: "first build"}
+	second := &Extension{Name: "fixture", Pkg: "package_b", Lead: true, Version: "2", EnDesc: "second build"}
+	catalog := makeTestCatalog(first, second)
+	withExtResultEnv(t, catalog, nil, config.DistroEL, "el9", "amd64", "9")
+	result := GetExtensionInfo([]string{first.Pkg})
+	info := result.Data.(*ExtensionInfoData)
+	if info.Pkg != first.Pkg || !strings.Contains(result.Text(), info.Operations.Install) || strings.Contains(result.Text(), second.Pkg) {
+		t.Fatalf("package lookup must display %s, got %s", first.Pkg, result.Text())
+	}
+	// Reusing a package name and extension name for a newer revision cannot
+	// supply extra table fields for the old result.
+	first.Version = "3"
+	if text := info.Text(); !strings.HasPrefix(text, "Extension: fixture (package_a)") || !strings.Contains(text, "  Version: 1 ") {
+		t.Fatalf("expected the collected package and version after replacement, got %s", text)
+	}
+}
+
+func TestExtensionInfoDecodeIntoCollectedResult(t *testing.T) {
+	catalog := loadEmbeddedCatalogForTest(t)
+	withExtResultEnv(t, catalog, nil, config.DistroEL, "el9", "amd64", "9")
+	second := GetExtensionInfo([]string{"vector"}).Data.(*ExtensionInfoData)
+	for _, codec := range []struct {
+		name   string
+		encode func(any) ([]byte, error)
+		decode func([]byte, any) error
+	}{
+		{"JSON", json.Marshal, json.Unmarshal},
+		{"YAML", yaml.Marshal, yaml.Unmarshal},
+	} {
+		t.Run(codec.name, func(t *testing.T) {
+			first := GetExtensionInfo([]string{"postgis"}).Data.(*ExtensionInfoData)
+			wire, err := codec.encode(second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := codec.decode(wire, first); err != nil {
+				t.Fatal(err)
+			}
+			if first.Text() != second.Text() {
+				t.Fatal("decoded result contains display fields from the previous extension")
+			}
+		})
+	}
+}
+
+func TestFormatInfoUsesStandaloneDependencyIndex(t *testing.T) {
+	extension := &Extension{Name: "fixture"}
+	catalog := &ExtensionCatalog{Dependency: map[string][]string{"fixture": {"downstream"}}}
+	withExtResultEnv(t, catalog, nil, "", "", "", "")
+	if !strings.Contains(extension.FormatInfo(), "downstream") {
+		t.Fatal("text omitted a reverse dependency from the catalog index")
+	}
+}
 
 func TestListExtensions(t *testing.T) {
 	t.Run("nil catalog fails", func(t *testing.T) {

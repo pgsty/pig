@@ -75,28 +75,8 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 		PgVer:      filterActivePGVersionStrings(e.PgVer),
 		Schemas:    e.Schemas,
 		Comment:    e.Comment,
-	}
-
-	// RPM package info
-	if e.RpmRepo != "" {
-		info.RpmPackage = &PackageInfo{
-			Package:    e.RpmPkg,
-			Repository: e.RpmRepo,
-			Version:    e.RpmVer,
-			PgVer:      filterActivePGVersionStrings(e.RpmPg),
-			Deps:       e.RpmDeps,
-		}
-	}
-
-	// DEB package info
-	if e.DebRepo != "" {
-		info.DebPackage = &PackageInfo{
-			Package:    e.DebPkg,
-			Repository: e.DebRepo,
-			Version:    e.DebVer,
-			PgVer:      filterActivePGVersionStrings(e.DebPg),
-			Deps:       e.DebDeps,
-		}
+		RpmPackage: catalogPackageInfo(e.RpmPkg, e.RpmRepo, e.RpmVer, e.RpmPg, e.RpmDeps),
+		DebPackage: catalogPackageInfo(e.DebPkg, e.DebRepo, e.DebVer, e.DebPg, e.DebDeps),
 	}
 
 	// Operations
@@ -122,4 +102,17 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 	}
 
 	return info
+}
+
+func catalogPackageInfo(name, repository, version string, majors, deps []string) *PackageInfo {
+	if repository == "" {
+		return nil
+	}
+	return &PackageInfo{
+		Package:    name,
+		Repository: repository,
+		Version:    version,
+		PgVer:      filterActivePGVersionStrings(majors),
+		Deps:       deps,
+	}
 }

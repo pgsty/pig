@@ -128,14 +128,22 @@ func flagsFromSummary(s *ExtensionSummary) string {
 }
 
 // Text returns a human-readable formatted extension info.
-// Matches output quality of Extension.FormatInfo().
 func (d *ExtensionInfoData) Text() string {
 	if d == nil {
 		return ""
 	}
-	// Delegate to FormatInfo on the original Extension if available in catalog
+	// The full table also needs fields outside the wire format. A package
+	// alias can select a different catalog row with the same extension name.
 	if Catalog != nil {
-		if e, ok := Catalog.ExtNameMap[d.Name]; ok {
+		e := Catalog.ExtNameMap[d.Name]
+		if d.Pkg != "" && (e == nil || e.Pkg != d.Pkg) {
+			e = Catalog.ExtPkgMap[d.Pkg]
+		}
+		if e != nil && e.Name == d.Name && (d.Version == "" || e.Version == d.Version) {
+			if d.Properties != nil && d.Operations != nil {
+				return d.formatCatalogInfo(e)
+			}
+			// Older or partial records can still use the matching catalog entry.
 			return e.FormatInfo()
 		}
 	}
