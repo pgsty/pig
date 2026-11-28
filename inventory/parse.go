@@ -15,8 +15,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/goccy/go-yaml/lexer"
-	"github.com/goccy/go-yaml/token"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -43,9 +41,9 @@ type nodeRef struct {
 }
 
 // Parse parses one non-empty UTF-8 YAML document while retaining its exact
-// source representation. goccy/go-yaml identifies comment tokens while the
-// private yaml.Node tree supplies semantics; neither is used for write-back
-// marshaling.
+// source representation. The private yaml.Node tree supplies semantics and
+// scalar boundaries for lossless comment indexing; it is never used for
+// write-back marshaling.
 func Parse(name string, source []byte) (*Document, error) {
 	if !utf8.Valid(source) {
 		return nil, fmt.Errorf("%s: inventory source is not valid UTF-8", sourceName(name))
@@ -54,7 +52,6 @@ func Parse(name string, source []byte) (*Document, error) {
 		return nil, fmt.Errorf("%s: inventory must contain one non-empty YAML document", sourceName(name))
 	}
 
-	tokens := lexer.Tokenize(string(source))
 	root, err := decodeOneYAMLDocument(source)
 	if err != nil {
 		return nil, fmt.Errorf("%s: invalid YAML: %w", sourceName(name), err)
@@ -72,7 +69,7 @@ func Parse(name string, source []byte) (*Document, error) {
 		keyPaths:   make(map[string][]Path),
 	}
 	doc.indexScalarContexts(root, false)
-	if err := doc.indexComments(tokens); err != nil {
+	if err := doc.indexComments(); err != nil {
 		return nil, fmt.Errorf("%s: invalid YAML source index: %w", sourceName(name), err)
 	}
 	var rootValue Value
@@ -149,8 +146,7 @@ func detectNewline(source []byte) string {
 	return "\n"
 }
 
-// offsetAt computes byte offsets from the parser's one-based rune column. It
-// intentionally never uses token.Position.Offset (see goccy/go-yaml #856).
+// offsetAt computes byte offsets from the parser's one-based rune column.
 func (d *Document) offsetAt(line, column int) (int, bool) {
 	if d == nil || line < 1 || line > len(d.lineStarts) || column < 1 {
 		return 0, false
@@ -197,64 +193,115 @@ func (d *Document) sourceRange(span byteSpan) SourceRange {
 	return SourceRange{Start: d.positionAt(span.start), End: d.positionAt(span.end)}
 }
 
-// indexComments uses goccy's lexer only to decide which source lines contain
-// YAML comments. The token offset/origin is deliberately not trusted: comment
-// tokens may include leading trivia, and their byte offset can drift after a
-// prior comment. The comment text is instead tail-anchored on its source line.
-func (d *Document) indexComments(tokens token.Tokens) error {
-	for _, tok := range tokens {
-		if tok == nil || tok.Type != token.CommentType {
-			continue
+// indexComments locates every YAML comment span in d.source without a second
+// YAML lexer. Quoted scalars and block-scalar body lines are excluded using the
+// parsed yaml.Node AST; everywhere else, YAML 1.2 grammar dictates that '#'
+// starts a comment if and only if it is at line start or preceded by space/tab.
+func (d *Document) indexComments() error {
+	var excluded []byteSpan
+	d.collectNonCommentSpans(d.root, &excluded)
+	sort.Slice(excluded, func(i, j int) bool {
+		if excluded[i].start != excluded[j].start {
+			return excluded[i].start < excluded[j].start
 		}
-		span, err := d.locateComment(tok)
-		if err != nil {
-			return err
+		return excluded[i].end < excluded[j].end
+	})
+
+	exIdx := 0
+	for lineIdx := 0; lineIdx < len(d.lineStarts); lineIdx++ {
+		lineStart := d.lineStarts[lineIdx]
+		lineEnd := d.lineEnd(lineStart, false)
+		if lineEnd > lineStart && d.source[lineEnd-1] == '\r' {
+			lineEnd--
 		}
-		d.comments = append(d.comments, span)
+		for i := lineStart; i < lineEnd; i++ {
+			for exIdx < len(excluded) && excluded[exIdx].end <= i {
+				exIdx++
+			}
+			if exIdx < len(excluded) && i >= excluded[exIdx].start && i < excluded[exIdx].end {
+				i = excluded[exIdx].end - 1
+				continue
+			}
+			if d.source[i] == '#' && (i == lineStart || d.source[i-1] == ' ' || d.source[i-1] == '\t') {
+				d.comments = append(d.comments, byteSpan{start: i, end: lineEnd})
+				break
+			}
+		}
 	}
 	return d.normalizeCommentSpans()
 }
 
-func (d *Document) locateComment(tok *token.Token) (byteSpan, error) {
-	if tok.Position == nil {
-		return byteSpan{}, errors.New("comment token has no source position")
+func (d *Document) collectNonCommentSpans(node *yaml.Node, out *[]byteSpan) {
+	if node == nil {
+		return
 	}
-	line := tok.Position.Line
-	if line < 1 || line > len(d.lineStarts) {
-		return byteSpan{}, fmt.Errorf("comment position is outside source at line %d", line)
-	}
-	lineStart := d.lineStarts[line-1]
-	lineEnd := d.lineEnd(lineStart, false)
-	if lineEnd > lineStart && d.source[lineEnd-1] == '\r' {
-		lineEnd--
-	}
-	value := []byte(tok.Value)
-	hash := lineEnd - len(value) - 1
-	if hash < lineStart || hash >= lineEnd || d.source[hash] != '#' || !bytes.Equal(d.source[hash+1:lineEnd], value) {
-		var err error
-		hash, err = d.searchCommentHash(lineStart, lineEnd, value, line)
-		if err != nil {
-			return byteSpan{}, err
+	if node.Kind == yaml.ScalarNode {
+		switch {
+		case node.Style&yaml.SingleQuotedStyle != 0:
+			if start, ok := d.styledScalarStart(node, '\''); ok {
+				if end := d.scanScalarEnd(start, d.scalarFlow[node]); end > start {
+					*out = append(*out, byteSpan{start: start, end: end})
+				}
+			}
+		case node.Style&yaml.DoubleQuotedStyle != 0:
+			if start, ok := d.styledScalarStart(node, '"'); ok {
+				if end := d.scanScalarEnd(start, d.scalarFlow[node]); end > start {
+					*out = append(*out, byteSpan{start: start, end: end})
+				}
+			}
+		case node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+			if start, ok := d.styledScalarStart(node, '|', '>'); ok {
+				end := d.blockScalarEnd(node, start)
+				// Preserve comments on the block scalar header line (e.g. `key: |- # comment`),
+				// while excluding all indented body lines from comment scanning.
+				if bodyStart := d.lineEnd(start, true); bodyStart < end {
+					*out = append(*out, byteSpan{start: bodyStart, end: end})
+				}
+			}
 		}
 	}
-	if hash < 0 || (hash > lineStart && d.source[hash-1] != ' ' && d.source[hash-1] != '\t') {
-		return byteSpan{}, fmt.Errorf("comment cannot be located at line %d", line)
+	for _, child := range node.Content {
+		d.collectNonCommentSpans(child, out)
 	}
-	return byteSpan{start: hash, end: lineEnd}, nil
 }
 
-func (d *Document) searchCommentHash(lineStart, lineEnd int, value []byte, line int) (int, error) {
-	hash := -1
-	for candidate := lineStart; candidate < lineEnd; candidate++ {
-		if d.source[candidate] != '#' || !bytes.Equal(d.source[candidate+1:lineEnd], value) {
+func (d *Document) styledScalarStart(node *yaml.Node, indicators ...byte) (int, bool) {
+	start, ok := d.offsetAt(node.Line, node.Column)
+	if !ok || start >= len(d.source) {
+		return 0, false
+	}
+	matches := func(b byte) bool {
+		for _, want := range indicators {
+			if b == want {
+				return true
+			}
+		}
+		return false
+	}
+	if matches(d.source[start]) {
+		return start, true
+	}
+	// If yaml.Node positioned on a preceding anchor/tag property, advance past
+	// property tokens and whitespace until reaching the scalar indicator.
+	i := start
+	for i < len(d.source) {
+		b := d.source[i]
+		if matches(b) {
+			return i, true
+		}
+		if b == '&' || b == '!' {
+			for i < len(d.source) && d.source[i] != ' ' && d.source[i] != '\t' && d.source[i] != '\r' && d.source[i] != '\n' {
+				i++
+			}
 			continue
 		}
-		if hash >= 0 {
-			return -1, fmt.Errorf("comment cannot be located uniquely at line %d", line)
+		if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+			i++
+			continue
 		}
-		hash = candidate
+		break
 	}
-	return hash, nil
+	return 0, false
 }
 
 func (d *Document) normalizeCommentSpans() error {
@@ -575,6 +622,20 @@ func isYAMLSeparator(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == ',' || b == ']' || b == '}' || b == '{' || b == '['
 }
 
+func parseBlockScalarHeaderIndent(header []byte) int {
+	for i := 1; i < len(header); i++ {
+		b := header[i]
+		if b == '+' || b == '-' {
+			continue
+		}
+		if b >= '1' && b <= '9' {
+			return int(b - '0')
+		}
+		break
+	}
+	return 0
+}
+
 func (d *Document) blockScalarEnd(node *yaml.Node, start int) int {
 	headerLine := node.Line
 	headerStart := d.lineStarts[max(headerLine-1, 0)]
@@ -582,6 +643,10 @@ func (d *Document) blockScalarEnd(node *yaml.Node, start int) int {
 	keyIndent := 0
 	for headerStart+keyIndent < headerEnd && d.source[headerStart+keyIndent] == ' ' {
 		keyIndent++
+	}
+	minIndent := -1
+	if explicitIndent := parseBlockScalarHeaderIndent(d.source[start:headerEnd]); explicitIndent > 0 {
+		minIndent = keyIndent + explicitIndent
 	}
 	last := d.lineEnd(start, true)
 	for line := headerLine + 1; line <= len(d.lineStarts); line++ {
@@ -596,7 +661,12 @@ func (d *Document) blockScalarEnd(node *yaml.Node, start int) int {
 		for lineStart+indent < lineEnd && d.source[lineStart+indent] == ' ' {
 			indent++
 		}
-		if indent <= keyIndent {
+		if minIndent < 0 {
+			if indent <= keyIndent {
+				break
+			}
+			minIndent = indent
+		} else if indent < minIndent {
 			break
 		}
 		last = d.lineEnd(lineStart, true)

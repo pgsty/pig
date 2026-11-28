@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goccy/go-yaml/lexer"
-	"github.com/goccy/go-yaml/token"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -874,19 +872,107 @@ func TestPigstyConfCorpusCommentIndexComplete(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := 0
-		for _, item := range lexer.Tokenize(string(source)) {
-			if item != nil && item.Type == token.CommentType {
-				want++
-			}
-		}
-		if len(doc.comments) != want {
-			t.Fatalf("%s: indexed comments=%d, lexer comments=%d", file, len(doc.comments), want)
-		}
+		indexedByText := make(map[string]int, len(doc.comments))
 		for _, comment := range doc.comments {
 			if !comment.valid(len(source)) || source[comment.start] != '#' {
 				t.Fatalf("%s: invalid comment span %+v", file, comment)
 			}
+			lineIdx := doc.positionAt(comment.start).Line - 1
+			lineStart := doc.lineStarts[lineIdx]
+			if comment.start > lineStart && source[comment.start-1] != ' ' && source[comment.start-1] != '\t' {
+				t.Fatalf("%s: comment span %+v not preceded by whitespace", file, comment)
+			}
+			if comment.end < len(source) && source[comment.end] != '\n' && source[comment.end] != '\r' {
+				t.Fatalf("%s: comment span %+v does not end at line boundary", file, comment)
+			}
+			indexedByText[string(source[comment.start:comment.end])]++
+		}
+		// Every comment attached by yaml.v4's parser must appear in doc.comments.
+		var rawDoc yaml.Node
+		if err := yaml.Unmarshal(source, &rawDoc); err != nil {
+			t.Fatal(err)
+		}
+		var checkYAMLComments func(*yaml.Node)
+		checkYAMLComments = func(n *yaml.Node) {
+			if n == nil {
+				return
+			}
+			for _, block := range []string{n.HeadComment, n.LineComment, n.FootComment} {
+				for _, line := range strings.Split(block, "\n") {
+					trimmed := strings.TrimSpace(line)
+					if strings.HasPrefix(trimmed, "#") && indexedByText[trimmed] == 0 {
+						t.Fatalf("%s: yaml.v4 comment %q missing from doc.comments", file, trimmed)
+					}
+				}
+			}
+			for _, child := range n.Content {
+				checkYAMLComments(child)
+			}
+		}
+		checkYAMLComments(&rawDoc)
+	}
+}
+
+func TestCommentIndexEdgeCases(t *testing.T) {
+	source := []byte(strings.Join([]string{
+		"# leading comment",
+		"--- # doc header comment",
+		"all:",
+		"  vars:",
+		`    "key # quoted": "val \" # quoted \\" # after double quote`,
+		`    single: 'line1 '' # still single`,
+		`      # still single' # after single quote`,
+		`    url: https://example.com/#frag # after url`,
+		`    anchored: &anc "a # b" # after anchor`,
+		`    tagged: !!str 'c # d' # after tag`,
+		`    block: |- # block header comment`,
+		`      # body comment-like line`,
+		`      echo "hello # world"`,
+		`    indented: | # auto-indent block header`,
+		`        # body line at indent 8`,
+		`      # comment between key and body indent`,
+		`    flow_map: {a: "x # y", # flow map comment`,
+		`      b: 1} # after flow map`,
+		`    flow_seq: [1, # flow seq comment`,
+		`      'z # w'] # after flow seq`,
+		`    empty_comment: 1 #`,
+		`... # trailing doc comment`,
+		`# eof comment without newline`,
+	}, "\r\n"))
+
+	doc, err := Parse("edge-comments.yml", source)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	want := []string{
+		"# leading comment",
+		"# doc header comment",
+		"# after double quote",
+		"# after single quote",
+		"# after url",
+		"# after anchor",
+		"# after tag",
+		"# block header comment",
+		"# auto-indent block header",
+		"# comment between key and body indent",
+		"# flow map comment",
+		"# after flow map",
+		"# flow seq comment",
+		"# after flow seq",
+		"#",
+		"# trailing doc comment",
+		"# eof comment without newline",
+	}
+	var got []string
+	for _, span := range doc.comments {
+		got = append(got, string(doc.source[span.start:span.end]))
+	}
+	if len(got) != len(want) {
+		t.Fatalf("indexed %d comments:\n got=%q\nwant=%q", len(got), got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("comment[%d] = %q, want %q", i, got[i], want[i])
 		}
 	}
 }
