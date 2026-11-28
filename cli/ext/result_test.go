@@ -242,7 +242,7 @@ func TestExtensionInfoUsesRowSelectedByPackage(t *testing.T) {
 func TestExtensionInfoDecodeIntoCollectedResult(t *testing.T) {
 	catalog := loadEmbeddedCatalogForTest(t)
 	withExtResultEnv(t, catalog, nil, config.DistroEL, "el9", "amd64", "9")
-	second := GetExtensionInfo([]string{"vector"}).Data.(*ExtensionInfoData)
+	second := GetExtensionInfo([]string{"pg_trgm"}).Data.(*ExtensionInfoData)
 	for _, codec := range []struct {
 		name   string
 		encode func(any) ([]byte, error)
@@ -252,7 +252,7 @@ func TestExtensionInfoDecodeIntoCollectedResult(t *testing.T) {
 		{"YAML", yaml.Marshal, yaml.Unmarshal},
 	} {
 		t.Run(codec.name, func(t *testing.T) {
-			first := GetExtensionInfo([]string{"postgis"}).Data.(*ExtensionInfoData)
+			first := GetExtensionInfo([]string{"pg_cron"}).Data.(*ExtensionInfoData)
 			wire, err := codec.encode(second)
 			if err != nil {
 				t.Fatal(err)
@@ -264,6 +264,35 @@ func TestExtensionInfoDecodeIntoCollectedResult(t *testing.T) {
 				t.Fatal("decoded result contains display fields from the previous extension")
 			}
 		})
+	}
+}
+
+func TestExtensionInfoFullTableReflectsCatalogReload(t *testing.T) {
+	catalog := loadEmbeddedCatalogForTest(t)
+	withExtResultEnv(t, catalog, nil, "", "", "", "")
+	// Collect from an older row that required preloading.
+	catalog.ExtNameMap["pg_trgm"].NeedLoad = true
+	info := GetExtensionInfo([]string{"pg_trgm"}).Data.(*ExtensionInfoData)
+	if !strings.Contains(info.Text(), "shared_preload_libraries") {
+		t.Fatal("expected the older entry to require preloading")
+	}
+	if err := catalog.Load(nil); err != nil {
+		t.Fatal(err)
+	}
+	if info.Text() != catalog.ExtNameMap["pg_trgm"].FormatInfo() {
+		t.Fatal("full table mixed collected fields with the reloaded catalog row")
+	}
+}
+
+func TestExtensionInfoMatchesBothIndexesByVersion(t *testing.T) {
+	lead := &Extension{Name: "fixture", Pkg: "bundle", Version: "1", Lead: true}
+	other := &Extension{Name: "fixture", Pkg: "bundle", Version: "2"}
+	withExtResultEnv(t, makeTestCatalog(lead, other), nil, "", "", "", "")
+	for name, want := range map[string]*Extension{lead.Pkg: lead, other.Name: other} {
+		info := GetExtensionInfo([]string{name}).Data.(*ExtensionInfoData)
+		if info.Version != want.Version || info.Text() != want.FormatInfo() {
+			t.Fatalf("lookup %q should display the full table for version %s", name, want.Version)
+		}
 	}
 }
 

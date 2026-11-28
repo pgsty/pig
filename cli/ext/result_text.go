@@ -132,19 +132,16 @@ func (d *ExtensionInfoData) Text() string {
 	if d == nil {
 		return ""
 	}
-	// The full table also needs fields outside the wire format. A package
-	// alias can select a different catalog row with the same extension name.
+	// The full table belongs to a catalog entry. A package alias can select
+	// a different row from the name index, even within the same package.
 	if Catalog != nil {
-		e := Catalog.ExtNameMap[d.Name]
-		if d.Pkg != "" && (e == nil || e.Pkg != d.Pkg) {
-			e = Catalog.ExtPkgMap[d.Pkg]
-		}
-		if e != nil && e.Name == d.Name && (d.Version == "" || e.Version == d.Version) {
-			if d.Properties != nil && d.Operations != nil {
-				return d.formatCatalogInfo(e)
+		for _, entry := range []*Extension{Catalog.ExtNameMap[d.Name], Catalog.ExtPkgMap[d.Pkg]} {
+			if entry == nil || entry.Name != d.Name {
+				continue
 			}
-			// Older or partial records can still use the matching catalog entry.
-			return e.FormatInfo()
+			if (d.Pkg == "" || entry.Pkg == d.Pkg) && (d.Version == "" || entry.Version == d.Version) {
+				return entry.FormatInfo()
+			}
 		}
 	}
 	// Fallback: build a simplified text representation from DTO data

@@ -5,39 +5,33 @@ import (
 	"strings"
 )
 
-// FormatInfo returns a formatted string of extension information
+// FormatInfo renders a full table from this catalog entry.
 func (e *Extension) FormatInfo() string {
 	info := e.ToInfoData()
-	// A standalone entry can have a dependency index without a name index.
-	info.RequiredBy = e.DependsOn()
-	return info.formatCatalogInfo(e)
-}
-
-func (d *ExtensionInfoData) formatCatalogInfo(entry *Extension) string {
 	var sb strings.Builder
 
 	// Top border
 	sb.WriteString("╭──────────────────────────────────────────────────────────────────────────────────────────────╮\n")
 
 	// Name
-	fmt.Fprintf(&sb, "│ %-92s │\n", d.Name)
+	fmt.Fprintf(&sb, "│ %-92s │\n", info.Name)
 	sb.WriteString("├──────────────────────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// Description
-	fmt.Fprintf(&sb, "│ %-92s │\n", truncate(d.Description, 92))
+	fmt.Fprintf(&sb, "│ %-92s │\n", truncate(info.Description, 92))
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// Basic info
-	fmt.Fprintf(&sb, "│ Extension    │ %-77s │\n", d.Name)
-	fmt.Fprintf(&sb, "│ Package      │ %-77s │\n", d.Pkg)
-	fmt.Fprintf(&sb, "│ Leading Ext  │ %-77s │\n", d.LeadExt)
-	fmt.Fprintf(&sb, "│ Category     │ %-77s │\n", d.Category)
-	fmt.Fprintf(&sb, "│ License      │ %-77s │\n", d.License)
-	fmt.Fprintf(&sb, "│ Language     │ %-77s │\n", d.Language)
-	fmt.Fprintf(&sb, "│ Website      │ %-77s │\n", truncate(d.URL, 80))
-	fmt.Fprintf(&sb, "│ Details      │ %-77s │\n", entry.SummaryURL())
-	if d.Source != "" {
-		fmt.Fprintf(&sb, "│ Source       │ %-77s │\n", d.Source)
+	fmt.Fprintf(&sb, "│ Extension    │ %-77s │\n", info.Name)
+	fmt.Fprintf(&sb, "│ Package      │ %-77s │\n", info.Pkg)
+	fmt.Fprintf(&sb, "│ Leading Ext  │ %-77s │\n", info.LeadExt)
+	fmt.Fprintf(&sb, "│ Category     │ %-77s │\n", info.Category)
+	fmt.Fprintf(&sb, "│ License      │ %-77s │\n", info.License)
+	fmt.Fprintf(&sb, "│ Language     │ %-77s │\n", info.Language)
+	fmt.Fprintf(&sb, "│ Website      │ %-77s │\n", truncate(info.URL, 80))
+	fmt.Fprintf(&sb, "│ Details      │ %-77s │\n", e.SummaryURL())
+	if info.Source != "" {
+		fmt.Fprintf(&sb, "│ Source       │ %-77s │\n", info.Source)
 	}
 
 	// Properties
@@ -47,51 +41,52 @@ func (d *ExtensionInfoData) formatCatalogInfo(entry *Extension) string {
 	sb.WriteString("│  Attributes  │ Has Binary │ Has Library │ Need Load │ Create DDL │ Relocatable │   Trusted   │\n")
 	sb.WriteString("├──────────────┼────────────┼─────────────┼───────────┼────────────┼─────────────┼─────────────┤\n")
 	fmt.Fprintf(&sb, "│%s│%s│%s│%s│%s│%s│%s│\n",
-		centerStr(entry.GetFlag(), 14),
-		centerStr(yesNo(d.Properties.HasBin), 12),
-		centerStr(yesNo(d.Properties.HasLib), 13),
-		centerStr(yesNo(d.Properties.NeedLoad), 11),
-		centerStr(yesNo(d.Properties.NeedDDL), 12),
-		centerStr(triStateTF(d.Properties.Relocatable), 13),
-		centerStr(triStateTF(d.Properties.Trusted), 13))
+		centerStr(e.GetFlag(), 14),
+		centerStr(yesNo(info.Properties.HasBin), 12),
+		centerStr(yesNo(info.Properties.HasLib), 13),
+		centerStr(yesNo(info.Properties.NeedLoad), 11),
+		centerStr(yesNo(info.Properties.NeedDDL), 12),
+		centerStr(triStateTF(info.Properties.Relocatable), 13),
+		centerStr(triStateTF(info.Properties.Trusted), 13))
 	sb.WriteString("├──────────────┴────────────┴─────────────┴───────────┴────────────┴─────────────┴─────────────┤\n")
 
 	// Relationship section
 	sb.WriteString("│ Relationship                                                                                 │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	fmt.Fprintf(&sb, "│ Requires:    │ %-77s │\n", truncate(strings.Join(d.Requires, ", "), 77))
-	fmt.Fprintf(&sb, "│ Required By: │ %-77s │\n", truncate(strings.Join(d.RequiredBy, ", "), 77))
-	fmt.Fprintf(&sb, "│ See Also:    │ %-77s │\n", truncate(strings.Join(d.SeeAlso, ", "), 77))
+	fmt.Fprintf(&sb, "│ Requires:    │ %-77s │\n", truncate(strings.Join(info.Requires, ", "), 77))
+	// Standalone entries can have a dependency index without a name index.
+	fmt.Fprintf(&sb, "│ Required By: │ %-77s │\n", truncate(strings.Join(e.DependsOn(), ", "), 77))
+	fmt.Fprintf(&sb, "│ See Also:    │ %-77s │\n", truncate(strings.Join(info.SeeAlso, ", "), 77))
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 
 	// EXT Summary section
 	sb.WriteString("│ EXT Summary                                                                                  │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	fmt.Fprintf(&sb, "│ Repository   │ %-77s │\n", entry.Repo)
-	fmt.Fprintf(&sb, "│ Version      │ %-77s │\n", d.Version)
-	fmt.Fprintf(&sb, "│ PG Version   │ %-77s │\n", strings.Join(d.PgVer, ", "))
-	fmt.Fprintf(&sb, "│ Schemas      │ %-77s │\n", truncate(strings.Join(d.Schemas, ", "), 77))
+	fmt.Fprintf(&sb, "│ Repository   │ %-77s │\n", e.Repo)
+	fmt.Fprintf(&sb, "│ Version      │ %-77s │\n", info.Version)
+	fmt.Fprintf(&sb, "│ PG Version   │ %-77s │\n", strings.Join(info.PgVer, ", "))
+	fmt.Fprintf(&sb, "│ Schemas      │ %-77s │\n", truncate(strings.Join(info.Schemas, ", "), 77))
 	sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
 
-	writeInfoPackage(&sb, "RPM", d.RpmPackage)
-	writeInfoPackage(&sb, "DEB", d.DebPackage)
+	writeInfoPackage(&sb, "RPM", info.RpmPackage)
+	writeInfoPackage(&sb, "DEB", info.DebPackage)
 
 	// Operation section
 	sb.WriteString("│ Operation                                                                                    │\n")
 	sb.WriteString("├──────────────┬───────────────────────────────────────────────────────────────────────────────┤\n")
-	fmt.Fprintf(&sb, "│ INSTALL      │ %-77s │\n", d.Operations.Install)
-	if d.Operations.Config != "" {
-		fmt.Fprintf(&sb, "│ CONFIG       │ %-77s │\n", d.Operations.Config)
+	fmt.Fprintf(&sb, "│ INSTALL      │ %-77s │\n", info.Operations.Install)
+	if info.Operations.Config != "" {
+		fmt.Fprintf(&sb, "│ CONFIG       │ %-77s │\n", info.Operations.Config)
 	}
-	if d.Operations.Create != "" {
-		fmt.Fprintf(&sb, "│ CREATE       │ %-77s │\n", d.Operations.Create)
+	if info.Operations.Create != "" {
+		fmt.Fprintf(&sb, "│ CREATE       │ %-77s │\n", info.Operations.Create)
 	}
-	fmt.Fprintf(&sb, "│ BUILD        │ %-77s │\n", d.Operations.Build)
+	fmt.Fprintf(&sb, "│ BUILD        │ %-77s │\n", info.Operations.Build)
 
 	// Comments (only if comment exists)
-	if d.Comment != "" {
+	if info.Comment != "" {
 		sb.WriteString("├──────────────┴───────────────────────────────────────────────────────────────────────────────┤\n")
-		fmt.Fprintf(&sb, "│ Comment: %-83s │\n", truncate(d.Comment, 83))
+		fmt.Fprintf(&sb, "│ Comment: %-83s │\n", truncate(info.Comment, 83))
 		sb.WriteString("╰──────────────────────────────────────────────────────────────────────────────────────────────╯")
 	} else {
 		sb.WriteString("╰──────────────┴───────────────────────────────────────────────────────────────────────────────╯")
