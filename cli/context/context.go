@@ -447,12 +447,19 @@ func colorizeStatus(text, color string) string {
 	return color + text + utils.ColorReset
 }
 
-// ContextResultWithModules creates a structured result for pig context command with module filtering.
-// Returns nil-safe Result on all paths.
-func ContextResultWithModules(modules []string) *output.Result {
+// Collect validates the selected modules before probing their dependencies.
+func Collect(modules []string) (*output.Result, error) {
 	filter, err := buildModuleFilter(modules)
 	if err != nil {
-		return output.Fail(output.CodeCtxInvalidModule, err.Error())
+		return output.Fail(output.CodeCtxInvalidModule, err.Error()), nil
+	}
+	if filter.includeModule(ModulePostgres) || filter.includeModule(ModuleExtensions) {
+		if err := ext.ReloadCatalog(); err != nil {
+			return nil, err
+		}
+		if err := ext.DetectPostgres(); err != nil {
+			logrus.Debugf("DetectPostgres: %v", err)
+		}
 	}
 	data := &ContextResultData{}
 
@@ -478,10 +485,10 @@ func ContextResultWithModules(modules []string) *output.Result {
 
 	// Collect extensions context (graceful degradation)
 	if filter.includeModule(ModuleExtensions) {
-		data.Extensions = collectExtensionsContext()
+		data.Extensions = collectExtensionsContext(ext.Active)
 	}
 
-	return output.OK("Environment context collected", data)
+	return output.OK("Environment context collected", data), nil
 }
 
 // collectHostInfo collects basic host information
@@ -898,26 +905,28 @@ func collectPgBackRestContext() *PgBackRestContext {
 }
 
 // collectExtensionsContext collects installed extensions information
-func collectExtensionsContext() *ExtensionsContext {
+func collectExtensionsContext(active *ext.PostgresInstall) *ExtensionsContext {
 	ctx := &ExtensionsContext{Available: false}
 
-	// Check if ext.Active is available
-	if ext.Active == nil {
+	if active == nil {
 		logrus.Debug("ext.Active is nil, no PostgreSQL installation active")
 		return ctx
 	}
 
-	// Try to scan extensions
-	if err := ext.Active.ScanExtensions(); err != nil {
-		logrus.Debugf("failed to scan extensions: %v", err)
-		return ctx
+	// Discovery can return a partial installation after a failed scan.
+	// A successful scan always supplies a slice, even when it is empty.
+	if active.Extensions == nil {
+		if err := active.ScanExtensions(); err != nil {
+			logrus.Debugf("failed to scan extensions: %v", err)
+			return ctx
+		}
 	}
 
 	ctx.Available = true
-	ctx.InstalledCount = len(ext.Active.Extensions)
+	ctx.InstalledCount = len(active.Extensions)
 
 	// Collect extension names
-	for _, extInstall := range ext.Active.Extensions {
+	for _, extInstall := range active.Extensions {
 		if extInstall != nil {
 			ctx.Extensions = append(ctx.Extensions, extInstall.ExtName())
 		}

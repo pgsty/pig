@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"pig/cli/ext"
 	"pig/cli/postgres"
 	"pig/internal/config"
 	"pig/internal/output"
@@ -430,10 +431,10 @@ func TestBuildModuleFilter(t *testing.T) {
 	}
 }
 
-func TestContextResultWithModules(t *testing.T) {
+func TestCollect(t *testing.T) {
 	t.Run("invalid module returns CodeCtxInvalidModule", func(t *testing.T) {
-		res := ContextResultWithModules([]string{"xxx"})
-		if res == nil || res.Success || res.Code != output.CodeCtxInvalidModule ||
+		res, err := Collect([]string{"xxx"})
+		if err != nil || res == nil || res.Success || res.Code != output.CodeCtxInvalidModule ||
 			!strings.Contains(res.Message, "invalid module") || !strings.Contains(res.Message, "valid modules:") {
 			t.Fatalf("unexpected invalid module result: %+v", res)
 		}
@@ -442,11 +443,32 @@ func TestContextResultWithModules(t *testing.T) {
 	t.Run("nil and host-only filters collect host", func(t *testing.T) {
 		t.Setenv("PIG_NON_INTERACTIVE", "1")
 		for _, mods := range [][]string{nil, {"host"}} {
-			res := ContextResultWithModules(mods)
+			res, err := Collect(mods)
+			if err != nil || res == nil {
+				t.Fatalf("Collect(%v) = %+v, %v", mods, res, err)
+			}
 			data, ok := res.Data.(*ContextResultData)
-			if res == nil || !res.Success || !ok || data.Host == nil {
-				t.Fatalf("ContextResultWithModules(%v) = %+v", mods, res)
+			if !res.Success || !ok || data.Host == nil {
+				t.Fatalf("Collect(%v) = %+v", mods, res)
 			}
 		}
 	})
+}
+
+func TestExtensionsUseCompletedScanAndRetryPartialDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	pi := &ext.PostgresInstall{LibPath: dir, ExtPath: filepath.Join(dir, "extension")}
+	if got := collectExtensionsContext(pi); got.Available {
+		t.Fatalf("partial installation without controls = %+v", got)
+	}
+	if err := os.Mkdir(pi.ExtPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := collectExtensionsContext(pi); !got.Available || got.InstalledCount != 0 {
+		t.Fatalf("retried empty installation = %+v", got)
+	}
+	pi.ExtPath = filepath.Join(dir, "unavailable")
+	if got := collectExtensionsContext(pi); !got.Available || got.InstalledCount != 0 {
+		t.Fatalf("completed empty snapshot = %+v", got)
+	}
 }

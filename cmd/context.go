@@ -18,10 +18,8 @@ import (
 	"fmt"
 
 	"pig/cli/context"
-	"pig/cli/ext"
 	"pig/internal/config"
 
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -57,23 +55,12 @@ Examples:
   pig context -m postgres  # only postgres (host included by default)
   pig context -m postgres,!host  # exclude host explicitly
 `,
-	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		if err := commandModulePreRun(cmd, args); err != nil {
-			return err
-		}
-		if err := ext.ReloadCatalog(); err != nil {
-			return err
-		}
-		// Pre-detect PostgreSQL installations
-		if err := ext.DetectPostgres(); err != nil {
-			logrus.Debugf("DetectPostgres: %v", err)
-		}
-		return nil
-	},
+	PersistentPreRunE: commandModulePreRun,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		modules := context.ParseModuleFilter(moduleFlag)
-		// Get context result
-		result := context.ContextResultWithModules(modules)
+		result, err := context.Collect(context.ParseModuleFilter(moduleFlag))
+		if err != nil {
+			return err
+		}
 
 		// Structured output mode (YAML/JSON)
 		if config.IsStructuredOutput() {
