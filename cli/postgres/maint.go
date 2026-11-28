@@ -315,13 +315,8 @@ func Analyze(cfg *Config, dbname string, opts *MaintOptions) error {
 // Freeze
 // ============================================================================
 
-// FreezeOptions contains options for Freeze command
-type FreezeOptions struct {
-	All     bool
-	Schema  string
-	Table   string
-	Verbose bool
-}
+// FreezeOptions contains options for Freeze command.
+type FreezeOptions = MaintOptions
 
 // Freeze runs VACUUM FREEZE on database
 func Freeze(cfg *Config, dbname string, opts *FreezeOptions) error {

@@ -120,57 +120,14 @@ func resolveRequestedLogFile(logDir string, file string) (string, error) {
 // getLatestLogFile finds the latest CSV log file in the log directory
 func getLatestLogFile(logDir string, dbsuOverride ...string) (string, error) {
 	dbsu := logDBSU(dbsuOverride)
-	entries, err := os.ReadDir(logDir)
+	name, err := utils.FindLatestRegularLogFile(logDir, ".csv", dbsu, utils.LogDirHooks{})
 	if err != nil {
-		if os.IsPermission(err) {
-			return getLatestLogFileAsDBSU(logDir, dbsu)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("no CSV log files found in %s", logDir)
 		}
-		return "", fmt.Errorf("cannot read log directory %s: %w", logDir, err)
+		return "", err
 	}
-
-	var files []os.FileInfo
-	for _, entry := range entries {
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-			continue
-		}
-		if matched, _ := filepath.Match("*.csv", entry.Name()); matched {
-			if info, err := entry.Info(); err == nil {
-				files = append(files, info)
-			}
-		}
-	}
-
-	if len(files) == 0 {
-		return "", fmt.Errorf("no CSV log files found in %s", logDir)
-	}
-
-	sort.Slice(files, func(i, j int) bool {
-		if files[i].ModTime().Equal(files[j].ModTime()) {
-			return files[i].Name() > files[j].Name()
-		}
-		return files[i].ModTime().After(files[j].ModTime())
-	})
-
-	return filepath.Join(logDir, files[0].Name()), nil
-}
-
-// getLatestLogFileAsDBSU uses the database OS user and rejects link entries.
-func getLatestLogFileAsDBSU(logDir, dbsu string) (string, error) {
-	output, err := utils.DBSUCommandStdout(dbsu, []string{"ls", "-1t", "--", logDir})
-	if err != nil {
-		return "", fmt.Errorf("cannot read log directory %s: %w", logDir, err)
-	}
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	for _, line := range lines {
-		if !strings.HasSuffix(line, ".csv") {
-			continue
-		}
-		path, pathErr := resolveRequestedLogFile(logDir, line)
-		if pathErr == nil && ensureRegularLogFile(path, dbsu) == nil {
-			return path, nil
-		}
-	}
-	return "", fmt.Errorf("no CSV log files found in %s", logDir)
+	return filepath.Join(logDir, name), nil
 }
 
 // LogList lists all log files in the log directory
@@ -224,21 +181,8 @@ func LogTail(logDir, file string, lines int, dbsuOverride ...string) error {
 	if lines <= 0 {
 		return fmt.Errorf("lines must be positive")
 	}
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -253,21 +197,8 @@ func LogCat(logDir, file string, lines int, dbsuOverride ...string) error {
 	if lines <= 0 {
 		return fmt.Errorf("lines must be positive")
 	}
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -353,9 +284,39 @@ func (e csvLogEntry) toMap() interface{} {
 	return csvLogRecordToMap(e.record)
 }
 
+type csvLogRing struct {
+	buf   []csvLogEntry
+	next  int
+	count int
+}
+
+func (r *csvLogRing) push(entry csvLogEntry) {
+	if len(r.buf) == 0 {
+		return
+	}
+	r.buf[r.next] = entry
+	r.next = (r.next + 1) % len(r.buf)
+	if r.count < len(r.buf) {
+		r.count++
+	}
+}
+
+func (r *csvLogRing) items() []csvLogEntry {
+	if r.count == 0 {
+		return nil
+	}
+	out := make([]csvLogEntry, 0, r.count)
+	if r.count < len(r.buf) {
+		return append(out, r.buf[:r.count]...)
+	}
+	out = append(out, r.buf[r.next:]...)
+	out = append(out, r.buf[:r.next]...)
+	return out
+}
+
 func readCSVLogEntries(r io.Reader, lines int) ([]csvLogEntry, error) {
 	reader := bufio.NewReader(r)
-	var entries []csvLogEntry
+	ring := csvLogRing{buf: make([]csvLogEntry, lines)}
 	pending := ""
 	for {
 		raw, readErr := reader.ReadString('\n')
@@ -368,7 +329,7 @@ func readCSVLogEntries(r io.Reader, lines int) ([]csvLogEntry, error) {
 					return nil, err
 				}
 				if complete {
-					entries = appendRecentCSVLogEntry(entries, entry, lines)
+					ring.push(entry)
 					pending = ""
 				}
 			}
@@ -379,7 +340,7 @@ func readCSVLogEntries(r io.Reader, lines int) ([]csvLogEntry, error) {
 				if err != nil {
 					return nil, err
 				}
-				entries = appendRecentCSVLogEntry(entries, entry, lines)
+				ring.push(entry)
 			}
 			break
 		}
@@ -387,7 +348,7 @@ func readCSVLogEntries(r io.Reader, lines int) ([]csvLogEntry, error) {
 			return nil, readErr
 		}
 	}
-	return entries, nil
+	return ring.items(), nil
 }
 
 func appendCSVPhysicalLine(pending, line string) string {
@@ -409,15 +370,6 @@ func consumeCSVLogRecord(raw string, eof bool) (csvLogEntry, bool, error) {
 		return csvLogEntry{}, false, nil
 	}
 	return csvLogEntry{malformed: &malformedCSVLogEntry{raw: raw, parseErr: err.Error()}}, true, nil
-}
-
-func appendRecentCSVLogEntry(entries []csvLogEntry, entry csvLogEntry, limit int) []csvLogEntry {
-	entries = append(entries, entry)
-	if len(entries) <= limit {
-		return entries
-	}
-	copy(entries, entries[1:])
-	return entries[:limit]
 }
 
 func isContinuableCSVParseError(err error) bool {
@@ -461,21 +413,8 @@ func csvLogRecordToMap(record []string) map[string]string {
 // LogLess opens the latest log file in less
 func LogLess(logDir, file string, dbsuOverride ...string) error {
 	dbsu := logDBSU(dbsuOverride)
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -487,21 +426,8 @@ func LogLess(logDir, file string, dbsuOverride ...string) error {
 // LogGrep searches log files
 func LogGrep(logDir, pattern, file string, ignoreCase bool, context int, dbsuOverride ...string) error {
 	dbsu := logDBSU(dbsuOverride)
-	var logFile string
-	if file != "" {
-		var err error
-		logFile, err = resolveRequestedLogFile(logDir, file)
-		if err != nil {
-			return err
-		}
-	} else {
-		var err error
-		logFile, err = getLatestLogFile(logDir, dbsu)
-		if err != nil {
-			return err
-		}
-	}
-	if err := ensureRegularLogFile(logFile, dbsu); err != nil {
+	logFile, err := resolveLogSelection(logDir, file, dbsu)
+	if err != nil {
 		return err
 	}
 
@@ -512,9 +438,9 @@ func LogGrep(logDir, pattern, file string, ignoreCase bool, context int, dbsuOve
 	if context > 0 {
 		cmdArgs = append(cmdArgs, "-C", strconv.Itoa(context))
 	}
-	cmdArgs = append(cmdArgs, pattern, logFile)
+	cmdArgs = append(cmdArgs, "--", pattern, logFile)
 	utils.PrintHint(cmdArgs)
-	err := runPostgresLogCommand(dbsu, cmdArgs, false)
+	err = runPostgresLogCommand(dbsu, cmdArgs, false)
 	if isGrepNoMatch(err) {
 		return &utils.ExitCodeError{Code: 1, Err: err, Silent: true}
 	}

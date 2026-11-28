@@ -48,7 +48,8 @@ func RunSystemctl(action, service string) error {
 // IsServiceActive checks if a systemd service is active.
 // Returns true if active, false otherwise.
 func IsServiceActive(service string) bool {
-	cmd := exec.Command("systemctl", "is-active", service)
-	err := cmd.Run()
-	return err == nil
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return false
+	}
+	return exec.Command("systemctl", "is-active", "--quiet", service).Run() == nil
 }

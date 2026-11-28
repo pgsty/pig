@@ -68,8 +68,13 @@ func InitDB(cfg *Config, opts *InitOptions) error {
 		if running {
 			return fmt.Errorf("postgresql is running (PID %d) in %s, cannot overwrite running database", pid, dataDir)
 		}
+	}
+	return initDBAfterCheck(cfg, opts, dataDir, dbsu, exists, initialized)
+}
 
-		// Safe to remove: not running, user confirmed with --force
+func initDBAfterCheck(cfg *Config, opts *InitOptions, dataDir, dbsu string, exists, initialized bool) error {
+	if initialized {
+		// Safe to remove: not running, caller verified --force
 		logrus.Warnf("removing existing data directory: %s", dataDir)
 		rmArgs := []string{"rm", "-rf", dataDir}
 		utils.PrintHint(rmArgs)
@@ -260,13 +265,6 @@ func Start(cfg *Config, opts *StartOptions) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
 
-	// Get timeout: opts.Timeout > $PGCTLTIMEOUT > DefaultTimeout
-	optTimeout := 0
-	if opts != nil {
-		optTimeout = opts.Timeout
-	}
-	timeout := GetTimeout(optTimeout)
-
 	// Check data directory as dbsu (handles permission issues for non-dbsu users)
 	_, initialized := ctlCheckDataDir(dbsu, dataDir)
 	if !initialized {
@@ -287,17 +285,25 @@ func Start(cfg *Config, opts *StartOptions) error {
 		return nil
 	}
 
+	return startAfterCheck(cfg, opts, dataDir, dbsu)
+}
+
+func startAfterCheck(cfg *Config, opts *StartOptions, dataDir, dbsu string) error {
+	optTimeout := 0
+	if opts != nil {
+		optTimeout = opts.Timeout
+	}
+	timeout := GetTimeout(optTimeout)
+
 	// Find PostgreSQL
 	pg, err := GetPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
 
-	logFile := DefaultStartLogFile
 	if opts != nil && opts.LogFile != "" {
-		logFile = opts.LogFile
-		if idx := strings.LastIndex(logFile, "/"); idx > 0 {
-			logDir := logFile[:idx]
+		if idx := strings.LastIndex(opts.LogFile, "/"); idx > 0 {
+			logDir := opts.LogFile[:idx]
 			if err := utils.DBSUCommand(dbsu, []string{"mkdir", "-p", logDir}); err != nil {
 				logrus.Warnf("failed to create log directory %s: %v", logDir, err)
 			}
@@ -354,6 +360,14 @@ func Stop(cfg *Config, opts *StopOptions) error {
 			fmt.Println("PostgreSQL is already stopped")
 		}
 		return nil
+	}
+
+	return stopAfterCheck(cfg, opts, dataDir, dbsu, mode, timeout)
+}
+
+func stopAfterCheck(cfg *Config, opts *StopOptions, dataDir, dbsu, mode string, timeout int) error {
+	if mode != "smart" && mode != "fast" && mode != "immediate" {
+		return fmt.Errorf("invalid stop mode: %s (use smart/fast/immediate)", mode)
 	}
 
 	// Find PostgreSQL
@@ -417,6 +431,14 @@ func Restart(cfg *Config, opts *RestartOptions) error {
 	}
 	if !running {
 		return fmt.Errorf("postgresql is not running in %s; use 'pig pg start' to start a stopped server", dataDir)
+	}
+
+	return restartAfterCheck(cfg, opts, dataDir, dbsu, mode, timeout)
+}
+
+func restartAfterCheck(cfg *Config, opts *RestartOptions, dataDir, dbsu, mode string, timeout int) error {
+	if mode != "smart" && mode != "fast" && mode != "immediate" {
+		return fmt.Errorf("invalid stop mode: %s (use smart/fast/immediate)", mode)
 	}
 
 	// Find PostgreSQL
@@ -663,10 +685,7 @@ func serviceStatusDisplay(status string) serviceStatusView {
 
 // PatroniActive reports whether the local Patroni systemd service is active.
 func PatroniActive() bool {
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		return false
-	}
-	return exec.Command("systemctl", "is-active", "--quiet", "patroni").Run() == nil
+	return utils.IsServiceActive("patroni")
 }
 
 func warnPatroniLifecycleRisk(action, dataDir string) {

@@ -12,12 +12,12 @@ import (
 	"pig/internal/utils"
 )
 
-type DatabaseCloneMode string
+type DatabaseCloneMode = CloneMode
 
 const (
-	DatabaseCloneModeUnknown DatabaseCloneMode = "unknown"
-	DatabaseCloneModeCOW     DatabaseCloneMode = "cow"
-	DatabaseCloneModeCopy    DatabaseCloneMode = "copy"
+	DatabaseCloneModeUnknown DatabaseCloneMode = CloneModeUnknown
+	DatabaseCloneModeCOW     DatabaseCloneMode = CloneModeCOW
+	DatabaseCloneModeCopy    DatabaseCloneMode = CloneModeCopy
 )
 
 const (
@@ -177,16 +177,9 @@ func NormalizeCloneOptions(opts *CloneOptions) (*CloneOptions, error) {
 		return nil, fmt.Errorf("connection database must differ from source database %q", n.SourceDB)
 	}
 	if n.Port == 0 {
-		if port := os.Getenv("PG_PORT"); port != "" {
-			if p, err := strconv.Atoi(port); err == nil && p > 0 {
-				n.Port = p
-			}
-		}
+		n.Port = defaultSourcePortFromEnv()
 	}
-	if n.Port == 0 {
-		n.Port = 5432
-	}
-	if !validClonePort(n.Port) {
+	if !validPort(n.Port) {
 		return nil, fmt.Errorf("invalid PostgreSQL port %d (must be 1-65535)", n.Port)
 	}
 	if n.ConnLimitSet && n.ConnLimit < -1 {
@@ -348,7 +341,7 @@ func BuildDatabaseCloneSQL(opts *CloneOptions) string {
 	sb.WriteString("SELECT pg_terminate_backend(pid)\n")
 	sb.WriteString("  FROM pg_stat_activity\n")
 	sb.WriteString(" WHERE datname = '")
-	sb.WriteString(EscapeDatabaseString(opts.SourceDB))
+	sb.WriteString(utils.EscapeSQLString(opts.SourceDB))
 	sb.WriteString("'\n")
 	sb.WriteString("   AND pid <> pg_backend_pid();\n")
 	sb.WriteString("CREATE DATABASE ")
@@ -430,10 +423,6 @@ func QuoteIdentifier(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 }
 
-func EscapeDatabaseString(value string) string {
-	return utils.EscapeSQLString(value)
-}
-
 func executePreparedClone(opts *CloneOptions) (CloneResult, error) {
 	start := time.Now()
 	if err := executeCloneSQL(opts); err != nil {
@@ -479,10 +468,6 @@ func clonePsqlFileHint(args []string, placeholder string) string {
 
 func printClonePsqlFileHint(args []string, placeholder string) {
 	fmt.Fprintf(os.Stderr, "%s$ %s%s\n", utils.ColorBlue, clonePsqlFileHint(args, placeholder), utils.ColorReset)
-}
-
-type databaseInfo struct {
-	Name string
 }
 
 func prepareClone(opts *CloneOptions) error {
@@ -532,9 +517,9 @@ func prepareClone(opts *CloneOptions) error {
 	}
 	existing := make(map[string]bool, len(databases))
 	sourceFound := false
-	for _, db := range databases {
-		existing[db.Name] = true
-		if db.Name == opts.SourceDB {
+	for _, dbName := range databases {
+		existing[dbName] = true
+		if dbName == opts.SourceDB {
 			sourceFound = true
 		}
 	}
@@ -553,18 +538,13 @@ func prepareClone(opts *CloneOptions) error {
 	return nil
 }
 
-func listDatabases(dbsu, psql string, port int, connDB string) ([]databaseInfo, error) {
+func listDatabases(dbsu, psql string, port int, connDB string) ([]string, error) {
 	sql := "SELECT datname FROM pg_database ORDER BY datname"
 	out, err := runPsqlQuery(dbsu, psql, port, connDB, sql)
 	if err != nil {
 		return nil, err
 	}
-	names := parseDatabaseNames(out)
-	databases := make([]databaseInfo, 0, len(names))
-	for _, name := range names {
-		databases = append(databases, databaseInfo{Name: name})
-	}
-	return databases, nil
+	return parseDatabaseNames(out), nil
 }
 
 func parseDatabaseNames(out string) []string {
@@ -603,24 +583,10 @@ func runPsqlQuery(dbsu, psql string, port int, connDB string, sql string) (strin
 }
 
 func runCloneSQLFile(dbsu string, args []string, sql string) error {
-	file, err := os.CreateTemp("", "pig-clone-*.sql")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	if _, err := file.WriteString(sql); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(path, 0644); err != nil {
-		return err
-	}
-	args = append(args, path)
-	return utils.DBSUCommand(dbsu, args)
+	// Pipe SQL over stdin (`psql ... -f -`) instead of creating a world-readable
+	// temporary file under /tmp.
+	cmdArgs := append(append([]string(nil), args...), "-")
+	return utils.DBSUCommandWithStdin(dbsu, cmdArgs, strings.NewReader(sql))
 }
 
 func confirmCloneWarnings(warnings []string, action string) error {
@@ -643,17 +609,7 @@ func detectDatabaseCloneModeAs(dbsu, path string) (DatabaseCloneMode, string, er
 	if mount == "" || fs == "" {
 		return DatabaseCloneModeCopy, "", fmt.Errorf("unable to detect filesystem for %s", path)
 	}
-	switch strings.ToLower(fs) {
-	case "xfs":
-		if xfsReflinkEnabled(mount) {
-			return DatabaseCloneModeCOW, fs, nil
-		}
-		return DatabaseCloneModeCopy, fs, nil
-	case "btrfs", "bcachefs", "ocfs2", "apfs":
-		return DatabaseCloneModeCOW, fs, nil
-	default:
-		return DatabaseCloneModeCopy, fs, nil
-	}
+	return detectCoWForMount(mount, fs, true), fs, nil
 }
 
 func cloneResult(opts *CloneOptions, elapsed time.Duration) CloneResult {
@@ -714,10 +670,6 @@ func valueOrUnknown(value string) string {
 		return "unknown"
 	}
 	return value
-}
-
-func validClonePort(port int) bool {
-	return port >= 1 && port <= 65535
 }
 
 func exitCloneError(code int, err error) error {

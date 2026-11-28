@@ -7,10 +7,10 @@ package patroni
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"pig/internal/output"
+	"pig/internal/utils"
 )
 
 // PtStatusResultData contains comprehensive Patroni cluster status in an agent-friendly format.
@@ -55,7 +55,7 @@ func (d *PtStatusResultData) Text() string {
 // StatusResult creates a structured result for pt status command.
 // It collects comprehensive cluster status: service state, cluster name, members, leader, timeline.
 func StatusResult(dbsu string) *output.Result {
-	statusData := &PtStatusResultData{ServiceRunning: isServiceRunning()}
+	statusData := &PtStatusResultData{ServiceRunning: utils.IsServiceActive("patroni")}
 	statusData.Cluster = getClusterName(dbsu)
 
 	listResult := ListResult(dbsu, nil)
@@ -91,12 +91,6 @@ func StatusResult(dbsu string) *output.Result {
 	}
 
 	return output.OK("Patroni cluster status retrieved", statusData)
-}
-
-// isServiceRunning checks if the Patroni systemd service is active.
-func isServiceRunning() bool {
-	cmd := exec.Command("systemctl", "is-active", "--quiet", "patroni")
-	return cmd.Run() == nil
 }
 
 // extractLeaderAndTimeline extracts the leader name and timeline from a member list.
