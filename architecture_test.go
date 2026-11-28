@@ -187,13 +187,14 @@ func TestArchitectureCliPeerDependencies(t *testing.T) {
 		"pig/cli/context":    {"pig/cli/ext": true, "pig/cli/patroni": true, "pig/cli/pgbackrest": true, "pig/cli/postgres": true},
 		"pig/cli/install":    {"pig/cli/ext": true},
 		"pig/cli/pgbackrest": {"pig/cli/postgres": true},
-		"pig/cli/pitr":       {"pig/cli/patroni": true, "pig/cli/pgbackrest": true, "pig/cli/postgres": true},
+		"pig/cli/pitr":       {"pig/cli/pgbackrest": true, "pig/cli/postgres": true},
 		"pig/cli/postgres":   {"pig/cli/ext": true},
 		"pig/cli/repo":       {"pig/cli/get": true},
 		"pig/cli/status":     {"pig/cli/ext": true, "pig/cli/get": true, "pig/cli/license": true},
 		"pig/cli/sty":        {"pig/cli/get": true, "pig/cli/install": true, "pig/cli/license": true, "pig/cli/repo": true},
 	}
 
+	used := make(map[[2]string]bool)
 	files := loadRepoGoFiles(t)
 	var violations []string
 	for _, f := range files {
@@ -204,15 +205,23 @@ func TestArchitectureCliPeerDependencies(t *testing.T) {
 			if !strings.HasPrefix(imp, "pig/cli/") || imp == f.pkgPath {
 				continue
 			}
+			used[[2]string{f.pkgPath, imp}] = true
 			if !allowed[f.pkgPath][imp] {
 				violations = append(violations, f.relPath+": unapproved cli peer dependency "+f.pkgPath+" -> "+imp)
 			}
 		}
 	}
 
+	for from, peers := range allowed {
+		for to := range peers {
+			if !used[[2]string{from, to}] {
+				violations = append(violations, "unused cli peer permission "+from+" -> "+to)
+			}
+		}
+	}
 	if len(violations) > 0 {
 		sort.Strings(violations)
-		t.Fatalf("unapproved cli/* -> cli/* peer dependencies:\n%s", strings.Join(violations, "\n"))
+		t.Fatalf("cli peer dependency violations:\n%s", strings.Join(violations, "\n"))
 	}
 }
 
@@ -220,7 +229,7 @@ func TestArchitectureCliPeerDependencies(t *testing.T) {
 //   - github.com/spf13/viper: strictly inside internal/config
 //   - github.com/spf13/cobra & pflag: strictly inside cmd and internal/ancs
 //   - github.com/jackc/pgx/*: strictly inside internal/cmdb
-//   - Single canonical YAML stack (go.yaml.in/yaml/v4): forbid goccy/go-yaml and gopkg.in/yaml.v2/v3 everywhere
+//   - Single canonical YAML stack (go.yaml.in/yaml/v4): reject direct imports of competing and legacy YAML libraries
 func TestArchitectureLibraryEncapsulation(t *testing.T) {
 	files := loadRepoGoFiles(t)
 	var violations []string
@@ -228,6 +237,8 @@ func TestArchitectureLibraryEncapsulation(t *testing.T) {
 	for _, f := range files {
 		for _, imp := range f.rawImps {
 			if strings.HasPrefix(imp, "github.com/goccy/go-yaml") ||
+				imp == "go.yaml.in/yaml/v2" ||
+				imp == "go.yaml.in/yaml/v3" ||
 				imp == "gopkg.in/yaml.v2" ||
 				imp == "gopkg.in/yaml.v3" {
 				violations = append(violations, f.relPath+": forbidden legacy YAML library "+imp+" (use go.yaml.in/yaml/v4)")
