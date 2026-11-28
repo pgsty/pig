@@ -109,10 +109,10 @@ func commandErrorDetail(output string, err error) string {
 func validateResolvedClusterName(cluster string) error {
 	trimmed := strings.TrimSpace(cluster)
 	if trimmed == "" {
-		return fmt.Errorf("%w in %s", errClusterScopeMissing, configFile())
+		return fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
 	}
 	if trimmed != cluster || strings.HasPrefix(trimmed, "-") {
-		return fmt.Errorf("%w in %s: %q", errClusterScopeInvalid, configFile(), cluster)
+		return fmt.Errorf("%w in %s: %q", errClusterScopeInvalid, ConfigFile(), cluster)
 	}
 	return nil
 }

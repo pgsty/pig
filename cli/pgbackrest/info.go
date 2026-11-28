@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"pig/internal/utils"
 )
 
 // ============================================================================
@@ -143,27 +145,32 @@ type InfoOptions struct {
 	Raw    bool   // Raw output mode (pass through pgbackrest output)
 }
 
+// fetchInfoJSON runs `pgbackrest info --output=json --log-level-console=error`
+// with an optional backup set filter and returns both the decoded stanzas and
+// the raw JSON payload.
+func fetchInfoJSON(effCfg *Config, set string) ([]PgBackRestInfo, string, error) {
+	args := []string{"--output=json", "--log-level-console=error"}
+	if set != "" {
+		args = append(args, "--set="+set)
+	}
+	raw, err := runPgBackRestStdout(effCfg, "info", args)
+	if err != nil {
+		return nil, raw, fmt.Errorf("failed to execute pgbackrest info: %w", err)
+	}
+	var infos []PgBackRestInfo
+	if err := json.Unmarshal([]byte(raw), &infos); err != nil {
+		return nil, raw, fmt.Errorf("failed to parse pgbackrest info output: %w", err)
+	}
+	return infos, raw, nil
+}
+
 func LoadInfo(cfg *Config, set string) ([]PgBackRestInfo, error) {
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-
-	args := []string{"--output=json", "--log-level-console=error"}
-	if set != "" {
-		args = append(args, "--set="+set)
-	}
-
-	output, err := runPgBackRestStdout(effCfg, "info", args)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute pgbackrest info: %w", err)
-	}
-
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(output), &infos); err != nil {
-		return nil, fmt.Errorf("failed to parse pgbackrest info output: %w", err)
-	}
-	return infos, nil
+	infos, _, err := fetchInfoJSON(effCfg, set)
+	return infos, err
 }
 
 // Info displays backup repository information.
@@ -186,23 +193,14 @@ func Info(cfg *Config, opts *InfoOptions) error {
 	}
 
 	// Detailed mode: fetch JSON and parse
-	// Suppress console logs to keep JSON output clean.
-	args := []string{"--output=json", "--log-level-console=error"}
-	if opts.Set != "" {
-		args = append(args, "--set="+opts.Set)
-	}
-
-	output, err := runPgBackRestStdout(effCfg, "info", args)
+	infos, raw, err := fetchInfoJSON(effCfg, opts.Set)
 	if err != nil {
+		// If JSON parsing failed after pgbackrest returned output, fall back to raw output
+		if raw != "" && strings.Contains(err.Error(), "failed to parse pgbackrest info output") {
+			fmt.Println(raw)
+			return nil
+		}
 		return fmt.Errorf("failed to get backup info: %w", err)
-	}
-
-	// Parse JSON output
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(output), &infos); err != nil {
-		// If JSON parsing fails, fall back to raw output
-		fmt.Println(output)
-		return nil
 	}
 
 	// Display detailed info for each stanza
@@ -303,15 +301,7 @@ func printDetailedInfo(info *PgBackRestInfo) {
 func formatLocalTimePITR(t time.Time) string {
 	local := t.Local()
 	_, offset := local.Zone()
-	hours := offset / 3600
-	mins := (offset % 3600) / 60
-	if mins < 0 {
-		mins = -mins
-	}
-	if mins == 0 {
-		return fmt.Sprintf("%s%+03d", local.Format("2006-01-02 15:04:05"), hours)
-	}
-	return fmt.Sprintf("%s%+03d:%02d", local.Format("2006-01-02 15:04:05"), hours, mins)
+	return local.Format("2006-01-02 15:04:05") + utils.FormatTimezoneOffset(offset)
 }
 
 // formatLocalTimePITRQuoted formats time in local timezone with quotes for PITR

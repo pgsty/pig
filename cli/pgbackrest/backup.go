@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"pig/cli/postgres"
+	"pig/internal/output"
 
 	"github.com/sirupsen/logrus"
 )
@@ -73,16 +74,25 @@ func backupRolePostgresConfig(cfg *Config) *postgres.Config {
 	return pgConfig
 }
 
-// checkPrimaryRole verifies the instance behind the stanza is primary
-func checkPrimaryRole(cfg *Config) error {
+type primaryRoleCheckError struct {
+	code    int
+	message string
+	detail  string
+	textErr error
+}
+
+func verifyPrimaryRole(cfg *Config) *primaryRoleCheckError {
 	roleResult, err := postgres.DetectRole(backupRolePostgresConfig(cfg), &postgres.RoleOptions{
 		Verbose: false,
 	})
-
 	if err != nil {
 		logrus.Warnf("cannot detect PostgreSQL role: %v", err)
-		logrus.Warnf("use --force to skip this check")
-		return fmt.Errorf("cannot verify primary role: %w", err)
+		return &primaryRoleCheckError{
+			code:    output.CodePbBackupFailed,
+			message: "Cannot verify primary role",
+			detail:  err.Error() + " - use --force to skip this check",
+			textErr: fmt.Errorf("cannot verify primary role: %w", err),
+		}
 	}
 
 	switch roleResult.Role {
@@ -90,14 +100,40 @@ func checkPrimaryRole(cfg *Config) error {
 		logrus.Infof("confirmed running on primary instance (source: %s)", roleResult.Source)
 		return nil
 	case postgres.RoleReplica:
-		return fmt.Errorf("backup should run on primary instance, current is replica (source: %s)", roleResult.Source)
+		return &primaryRoleCheckError{
+			code:    output.CodePbNotPrimary,
+			message: "Backup must run on primary instance",
+			detail:  "Current instance is replica (source: " + roleResult.Source + ")",
+			textErr: fmt.Errorf("backup should run on primary instance, current is replica (source: %s)", roleResult.Source),
+		}
 	default:
 		if !roleResult.Alive {
-			return fmt.Errorf("postgresql is not running, cannot perform backup")
+			return &primaryRoleCheckError{
+				code:    output.CodePbPgNotRunning,
+				message: "PostgreSQL is not running",
+				detail:  "Start PostgreSQL before performing backup",
+				textErr: fmt.Errorf("postgresql is not running, cannot perform backup"),
+			}
 		}
 		logrus.Warnf("cannot determine instance role (source: %s)", roleResult.Source)
-		return fmt.Errorf("cannot confirm primary role, use --force to override")
+		return &primaryRoleCheckError{
+			code:    output.CodePbBackupFailed,
+			message: "Cannot confirm primary role",
+			detail:  "Use --force to override",
+			textErr: fmt.Errorf("cannot confirm primary role, use --force to override"),
+		}
 	}
+}
+
+// checkPrimaryRole verifies the instance behind the stanza is primary
+func checkPrimaryRole(cfg *Config) error {
+	if roleErr := verifyPrimaryRole(cfg); roleErr != nil {
+		if roleErr.code == output.CodePbBackupFailed {
+			logrus.Warnf("use --force to skip this check")
+		}
+		return roleErr.textErr
+	}
+	return nil
 }
 
 // ExpireOptions holds options for expire command.

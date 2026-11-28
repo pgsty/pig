@@ -372,7 +372,7 @@ func TestPrintExecutionPlanSideRestoreShowsPatroniLeftRunning(t *testing.T) {
 	opts := &Options{Default: true, DataDir: "/tmp/pitr-restore"}
 
 	output := capturePITRStderr(t, func() {
-		printExecutionPlan(state, opts)
+		writeExecutionPlan(os.Stderr, state, opts)
 	})
 
 	if !strings.Contains(output, "Patroni Service: ") || !strings.Contains(output, "left running for custom data dir") {
@@ -386,7 +386,7 @@ func TestPrintExecutionPlanSideRestoreShowsPatroniLeftRunning(t *testing.T) {
 func TestPrintExecutionPlanUnknownRuntime(t *testing.T) {
 	state := &SystemState{DataDir: "/tmp/pitr-restore", DbSU: "postgres", PGRunning: true, PGPID: 0}
 	text := capturePITRStderr(t, func() {
-		printExecutionPlan(state, &Options{Default: true})
+		writeExecutionPlan(os.Stderr, state, &Options{Default: true})
 	})
 	if !strings.Contains(text, "unknown") || strings.Contains(text, "PID: 0") {
 		t.Fatalf("unknown runtime reported as running: %s", text)
@@ -806,9 +806,9 @@ func writePITRTestConfig(t *testing.T, content string) string {
 // TestPITRError_InvalidArgs verifies missing recovery target returns 160101
 func TestPITRError_InvalidArgs(t *testing.T) {
 	opts := &Options{} // No recovery target specified
-	err := validateRecoveryTarget(opts)
+	err := ValidateOptions(opts)
 	if err == nil {
-		t.Fatal("validateRecoveryTarget should fail with no target")
+		t.Fatal("ValidateOptions should fail with no target")
 	}
 
 	pitrErr := &PITRError{Code: output.CodePITRInvalidArgs, Err: err}
@@ -821,9 +821,9 @@ func TestPITRError_InvalidArgs(t *testing.T) {
 
 	// Also test multiple targets
 	opts = &Options{Default: true, Immediate: true}
-	err = validateRecoveryTarget(opts)
+	err = ValidateOptions(opts)
 	if err == nil {
-		t.Fatal("validateRecoveryTarget should fail with multiple targets")
+		t.Fatal("ValidateOptions should fail with multiple targets")
 	}
 }
 
@@ -992,9 +992,9 @@ func TestIsNoBackupError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isNoBackupError(tt.message)
+			got := classifyRestoreError(errors.New(tt.message)) == output.CodePITRNoBackup
 			if got != tt.want {
-				t.Fatalf("isNoBackupError(%q) = %v, want %v", tt.message, got, tt.want)
+				t.Fatalf("classifyRestoreError(%q) == CodePITRNoBackup = %v, want %v", tt.message, got, tt.want)
 			}
 		})
 	}
@@ -1394,7 +1394,7 @@ func TestEnsurePostgresStoppedRunningWithoutPidFails(t *testing.T) {
 	}
 	pitrSleep = func(time.Duration) {}
 
-	err := ensurePostgresStopped(&SystemState{DataDir: "/pg/data", DbSU: "postgres"}, &Options{ForceStop: true}, false)
+	err := ensurePostgresStoppedTo(os.Stderr, &SystemState{DataDir: "/pg/data", DbSU: "postgres"}, &Options{ForceStop: true}, false)
 	if err == nil {
 		t.Fatal("running PostgreSQL with unknown pid should not be treated as stopped")
 	}
@@ -1486,8 +1486,8 @@ func TestExecuteRestoreForwardsEffectiveDataDir(t *testing.T) {
 				return nil
 			}
 
-			if err := executeRestore(tt.state, tt.opts); err != nil {
-				t.Fatalf("executeRestore returned error: %v", err)
+			if err := executeRestoreTo(os.Stderr, tt.state, tt.opts); err != nil {
+				t.Fatalf("executeRestoreTo returned error: %v", err)
 			}
 			if gotDataDir != tt.wantDataDir {
 				t.Fatalf("restore DataDir = %q, want effective state data dir %q", gotDataDir, tt.wantDataDir)
@@ -1691,18 +1691,17 @@ func TestQueryRecoveryStateDoesNotFallbackWhenPostmasterPidInvalid(t *testing.T)
 	}
 }
 
-// TestPITRError_PostRestoreNilOnSuccess verifies postRestore returns nil on success
+// TestPITRError_PostRestoreNilOnSuccess verifies postRestoreTo returns nil on success
 func TestPITRError_PostRestoreNilOnSuccess(t *testing.T) {
 	state := &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}
 	opts := &Options{Default: true}
-	pitrErr := postRestore(state, opts, false, false)
+	pitrErr := postRestoreTo(os.Stderr, state, opts, false, false)
 	if pitrErr != nil {
-		t.Errorf("postRestore should return nil on success, got %v", pitrErr)
+		t.Errorf("postRestoreTo should return nil on success, got %v", pitrErr)
 	}
 }
 
 func TestPITRError_PostRestoreWriteFailure(t *testing.T) {
-	oldStderr := os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
@@ -1711,17 +1710,15 @@ func TestPITRError_PostRestoreWriteFailure(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("failed to close write pipe: %v", err)
 	}
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
 
 	state := &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}
 	opts := &Options{Default: true}
-	pitrErr := postRestore(state, opts, false, false)
+	pitrErr := postRestoreTo(w, state, opts, false, false)
 	if pitrErr == nil {
-		t.Fatal("postRestore should fail when stderr is unavailable")
+		t.Fatal("postRestoreTo should fail when output writer is unavailable")
 	}
 	if pitrErr.Code != output.CodePITRPostFailed {
-		t.Fatalf("postRestore should return CodePITRPostFailed, got %d", pitrErr.Code)
+		t.Fatalf("postRestoreTo should return CodePITRPostFailed, got %d", pitrErr.Code)
 	}
 }
 
@@ -1739,13 +1736,13 @@ func TestPostRestorePrintsCompactPgControlStatusWhenPostgresStarted(t *testing.T
 	}
 
 	stdout := capturePITRStdout(t, func() {
-		pitrErr := postRestore(&SystemState{
+		pitrErr := postRestoreTo(os.Stderr, &SystemState{
 			DataDir:        "/var/lib/pgsql/18/data",
 			ManagedDataDir: "/var/lib/pgsql/18/data",
 			DbSU:           "postgres",
 		}, &Options{Default: true}, true, true)
 		if pitrErr != nil {
-			t.Fatalf("postRestore failed: %v", pitrErr)
+			t.Fatalf("postRestoreTo failed: %v", pitrErr)
 		}
 	})
 
@@ -1769,7 +1766,7 @@ func TestPostRestorePrintsCompactPgControlStatusWhenPostgresStarted(t *testing.T
 
 func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{
 			DataDir:        "/tmp/pig-pitr-restore",
 			ManagedDataDir: "/pg/data",
 			SideRestore:    true,
@@ -1779,7 +1776,7 @@ func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 			NoRestart: true,
 		}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1797,32 +1794,16 @@ func TestPrintPostRestoreGuidanceUsesCustomDataDir(t *testing.T) {
 	}
 }
 
-func TestWithQuietStderrSuppressesHumanOutput(t *testing.T) {
-	oldStderr := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
+func TestQuietOutputWriterSuppressesHumanOutput(t *testing.T) {
+	w := pitrOutputWriter(&Options{Quiet: true})
+	if w != io.Discard {
+		t.Fatalf("pitrOutputWriter(Quiet=true) = %T, want io.Discard", w)
 	}
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
-
-	result := withQuietStderr(func() *output.Result {
-		fmt.Fprint(os.Stderr, "human progress")
-		return output.OK("ok", nil)
-	})
-
-	if err := w.Close(); err != nil {
-		t.Fatalf("failed to close stderr pipe: %v", err)
+	if err := writePostRestoreGuidance(w, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true, Quiet: true}, false); err != nil {
+		t.Fatalf("writePostRestoreGuidance(io.Discard) returned error: %v", err)
 	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("failed to read stderr pipe: %v", err)
-	}
-	if len(data) != 0 {
-		t.Fatalf("quiet stderr should suppress human output, got %q", string(data))
-	}
-	if result == nil || !result.Success {
-		t.Fatalf("quiet stderr should return wrapped result, got %+v", result)
+	if pitrOutputWriter(&Options{Quiet: false}) != os.Stderr {
+		t.Fatalf("pitrOutputWriter(Quiet=false) did not return os.Stderr")
 	}
 }
 
@@ -1895,9 +1876,9 @@ func TestCollectPostRestoreStateUsesQueryWhenPostgresStarted(t *testing.T) {
 
 func TestPrintPostRestoreGuidanceDefaultDoesNotSuggestManualPromote(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true}, false)
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1908,9 +1889,9 @@ func TestPrintPostRestoreGuidanceDefaultDoesNotSuggestManualPromote(t *testing.T
 
 func TestPrintPostRestoreGuidanceManagedDataDirWithTrailingSlashUsesManagedGuidance(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true, DataDir: "/pg/data/"}, false)
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{Default: true, DataDir: "/pg/data/"}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1927,12 +1908,12 @@ func TestPrintPostRestoreGuidanceManagedDataDirWithTrailingSlashUsesManagedGuida
 
 func TestPrintPostRestoreGuidanceTargetActionPromoteDoesNotSuggestManualPromote(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
 			Time:         "2026-01-31 01:00:00",
 			TargetAction: "promote",
 		}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1943,13 +1924,13 @@ func TestPrintPostRestoreGuidanceTargetActionPromoteDoesNotSuggestManualPromote(
 
 func TestPrintPostRestoreGuidanceTargetActionShutdownUsesRecoveryShutdownGuidance(t *testing.T) {
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(&SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
+		err := writePostRestoreGuidance(os.Stderr, &SystemState{DataDir: "/pg/data", ManagedDataDir: "/pg/data"}, &Options{
 			Time:         "2026-01-31 01:00:00",
 			TargetAction: "shutdown",
 			NoRestart:    true,
 		}, false)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 
@@ -1969,9 +1950,9 @@ func TestPrintPostRestoreGuidanceTargetActionShutdownUsesRecoveryShutdownGuidanc
 func TestPostRestoreGuidanceManagedNonDefaultDirUsesManagedActions(t *testing.T) {
 	state := &SystemState{DataDir: "/var/lib/pgsql/18/data", ManagedDataDir: "/var/lib/pgsql/18/data"}
 	output := capturePITRStderr(t, func() {
-		err := printPostRestoreGuidance(state, &Options{Time: "2026-01-31 01:00:00", NoRestart: true}, true)
+		err := writePostRestoreGuidance(os.Stderr, state, &Options{Time: "2026-01-31 01:00:00", NoRestart: true}, true)
 		if err != nil {
-			t.Fatalf("printPostRestoreGuidance failed: %v", err)
+			t.Fatalf("writePostRestoreGuidance failed: %v", err)
 		}
 	})
 

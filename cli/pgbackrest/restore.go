@@ -444,23 +444,25 @@ func restoreTargetAction(opts *RestoreOptions) (string, error) {
 	return opts.TargetAction, nil
 }
 
-// checkPostgresStopped verifies PostgreSQL is not running.
-// Prints a WARNING and returns error if PostgreSQL is running.
-// Uses DBSU privilege escalation to read postmaster.pid file.
-func checkPostgresStopped(cfg *Config, dataDir string) error {
-	dir := getDataDir(cfg, dataDir)
+// probePostgresRunning checks whether PostgreSQL is running in the target
+// data directory using DBSU privilege escalation.
+func probePostgresRunning(cfg *Config, dataDir string) (running bool, pid int, dir string) {
+	dir = getDataDir(cfg, dataDir)
 	dbsu := cfg.DbSU
 	if dbsu == "" {
 		dbsu = utils.GetDBSU("")
 	}
-
 	logrus.Debugf("checking PostgreSQL status: dataDir=%s, dbsu=%s, currentUser=%s",
 		dir, dbsu, config.CurrentUser)
-
-	// Use DBSU-aware function to check PostgreSQL status
-	running, pid := postgres.CheckPostgresRunningAsDBSU(dbsu, dir)
+	running, pid = postgres.CheckPostgresRunningAsDBSU(dbsu, dir)
 	logrus.Debugf("PostgreSQL check result: running=%v, pid=%d", running, pid)
+	return running, pid, dir
+}
 
+// checkPostgresStopped verifies PostgreSQL is not running.
+// Prints a WARNING and returns error if PostgreSQL is running.
+func checkPostgresStopped(cfg *Config, dataDir string) error {
+	running, pid, dir := probePostgresRunning(cfg, dataDir)
 	if running {
 		fmt.Fprintf(os.Stderr, "\n%sWARNING: PostgreSQL is running (PID: %d) in %s%s\n", utils.ColorYellow, pid, dir, utils.ColorReset)
 		fmt.Fprintf(os.Stderr, "%sPlease stop PostgreSQL first: pig pg stop%s\n\n", utils.ColorYellow, utils.ColorReset)
@@ -528,52 +530,11 @@ func printRestorePlan(cfg *Config, opts *RestoreOptions, normalizedTime string) 
 // printPostRestoreHints displays post-restore instructions to stderr.
 func printPostRestoreHints(cfg *Config, opts *RestoreOptions) {
 	fmt.Fprintf(os.Stderr, "\n%s=== Next Steps ===%s\n", utils.ColorGreen, utils.ColorReset)
-	if opts == nil {
-		opts = &RestoreOptions{}
-	}
-
-	// Check if using custom data directory
-	dataDir := getDataDir(cfg, opts.DataDir)
-	managedDir := getDataDir(cfg, "")
-	sameDataDir, sameErr := sameRestoreDataDir(cfg, dataDir, managedDir)
-	isCustomDataDir := sameErr != nil || !sameDataDir
-	action, _ := restoreTargetAction(opts)
-	needsSideManualPromote := action != "promote" && !opts.Default
-	needsManagedPromote := action != "promote"
-
-	if isCustomDataDir {
-		// Simplified hints for custom data directory
-		fmt.Fprintln(os.Stderr, "1. Start PostgreSQL with custom data directory:")
-		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s -o \"-p 5433\" start\n", utils.ShellQuoteArg(dataDir))
-		fmt.Fprintln(os.Stderr)
-
-		fmt.Fprintln(os.Stderr, "2. Verify side restore status:")
-		fmt.Fprintf(os.Stderr, "   pg_ctl -D %s status\n", utils.ShellQuoteArg(dataDir))
-		fmt.Fprintln(os.Stderr)
-
-		nextStep := 3
-		if needsSideManualPromote {
-			fmt.Fprintf(os.Stderr, "%d. If satisfied, promote to primary:\n", nextStep)
-			fmt.Fprintf(os.Stderr, "   pg_ctl -D %s promote\n", utils.ShellQuoteArg(dataDir))
-			fmt.Fprintln(os.Stderr)
-			nextStep++
-		}
-
-		fmt.Fprintf(os.Stderr, "%d. Re-create stanza if needed:\n", nextStep)
-		fmt.Fprintf(os.Stderr, "   %s\n", SideRestoreStanzaCreateCommand(cfg, dataDir))
-	} else {
-		// Detailed hints for default data directory
-		fmt.Fprintln(os.Stderr, "1. Start PostgreSQL:")
-		fmt.Fprintf(os.Stderr, "   %s\n", restorePigPgCommand("start", managedDir))
-		fmt.Fprintln(os.Stderr)
-		fmt.Fprintln(os.Stderr, "2. Verify data integrity:")
-		fmt.Fprintf(os.Stderr, "   %s\n", restorePigPgCommand("status", managedDir))
-		fmt.Fprintln(os.Stderr)
-
-		nextStep := 3
-		if needsManagedPromote {
-			fmt.Fprintf(os.Stderr, "%d. Promote if accept:\n", nextStep)
-			fmt.Fprintf(os.Stderr, "   %s\n", restorePigPgCommand("promote", managedDir))
+	steps := buildPostRestoreSteps(cfg, opts)
+	for i, step := range steps {
+		fmt.Fprintf(os.Stderr, "%d. %s:\n", i+1, step.heading)
+		fmt.Fprintf(os.Stderr, "   %s\n", step.command)
+		if i < len(steps)-1 || !step.isSide {
 			fmt.Fprintln(os.Stderr)
 		}
 	}

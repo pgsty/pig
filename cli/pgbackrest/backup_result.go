@@ -6,14 +6,12 @@ pb backup structured output result and DTO.
 package pgbackrest
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	"pig/cli/postgres"
 	"pig/internal/output"
 	"pig/internal/utils"
 
@@ -112,47 +110,16 @@ func BackupResult(cfg *Config, opts *BackupOptions) *output.Result {
 
 // checkPrimaryRoleResult checks if the stanza's instance is primary and returns a Result on error.
 func checkPrimaryRoleResult(cfg *Config) *output.Result {
-	roleResult, err := postgres.DetectRole(backupRolePostgresConfig(cfg), &postgres.RoleOptions{
-		Verbose: false,
-	})
-
-	if err != nil {
-		logrus.Warnf("cannot detect PostgreSQL role: %v", err)
-		return output.Fail(output.CodePbBackupFailed, "Cannot verify primary role").
-			WithDetail(err.Error() + " - use --force to skip this check")
+	if roleErr := verifyPrimaryRole(cfg); roleErr != nil {
+		return output.Fail(roleErr.code, roleErr.message).WithDetail(roleErr.detail)
 	}
-
-	switch roleResult.Role {
-	case postgres.RolePrimary:
-		logrus.Infof("confirmed running on primary instance (source: %s)", roleResult.Source)
-		return nil
-	case postgres.RoleReplica:
-		return output.Fail(output.CodePbNotPrimary, "Backup must run on primary instance").
-			WithDetail("Current instance is replica (source: " + roleResult.Source + ")")
-	default:
-		if !roleResult.Alive {
-			return output.Fail(output.CodePbPgNotRunning, "PostgreSQL is not running").
-				WithDetail("Start PostgreSQL before performing backup")
-		}
-		logrus.Warnf("cannot determine instance role (source: %s)", roleResult.Source)
-		return output.Fail(output.CodePbBackupFailed, "Cannot confirm primary role").
-			WithDetail("Use --force to override")
-	}
+	return nil
 }
 
 // getLatestBackupInfo retrieves information about the most recent backup.
 func getLatestBackupInfo(cfg *Config, windowStart, windowStop time.Time, labelHint string) (*PbBackupResultData, error) {
-	// Execute pgbackrest info --output=json
-	// Suppress console logs to keep JSON output clean.
-	args := []string{"--output=json", "--log-level-console=error"}
-	jsonOutput, err := runPgBackRestStdout(cfg, "info", args)
+	infos, _, err := fetchInfoJSON(cfg, "")
 	if err != nil {
-		return nil, err
-	}
-
-	// Parse JSON output
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(jsonOutput), &infos); err != nil {
 		return nil, err
 	}
 
@@ -257,6 +224,3 @@ func parseBackupLabel(output string) string {
 	}
 	return ""
 }
-
-// normalizeBackupType returns a normalized backup type string.
-// Empty type means pgBackRest auto-selects (full if none, else incr).

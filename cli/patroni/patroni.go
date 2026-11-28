@@ -148,8 +148,6 @@ func ConfigFile() string {
 	return DefaultConfigPath
 }
 
-func configFile() string { return ConfigFile() }
-
 func patronictlArgs(binPath string, args ...string) []string {
 	result := []string{binPath, "-c", ConfigFile()}
 	if commandOptions.DCSURL != "" {

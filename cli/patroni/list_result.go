@@ -111,7 +111,7 @@ func ListResult(dbsu string, group *int, clusters ...string) *output.Result {
 		}
 		if isConfigNotFound(err, jsonOutput) {
 			return output.Fail(output.CodePtConfigNotFound,
-				fmt.Sprintf("Patroni config not found: %s", configFile())).
+				fmt.Sprintf("Patroni config not found: %s", ConfigFile())).
 				WithDetail(commandErrorDetail(jsonOutput, err))
 		}
 		return output.Fail(output.CodePtListFailed, "Failed to execute patronictl list").
@@ -293,25 +293,25 @@ func getClusterName(dbsu string) string {
 // parseClusterNameFromConfig extracts and validates the top-level YAML scope.
 func parseClusterNameFromConfig(content string) (string, error) {
 	if strings.TrimSpace(content) == "" {
-		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, configFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
 	}
 	var config map[string]interface{}
 	if err := yaml.Unmarshal([]byte(content), &config); err != nil {
-		return "", fmt.Errorf("%w in %s: %v", errClusterScopeInvalid, configFile(), err)
+		return "", fmt.Errorf("%w in %s: %v", errClusterScopeInvalid, ConfigFile(), err)
 	}
 	value, ok := config["scope"]
 	if !ok {
-		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, configFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeMissing, ConfigFile())
 	}
 	cluster, ok := value.(string)
 	if !ok {
 		if value == nil {
-			return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, configFile())
+			return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, ConfigFile())
 		}
-		return "", fmt.Errorf("%w in %s", errClusterScopeInvalid, configFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeInvalid, ConfigFile())
 	}
 	if cluster == "" {
-		return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, configFile())
+		return "", fmt.Errorf("%w in %s", errClusterScopeEmpty, ConfigFile())
 	}
 	if err := validateResolvedClusterName(cluster); err != nil {
 		return "", err

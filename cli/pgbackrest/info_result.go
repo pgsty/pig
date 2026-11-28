@@ -6,7 +6,6 @@ pb info structured output result and DTO.
 package pgbackrest
 
 import (
-	"encoding/json"
 	"strings"
 
 	"pig/internal/output"
@@ -17,41 +16,31 @@ import (
 // It collects pgBackRest backup information and returns it in a Result structure.
 // Returns nil-safe Result on all paths.
 func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
-	// Get effective config (validates config file exists, auto-detects stanza)
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return pbConfigErrorResult(err, output.CodePbInfoFailed, "Failed to get pgBackRest configuration")
 	}
 
-	// Build arguments for pgbackrest info --output=json
-	// Suppress console logs to keep JSON output clean.
-	args := []string{"--output=json", "--log-level-console=error"}
-	if opts != nil && opts.Set != "" {
-		args = append(args, "--set="+opts.Set)
+	set := ""
+	if opts != nil {
+		set = opts.Set
 	}
-
-	// Execute pgbackrest info and capture JSON output
-	jsonOutput, err := runPgBackRestStdout(effCfg, "info", args)
+	infos, jsonOutput, err := fetchInfoJSON(effCfg, set)
 	if err != nil {
-		errMsg := utils.CombineCommandError(jsonOutput, err)
+		if strings.Contains(err.Error(), "failed to parse pgbackrest info output") {
+			return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").
+				WithDetail(err.Error())
+		}
 		return output.Fail(output.CodePbInfoFailed, "Failed to execute pgbackrest info").
-			WithDetail(errMsg)
+			WithDetail(utils.CombineCommandError(jsonOutput, err))
 	}
 
-	// Parse JSON output
-	var infos []PgBackRestInfo
-	if err := json.Unmarshal([]byte(jsonOutput), &infos); err != nil {
-		return output.Fail(output.CodePbInfoFailed, "Failed to parse pgbackrest info output").
-			WithDetail(err.Error())
-	}
-
-	// Handle empty result (no stanzas)
 	if len(infos) == 0 {
 		return output.Fail(output.CodePbStanzaNotFound, "No stanza information found").
 			WithDetail("pgbackrest info returned empty result")
 	}
 
-	// Structured output should embed pgBackRest native JSON (wrapped by Result),
+	// Structured output embeds pgBackRest native JSON (wrapped by Result),
 	// so agents can consume the upstream schema directly.
 	data := output.NewEmbeddedJSON([]byte(jsonOutput))
 

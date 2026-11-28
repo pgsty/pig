@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"pig/cli/postgres"
-	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
 
@@ -186,10 +185,15 @@ func parseRestoredBackupSet(output string) string {
 	return ""
 }
 
-// restoreNextActions returns the structured counterpart of the text-mode
-// post-restore hints (printPostRestoreHints): start, verify, promote for
-// managed restores, and re-create the stanza for side restores.
-func restoreNextActions(cfg *Config, opts *RestoreOptions) []output.NextAction {
+type postRestoreStep struct {
+	heading  string
+	command  string
+	reason   string
+	required bool
+	isSide   bool
+}
+
+func buildPostRestoreSteps(cfg *Config, opts *RestoreOptions) []postRestoreStep {
 	if opts == nil {
 		opts = &RestoreOptions{}
 	}
@@ -203,25 +207,72 @@ func restoreNextActions(cfg *Config, opts *RestoreOptions) []output.NextAction {
 
 	if isCustomDataDir {
 		quotedDataDir := utils.ShellQuoteArg(dataDir)
-		actions := []output.NextAction{
-			{Command: fmt.Sprintf("pg_ctl -D %s -o \"-p 5433\" start", quotedDataDir), Reason: "start PostgreSQL with the restored data directory on an alternate port", Required: true},
-			{Command: fmt.Sprintf("pg_ctl -D %s status", quotedDataDir), Reason: "verify PostgreSQL is running on the side restore directory", Required: false},
+		steps := []postRestoreStep{
+			{
+				heading:  "Start PostgreSQL with custom data directory",
+				command:  fmt.Sprintf("pg_ctl -D %s -o \"-p 5433\" start", quotedDataDir),
+				reason:   "start PostgreSQL with the restored data directory on an alternate port",
+				required: true,
+				isSide:   true,
+			},
+			{
+				heading: "Verify side restore status",
+				command: fmt.Sprintf("pg_ctl -D %s status", quotedDataDir),
+				reason:  "verify PostgreSQL is running on the side restore directory",
+				isSide:  true,
+			},
 		}
 		if needsSideManualPromote {
-			actions = append(actions, output.NextAction{
-				Command: fmt.Sprintf("pg_ctl -D %s promote", quotedDataDir), Reason: "promote to primary once the restored state is verified", Required: false})
+			steps = append(steps, postRestoreStep{
+				heading: "If satisfied, promote to primary",
+				command: fmt.Sprintf("pg_ctl -D %s promote", quotedDataDir),
+				reason:  "promote to primary once the restored state is verified",
+				isSide:  true,
+			})
 		}
-		return append(actions, output.NextAction{
-			Command: SideRestoreStanzaCreateCommand(cfg, dataDir), Reason: "re-create the pgBackRest stanza if needed", Required: false})
+		return append(steps, postRestoreStep{
+			heading: "Re-create stanza if needed",
+			command: SideRestoreStanzaCreateCommand(cfg, dataDir),
+			reason:  "re-create the pgBackRest stanza if needed",
+			isSide:  true,
+		})
 	}
 
-	actions := []output.NextAction{
-		{Command: restorePigPgCommand("start", managedDir), Reason: "start PostgreSQL on the restored data directory", Required: true},
-		{Command: restorePigPgCommand("status", managedDir), Reason: "verify PostgreSQL is running on the restored data directory", Required: false},
+	steps := []postRestoreStep{
+		{
+			heading:  "Start PostgreSQL",
+			command:  restorePigPgCommand("start", managedDir),
+			reason:   "start PostgreSQL on the restored data directory",
+			required: true,
+		},
+		{
+			heading: "Verify data integrity",
+			command: restorePigPgCommand("status", managedDir),
+			reason:  "verify PostgreSQL is running on the restored data directory",
+		},
 	}
 	if needsManagedPromote {
+		steps = append(steps, postRestoreStep{
+			heading: "Promote if accept",
+			command: restorePigPgCommand("promote", managedDir),
+			reason:  "promote to primary after accepting the restored state",
+		})
+	}
+	return steps
+}
+
+// restoreNextActions returns the structured counterpart of the text-mode
+// post-restore hints (printPostRestoreHints): start, verify, promote for
+// managed restores, and re-create the stanza for side restores.
+func restoreNextActions(cfg *Config, opts *RestoreOptions) []output.NextAction {
+	steps := buildPostRestoreSteps(cfg, opts)
+	actions := make([]output.NextAction, 0, len(steps))
+	for _, step := range steps {
 		actions = append(actions, output.NextAction{
-			Command: restorePigPgCommand("promote", managedDir), Reason: "promote to primary after accepting the restored state", Required: false})
+			Command:  step.command,
+			Reason:   step.reason,
+			Required: step.required,
+		})
 	}
 	return actions
 }
@@ -280,19 +331,7 @@ func patroniManagedRestoreResult(err error) *output.Result {
 
 // checkPostgresStoppedResult checks if PostgreSQL is stopped and returns a Result on error.
 func checkPostgresStoppedResult(cfg *Config, dataDir string) *output.Result {
-	dir := getDataDir(cfg, dataDir)
-	dbsu := cfg.DbSU
-	if dbsu == "" {
-		dbsu = utils.GetDBSU("")
-	}
-
-	logrus.Debugf("checking PostgreSQL status: dataDir=%s, dbsu=%s, currentUser=%s",
-		dir, dbsu, config.CurrentUser)
-
-	// Use DBSU-aware function to check PostgreSQL status
-	running, pid := postgres.CheckPostgresRunningAsDBSU(dbsu, dir)
-	logrus.Debugf("PostgreSQL check result: running=%v, pid=%d", running, pid)
-
+	running, pid, _ := probePostgresRunning(cfg, dataDir)
 	if running {
 		return output.Fail(output.CodePbPgRunning, "PostgreSQL is running").
 			WithDetail(fmt.Sprintf("PostgreSQL must be stopped before restore. PID: %d. Run: pig pg stop", pid))
