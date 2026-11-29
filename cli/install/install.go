@@ -112,7 +112,7 @@ func prepareInstall(pgVer int, names []string, opts PackageOptions) (*installTra
 		pgVer = pgver.DefaultMajor
 	}
 	tx := &installTransaction{resolved: ext.ResolveInstallPackages(pgVer, names, opts.NoTranslation)}
-	if err := ValidatePackageNames(tx.resolved.Packages); err != nil {
+	if err := ext.ValidateInstallResolution(tx.resolved, manager == "apt-get" || config.OSType == config.DistroDEB); err != nil {
 		return nil, err
 	}
 	base := []string{manager}

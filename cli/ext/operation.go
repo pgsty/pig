@@ -66,7 +66,7 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 	}
 
 	resolved := ResolveExtensionPackages(pgVer, opts.Requested, opts.ParseVersionSpec)
-	if err := validateResolvedOperationPackages(opts.Operation, resolved.Packages); err != nil {
+	if err := validateResolvedOperationPackages(opts.Operation, resolved); err != nil {
 		return nil, output.Fail(output.CodeExtensionInvalidArgs, err.Error())
 	}
 	failed := make([]*FailedExtItem, 0, len(resolved.NotFound)+len(resolved.NoPackage))
@@ -96,11 +96,15 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 	}, nil
 }
 
-func validateResolvedOperationPackages(op pkgOp, packages []string) error {
-	if op == pkgOpRemove {
-		return ValidatePackageNames(packages)
+func validateResolvedOperationPackages(op pkgOp, resolved *PackageResolveResult) error {
+	if resolved != nil && len(resolved.EmptyExpansion) > 0 {
+		return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: resolved to an empty package list", ErrInvalidPackageName, resolved.EmptyExpansion[0])}
 	}
-	return ValidateInstallPackageNames(packages, config.OSType == config.DistroDEB || config.PackageManagerCmd() == "apt-get")
+	apt := config.OSType == config.DistroDEB || config.PackageManagerCmd() == "apt-get"
+	if op == pkgOpRemove {
+		return ValidateRemovePackageNames(resolved.Packages, apt)
+	}
+	return ValidateInstallPackageNames(resolved.Packages, apt)
 }
 
 func buildPackageManagerCommand(op pkgOp, yes bool, packages []string) []string {

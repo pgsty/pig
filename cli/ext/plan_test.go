@@ -93,9 +93,9 @@ func TestBuildAddPlan_Normal(t *testing.T) {
 	cleanup := setupTestCatalog()
 	defer cleanup()
 
-	plan := BuildAddPlan(17, []string{"postgis"}, PackagePlanOptions{})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil")
+	plan, err := BuildAddPlan(17, []string{"postgis"}, PackagePlanOptions{})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed: plan=%v err=%v", plan, err)
 	}
 
 	// Check command
@@ -163,9 +163,9 @@ func TestBuildAddPlan_VersionPinAndYesFlag(t *testing.T) {
 		Dependency: map[string][]string{},
 	}
 
-	plan := BuildAddPlan(17, []string{"test_ext=1.2.3"}, PackagePlanOptions{Yes: true})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil")
+	plan, err := BuildAddPlan(17, []string{"test_ext=1.2.3"}, PackagePlanOptions{Yes: true})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed: plan=%v err=%v", plan, err)
 	}
 	if len(plan.Actions) < 2 {
 		t.Fatalf("expected at least 2 actions, got %d", len(plan.Actions))
@@ -178,9 +178,9 @@ func TestBuildAddPlan_VersionPinAndYesFlag(t *testing.T) {
 		t.Fatalf("expected -y in execute action when yes=true, got %q", exec)
 	}
 
-	plan2 := BuildAddPlan(17, []string{"test_ext=1.2.3"}, PackagePlanOptions{})
-	if plan2 == nil || len(plan2.Actions) < 2 {
-		t.Fatal("expected non-nil plan with actions")
+	plan2, err := BuildAddPlan(17, []string{"test_ext=1.2.3"}, PackagePlanOptions{})
+	if err != nil || plan2 == nil || len(plan2.Actions) < 2 {
+		t.Fatalf("expected non-nil plan with actions, err=%v", err)
 	}
 	exec2 := plan2.Actions[1].Description
 	if strings.Contains(exec2, "install -y") {
@@ -192,9 +192,9 @@ func TestBuildAddPlan_NeedLoad(t *testing.T) {
 	cleanup := setupTestCatalog()
 	defer cleanup()
 
-	plan := BuildAddPlan(17, []string{"timescaledb"}, PackagePlanOptions{})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil")
+	plan, err := BuildAddPlan(17, []string{"timescaledb"}, PackagePlanOptions{})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed: plan=%v err=%v", plan, err)
 	}
 
 	// Check risks mention shared_preload_libraries
@@ -226,9 +226,9 @@ func TestBuildAddPlan_MultipleExtensions(t *testing.T) {
 	cleanup := setupTestCatalog()
 	defer cleanup()
 
-	plan := BuildAddPlan(17, []string{"postgis", "timescaledb"}, PackagePlanOptions{})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil")
+	plan, err := BuildAddPlan(17, []string{"postgis", "timescaledb"}, PackagePlanOptions{})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed: plan=%v err=%v", plan, err)
 	}
 
 	// Check command
@@ -289,10 +289,13 @@ func TestPlanPackagesMatchPreparedOperation(t *testing.T) {
 			}
 
 			var plan *output.Plan
+			var err error
 			if tt.op == pkgOpInstall {
-				plan = BuildAddPlan(17, tt.names, PackagePlanOptions{})
+				plan, err = BuildAddPlan(17, tt.names, PackagePlanOptions{})
+				if err != nil {
+					t.Fatalf("BuildAddPlan failed: %v", err)
+				}
 			} else {
-				var err error
 				plan, err = BuildRmPlan(17, tt.names, PackagePlanOptions{})
 				if err != nil {
 					t.Fatalf("BuildRmPlan failed: %v", err)
@@ -348,9 +351,9 @@ func TestBuildAddPlan_ExtensionNotFound(t *testing.T) {
 	cleanup := setupTestCatalog()
 	defer cleanup()
 
-	plan := BuildAddPlan(17, []string{"nonexistent_ext"}, PackagePlanOptions{})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil")
+	plan, err := BuildAddPlan(17, []string{"nonexistent_ext"}, PackagePlanOptions{})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed: plan=%v err=%v", plan, err)
 	}
 
 	// Should have risk about not found
@@ -371,9 +374,9 @@ func TestBuildAddPlan_CatalogNil(t *testing.T) {
 	Catalog = nil
 	defer func() { Catalog = oldCatalog }()
 
-	plan := BuildAddPlan(17, []string{"postgis"}, PackagePlanOptions{})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil even with nil Catalog")
+	plan, err := BuildAddPlan(17, []string{"postgis"}, PackagePlanOptions{})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed with nil Catalog: plan=%v err=%v", plan, err)
 	}
 
 	// Should indicate error
@@ -386,9 +389,9 @@ func TestBuildAddPlan_EmptyNames(t *testing.T) {
 	cleanup := setupTestCatalog()
 	defer cleanup()
 
-	plan := BuildAddPlan(17, []string{}, PackagePlanOptions{})
-	if plan == nil {
-		t.Fatal("BuildAddPlan returned nil")
+	plan, err := BuildAddPlan(17, []string{}, PackagePlanOptions{})
+	if err != nil || plan == nil {
+		t.Fatalf("BuildAddPlan failed: plan=%v err=%v", plan, err)
 	}
 	if !strings.Contains(plan.Expected, "no extensions specified") {
 		t.Fatalf("expected empty-name error in Expected, got %q", plan.Expected)
@@ -550,7 +553,10 @@ func TestPlanFieldsCompleteness_Add(t *testing.T) {
 	cleanup := setupTestCatalog()
 	defer cleanup()
 
-	plan := BuildAddPlan(17, []string{"postgis"}, PackagePlanOptions{})
+	plan, err := BuildAddPlan(17, []string{"postgis"}, PackagePlanOptions{})
+	if err != nil {
+		t.Fatalf("BuildAddPlan failed: %v", err)
+	}
 	validateExtPlanFields(t, plan, "add")
 }
 
@@ -824,9 +830,9 @@ func TestPackagePlansPreserveTargetAndOperands(t *testing.T) {
 	defer cleanup()
 	opts := PackagePlanOptions{Target: MajorProbeOptions{PGConfig: "dir with space/pg_config"}, Yes: true}
 	names := []string{"alpha", "-fixture", "two words"}
-	add := BuildAddPlan(17, names, opts)
-	if want := "pig ext add -p 'dir with space/pg_config' -y -- alpha -fixture 'two words'"; add.Command != want {
-		t.Errorf("add command = %q, want %q", add.Command, want)
+	add, err := BuildAddPlan(17, names, opts)
+	if want := "pig ext add -p 'dir with space/pg_config' -y -- alpha -fixture 'two words'"; err != nil || add.Command != want {
+		t.Errorf("add command = %q, %v, want %q", add.Command, err, want)
 	}
 	rm, err := BuildRmPlan(17, names, opts)
 	if want := "pig ext rm -v 17 -y -- alpha -fixture 'two words'"; err != nil || rm.Command != want {
@@ -847,7 +853,10 @@ func TestAddPlanPreloadServicesFollowPackageMajors(t *testing.T) {
 	defer cleanup()
 	Catalog.ExtNameMap["alpha"].NeedLoad = true
 	Catalog.ExtNameMap["aux_mysql"] = &Extension{Name: "aux_mysql", NeedLoad: true}
-	plan := BuildAddPlan(18, []string{"alpha", "aux_mysql"}, PackagePlanOptions{})
+	plan, err := BuildAddPlan(18, []string{"alpha", "aux_mysql"}, PackagePlanOptions{})
+	if err != nil {
+		t.Fatalf("BuildAddPlan failed: %v", err)
+	}
 	var services []string
 	for _, resource := range plan.Affects {
 		if resource.Type == "service" {
@@ -951,5 +960,29 @@ func TestRemovalRejectsVersionSpecAndSeparatesNoPackageRisks(t *testing.T) {
 	}
 	if strings.Contains(joinedRisks, "Extensions not found in catalog: nopkg_ext") {
 		t.Fatalf("no-package extension misreported as not found: %v", rm.Risks)
+	}
+
+	// Zero-package removal plan must still distinguish NoPackage from NotFound.
+	onlyNoPkg, err := BuildRmPlan(18, []string{"nopkg_ext"}, PackagePlanOptions{})
+	if err != nil {
+		t.Fatalf("BuildRmPlan(nopkg_ext) error = %v", err)
+	}
+	if !strings.Contains(strings.Join(onlyNoPkg.Risks, "\n"), "No package available for extensions: nopkg_ext") {
+		t.Fatalf("zero-package rm plan dropped NoPackage risk: %v", onlyNoPkg.Risks)
+	}
+	onlyMissing, err := BuildRmPlan(18, []string{"missing_ext"}, PackagePlanOptions{})
+	if err != nil {
+		t.Fatalf("BuildRmPlan(missing_ext) error = %v", err)
+	}
+	if !strings.Contains(strings.Join(onlyMissing.Risks, "\n"), "Extensions not found in catalog: missing_ext") {
+		t.Fatalf("zero-package rm plan dropped NotFound risk: %v", onlyMissing.Risks)
+	}
+
+	// =version must be rejected even when Catalog is nil.
+	oldCat := Catalog
+	Catalog = nil
+	t.Cleanup(func() { Catalog = oldCat })
+	if _, err := BuildRmPlan(18, []string{"alpha=1.0"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildRmPlan should reject =version even with nil Catalog")
 	}
 }

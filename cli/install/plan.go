@@ -9,16 +9,9 @@ import (
 	"strings"
 )
 
-// BuildInstallPlan constructs a structured execution plan for pig install.
-// It previews package resolution and command execution without running install.
-func BuildInstallPlan(pgVer int, names []string, opts ext.PackagePlanOptions) *output.Plan {
-	plan, _ := BuildInstallPlanWithError(pgVer, names, opts)
-	return plan
-}
-
-// BuildInstallPlanWithError constructs a structured execution plan for pig install
+// BuildInstallPlan constructs a structured execution plan for pig install
 // and returns the preparation error so callers can fail closed on invalid operands.
-func BuildInstallPlanWithError(pgVer int, names []string, opts ext.PackagePlanOptions) (*output.Plan, error) {
+func BuildInstallPlan(pgVer int, names []string, opts ext.PackagePlanOptions) (*output.Plan, error) {
 	command := opts.Command("pig install", names)
 	tx, err := prepareInstall(pgVer, names, PackageOptions{Yes: opts.Yes, NoTranslation: opts.NoTranslation})
 	if err != nil {

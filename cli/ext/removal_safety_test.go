@@ -389,9 +389,9 @@ func TestRemovalSafetyDoesNotProtectInstallOrUpdate(t *testing.T) {
 				command := []string{config.PackageManagerCmd(), operation}
 				var result *output.Result
 				if operation == "install" {
-					plan := BuildAddPlan(18, names, PackagePlanOptions{Yes: true})
-					if plan == nil || len(plan.Actions) == 0 {
-						t.Fatalf("install plan lost protected packages: %#v", plan)
+					plan, err := BuildAddPlan(18, names, PackagePlanOptions{Yes: true})
+					if err != nil || plan == nil || len(plan.Actions) == 0 {
+						t.Fatalf("install plan lost protected packages: %#v err=%v", plan, err)
 					}
 					removalSafetyCalls(t, calls, nil)
 					result = AddExtensions(18, names, true)

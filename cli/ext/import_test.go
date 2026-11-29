@@ -65,6 +65,8 @@ func TestDownloadAndExtOpsRejectInvalidResolvedPackageNames(t *testing.T) {
 	Catalog = makeTestCatalog(
 		&Extension{Name: "bad_flag", Pkg: "bad_flag", Lead: true, DebPkg: "--evil"},
 		&Extension{Name: "bad_remove", Pkg: "bad_remove", Lead: true, DebPkg: "postgresql-18-"},
+		&Extension{Name: "bad_install_mod", Pkg: "bad_install_mod", Lead: true, DebPkg: "postgresql-18+"},
+		&Extension{Name: "empty_sep", Pkg: "empty_sep", Lead: true, DebPkg: " , , "},
 	)
 
 	if res := AddExtensions(18, []string{"bad_flag"}, true); res.Success || res.Code != 100101 {
@@ -73,17 +75,41 @@ func TestDownloadAndExtOpsRejectInvalidResolvedPackageNames(t *testing.T) {
 	if res := AddExtensions(18, []string{"bad_remove"}, true); res.Success || res.Code != 100101 {
 		t.Fatalf("AddExtensions(bad_remove) = %+v, want invalid args failure", res)
 	}
+	if res := AddExtensions(18, []string{"empty_sep"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("AddExtensions(empty_sep) = %+v, want invalid args failure", res)
+	}
 	if res := UpgradeExtensions(18, []string{"bad_remove"}, true); res.Success || res.Code != 100101 {
 		t.Fatalf("UpgradeExtensions(bad_remove) = %+v, want invalid args failure", res)
 	}
 	if res := RmExtensions(18, []string{"bad_flag"}, true); res.Success || res.Code != 100101 {
 		t.Fatalf("RmExtensions(bad_flag) = %+v, want invalid args failure", res)
 	}
-	if _, err := BuildAddPlanWithError(18, []string{"bad_remove"}, PackagePlanOptions{}); err == nil {
-		t.Fatal("BuildAddPlanWithError should fail on APT trailing '-' package")
+	if res := RmExtensions(18, []string{"bad_install_mod"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("RmExtensions(bad_install_mod) = %+v, want invalid args failure", res)
+	}
+	if res := RmExtensions(18, []string{"bad_remove"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("RmExtensions(bad_remove) = %+v, want invalid args failure", res)
+	}
+	if res := RmExtensions(18, []string{"empty_sep"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("RmExtensions(empty_sep) = %+v, want invalid args failure", res)
+	}
+	if _, err := BuildAddPlan(18, []string{"bad_remove"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildAddPlan should fail on APT trailing '-' package")
+	}
+	if _, err := BuildAddPlan(18, []string{"empty_sep"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildAddPlan should fail on separator-only empty expansion")
 	}
 	if _, err := BuildRmPlan(18, []string{"bad_flag"}, PackagePlanOptions{}); err == nil {
 		t.Fatal("BuildRmPlan should fail on leading '-' package")
+	}
+	if _, err := BuildRmPlan(18, []string{"bad_install_mod"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildRmPlan should fail on APT trailing '+' package")
+	}
+	if _, err := BuildRmPlan(18, []string{"bad_remove"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildRmPlan should fail on APT trailing '-' package")
+	}
+	if _, err := BuildRmPlan(18, []string{"empty_sep"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildRmPlan should fail on separator-only empty expansion")
 	}
 }
 

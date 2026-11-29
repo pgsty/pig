@@ -275,7 +275,7 @@ func TestResolveInstallPackagesNoTranslation(t *testing.T) {
 	}))
 	defer cleanup()
 
-	res := ResolveInstallPackages(17, []string{"nginx=1.2.3"}, true)
+	res := ResolveInstallPackages(17, []string{"nginx=1.2.3 "}, true)
 	if len(res.Packages) != 1 {
 		t.Fatalf("expected 1 package, got %d (%v)", len(res.Packages), res.Packages)
 	}

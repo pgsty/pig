@@ -73,7 +73,7 @@ Examples:
 				pgVer = probed
 			}
 
-			plan, err := install.BuildInstallPlanWithError(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
+			plan, err := install.BuildInstallPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
 			if err != nil && errors.Is(err, install.ErrInvalidPackageName) {
 				return handleExtProbeError(err)
 			}

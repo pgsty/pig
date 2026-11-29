@@ -156,7 +156,7 @@ Description:
 
 		// Plan mode: show plan without executing
 		if extAddPlan {
-			plan, err := ext.BuildAddPlanWithError(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
+			plan, err := ext.BuildAddPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
 			if err != nil && errors.Is(err, ext.ErrInvalidPackageName) {
 				return handleExtProbeError(err)
 			}

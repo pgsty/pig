@@ -21,11 +21,15 @@ func (e *invalidPackageNameError) Error() string   { return e.msg }
 func (e *invalidPackageNameError) Unwrap() error   { return ErrInvalidPackageName }
 func (e *invalidPackageNameError) StatusCode() int { return output.CodeExtensionInvalidArgs }
 
-// ValidatePackageNames rejects operands whose trimmed form starts with '-'
-// before they can be parsed as options by apt-get, dnf, yum, repotrack, or query tools.
+// ValidatePackageNames rejects blank operands and operands whose trimmed form
+// starts with '-' before they can be parsed as options by apt-get, dnf, yum,
+// repotrack, or query tools.
 func ValidatePackageNames(names []string) error {
 	for _, raw := range names {
 		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: package name must not be empty", ErrInvalidPackageName, raw)}
+		}
 		if strings.HasPrefix(trimmed, "-") {
 			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: package names must not start with '-'", ErrInvalidPackageName, trimmed)}
 		}
@@ -34,8 +38,9 @@ func ValidatePackageNames(names []string) error {
 }
 
 // ValidateInstallPackageNames validates package operands for install/upgrade
-// operations. In addition to rejecting leading '-', when apt is true it rejects
-// trailing '-' because apt-get install interprets <pkg>- as package removal.
+// operations. In addition to rejecting blank and leading '-' operands, when apt
+// is true it rejects trailing '-' because apt-get install interprets <pkg>- as
+// package removal.
 func ValidateInstallPackageNames(names []string, apt bool) error {
 	if err := ValidatePackageNames(names); err != nil {
 		return err
@@ -47,6 +52,37 @@ func ValidateInstallPackageNames(names []string, apt bool) error {
 		trimmed := strings.TrimSpace(raw)
 		if strings.HasSuffix(trimmed, "-") {
 			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: APT install package names must not end with '-' (use ext rm to remove packages)", ErrInvalidPackageName, trimmed)}
+		}
+	}
+	return nil
+}
+
+// ValidateInstallResolution validates an install PackageResolveResult, rejecting
+// operands that expanded to zero packages as well as invalid final package names.
+func ValidateInstallResolution(resolved *PackageResolveResult, apt bool) error {
+	if resolved != nil && len(resolved.EmptyExpansion) > 0 {
+		return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: resolved to an empty package list", ErrInvalidPackageName, resolved.EmptyExpansion[0])}
+	}
+	if resolved == nil {
+		return nil
+	}
+	return ValidateInstallPackageNames(resolved.Packages, apt)
+}
+
+// ValidateRemovePackageNames validates package operands for removal operations.
+// When apt is true, it rejects trailing '+' (which apt-get remove interprets as
+// install) and trailing '-' (which can diverge from exact protected-package rules).
+func ValidateRemovePackageNames(names []string, apt bool) error {
+	if err := ValidatePackageNames(names); err != nil {
+		return err
+	}
+	if !apt {
+		return nil
+	}
+	for _, raw := range names {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasSuffix(trimmed, "+") || strings.HasSuffix(trimmed, "-") {
+			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: APT removal package names must not end with '+' or '-'", ErrInvalidPackageName, trimmed)}
 		}
 	}
 	return nil
@@ -81,13 +117,14 @@ type packageRequest struct {
 
 // PackageResolveResult contains resolved package names and resolution metadata.
 type PackageResolveResult struct {
-	Packages     []string
-	PackageOwner map[string]string
-	NotFound     []string
-	NoPackage    []string
-	resolved     []resolvedExt
-	unresolved   []string
-	requests     []packageRequest
+	Packages       []string
+	PackageOwner   map[string]string
+	NotFound       []string
+	NoPackage      []string
+	EmptyExpansion []string
+	resolved       []resolvedExt
+	unresolved     []string
+	requests       []packageRequest
 }
 
 type packageResolveOptions struct {
@@ -185,6 +222,10 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 			res.unresolved = append(res.unresolved, raw)
 			continue
 		}
+		if len(request.packages) == 0 {
+			res.EmptyExpansion = append(res.EmptyExpansion, raw)
+			continue
+		}
 
 		requestPackages := make([]string, 0)
 		for _, resolvedPkg := range request.packages {
@@ -233,7 +274,7 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 	}
 	parts := strings.Split(raw, "=")
 	if len(parts) == 2 {
-		return parts[0], parts[1]
+		return parts[0], strings.TrimSpace(parts[1])
 	}
 	return raw, ""
 }
