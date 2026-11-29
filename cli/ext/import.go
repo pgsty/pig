@@ -35,112 +35,61 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 		importPath = "/www/pigsty"
 	}
 
-	if err := utils.Mkdir(importPath); err != nil {
-		result := output.Fail(output.CodeExtensionImportFailed, fmt.Sprintf("failed to create import directory: %v", err))
-		result.Data = &ImportResultData{
-			PgVersion:  pgVer,
-			OSCode:     config.OSCode,
-			Arch:       config.OSArch,
-			RepoDir:    importPath,
-			Requested:  names,
-			DurationMs: time.Since(startTime).Milliseconds(),
-		}
-		return result
+	data := &ImportResultData{
+		PgVersion: pgVer,
+		OSCode:    config.OSCode,
+		Arch:      config.OSArch,
+		RepoDir:   importPath,
+		Requested: names,
 	}
+	defer func() { data.DurationMs = time.Since(startTime).Milliseconds() }()
 
-	// Check Catalog is initialized
 	if Catalog == nil {
-		result := output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized")
-		result.Data = &ImportResultData{
-			PgVersion:  pgVer,
-			OSCode:     config.OSCode,
-			Arch:       config.OSArch,
-			RepoDir:    importPath,
-			Requested:  names,
-			DurationMs: time.Since(startTime).Milliseconds(),
-		}
-		return result
+		return output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized").WithData(data)
 	}
-
-	aliases := newPackageAliases(Catalog)
-	if err := validateTool(); err != nil {
-		result := output.Fail(output.CodeExtensionImportFailed, err.Error())
-		result.Data = &ImportResultData{
-			PgVersion:  pgVer,
-			OSCode:     config.OSCode,
-			Arch:       config.OSArch,
-			RepoDir:    importPath,
-			Requested:  names,
-			DurationMs: time.Since(startTime).Milliseconds(),
-		}
-		return result
-	}
-
-	pkgNames, failed, emptyBad := resolveImportPackages(aliases, pgVer, names)
-	if emptyBad != "" {
-		return importInvalidExpansionResult(pgVer, importPath, names, emptyBad, startTime)
-	}
-
-	if len(pkgNames) == 0 {
-		result := output.Fail(output.CodeExtensionNoPackage, "no packages to be downloaded")
-		result.Data = &ImportResultData{
-			PgVersion:  pgVer,
-			OSCode:     config.OSCode,
-			Arch:       config.OSArch,
-			RepoDir:    importPath,
-			Requested:  names,
-			Failed:     failed,
-			DurationMs: time.Since(startTime).Milliseconds(),
-		}
-		return result
-	}
-
-	var downloaded []string
-	var downloadErr error
+	var download func([]string, string) ([]string, error)
 	switch config.OSType {
 	case config.DistroEL:
-		downloaded, downloadErr = DownloadRPM(pkgNames, importPath)
+		download = DownloadRPM
 	case config.DistroDEB:
-		downloaded, downloadErr = DownloadDEB(pkgNames, importPath)
+		download = DownloadDEB
 	default:
-		downloadErr = fmt.Errorf("unsupported package manager: %s on %s %s", config.OSType, config.OSVendor, config.OSCode)
+		message := fmt.Sprintf("unsupported package manager: %s on %s %s", config.OSType, config.OSVendor, config.OSCode)
+		return output.Fail(output.CodeExtensionImportFailed, message).WithData(data)
 	}
 
-	durationMs := time.Since(startTime).Milliseconds()
+	if err := ValidatePackageNames(names); err != nil {
+		return output.Fail(output.CodeExtensionInvalidArgs, err.Error()).WithData(data)
+	}
+	pkgNames, failed, emptyBad := resolveImportPackages(newPackageAliases(Catalog), pgVer, names)
+	if emptyBad != "" {
+		data.Failed = []string{emptyBad}
+		message := fmt.Sprintf("%s %q: resolved to an empty package list", ErrInvalidPackageName, emptyBad)
+		return output.Fail(output.CodeExtensionInvalidArgs, message).WithData(data)
+	}
+	data.Packages, data.PkgCount, data.Failed = pkgNames, len(pkgNames), failed
+	if err := ValidatePackageNames(pkgNames); err != nil {
+		return output.Fail(output.CodeExtensionInvalidArgs, err.Error()).WithData(data)
+	}
+	if len(pkgNames) == 0 {
+		return output.Fail(output.CodeExtensionNoPackage, "no packages to be downloaded").WithData(data)
+	}
+	if err := validateTool(); err != nil {
+		return output.Fail(output.CodeExtensionImportFailed, err.Error()).WithData(data)
+	}
+	if err := utils.Mkdir(importPath); err != nil {
+		return output.Fail(output.CodeExtensionImportFailed, fmt.Sprintf("failed to create import directory: %v", err)).WithData(data)
+	}
 
-	if downloadErr != nil {
+	downloaded, err := download(pkgNames, importPath)
+	if err != nil {
 		code := output.CodeExtensionImportFailed
-		if errors.Is(downloadErr, ErrInvalidPackageName) {
+		if errors.Is(err, ErrInvalidPackageName) {
 			code = output.CodeExtensionInvalidArgs
 		}
-		result := output.Fail(code, downloadErr.Error())
-		result.Data = &ImportResultData{
-			PgVersion:  pgVer,
-			OSCode:     config.OSCode,
-			Arch:       config.OSArch,
-			RepoDir:    importPath,
-			Requested:  names,
-			Packages:   pkgNames,
-			PkgCount:   len(pkgNames),
-			Failed:     failed,
-			DurationMs: durationMs,
-		}
-		return result
+		return output.Fail(code, err.Error()).WithData(data)
 	}
-
-	data := &ImportResultData{
-		PgVersion:  pgVer,
-		OSCode:     config.OSCode,
-		Arch:       config.OSArch,
-		RepoDir:    importPath,
-		Requested:  names,
-		Packages:   pkgNames,
-		PkgCount:   len(pkgNames),
-		Downloaded: downloaded,
-		Failed:     failed,
-		DurationMs: durationMs,
-	}
-
+	data.Downloaded = downloaded
 	if len(failed) > 0 {
 		message := fmt.Sprintf("imported %d package(s), %d failed", len(pkgNames), len(failed))
 		return output.Fail(output.CodeExtensionImportFailed, message).
@@ -194,21 +143,6 @@ func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (p
 		pkgNames = append(pkgNames, expanded...)
 	}
 	return pkgNames, failed, ""
-}
-
-func importInvalidExpansionResult(pgVer int, importPath string, names []string, badName string, startTime time.Time) *output.Result {
-	err := &invalidPackageNameError{msg: fmt.Sprintf("%s %q: resolved to an empty package list", ErrInvalidPackageName, badName)}
-	result := output.Fail(output.CodeExtensionInvalidArgs, err.Error())
-	result.Data = &ImportResultData{
-		PgVersion:  pgVer,
-		OSCode:     config.OSCode,
-		Arch:       config.OSArch,
-		RepoDir:    importPath,
-		Requested:  names,
-		Failed:     []string{badName},
-		DurationMs: time.Since(startTime).Milliseconds(),
-	}
-	return result
 }
 
 // DownloadRPM downloads RPM packages and dependencies with dnf (repotrack on EL7).
@@ -362,13 +296,12 @@ func validateTool() error {
 		logrus.Debugf("dnf is installed")
 		return nil
 	case config.DistroDEB:
-		if _, err := exec.LookPath("apt-get"); err != nil {
-			logrus.Warnf("apt-get is required to download deb package")
-			return fmt.Errorf("apt-get not found: %w", err)
-		} else {
-			logrus.Debugf("apt-get is installed")
-			return nil
+		for _, tool := range []string{"apt-get", "apt-cache"} {
+			if _, err := exec.LookPath(tool); err != nil {
+				return fmt.Errorf("%s not found: %w", tool, err)
+			}
 		}
+		return nil
 	default:
 		return fmt.Errorf("unsupported package manager: %s on %s %s", config.OSType, config.OSVendor, config.OSCode)
 	}

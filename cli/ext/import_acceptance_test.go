@@ -52,3 +52,51 @@ func TestImportMixedResolutionPreservesCompletedDownloads(t *testing.T) {
 		})
 	}
 }
+
+func TestImportValidatesBeforeTouchingDestinationOrTools(t *testing.T) {
+	catalog := makeTestCatalog(
+		&Extension{Name: "known", Pkg: "known", DebPkg: "known-$v"},
+		&Extension{Name: "blank", Pkg: "blank", DebPkg: " , , "},
+		&Extension{Name: "option", Pkg: "option", DebPkg: "valid --option"},
+	)
+	withExtResultEnv(t, catalog, nil, config.DistroDEB, "d12", "amd64", "12")
+	root := t.TempDir()
+	file := filepath.Join(root, "regular-file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "new-destination")
+	for _, toolsPresent := range []bool{false, true} {
+		bin := t.TempDir()
+		t.Setenv("PATH", bin)
+		marker := filepath.Join(bin, "invoked")
+		t.Setenv("IMPORT_MARKER", marker)
+		if toolsPresent {
+			for _, tool := range []string{"apt-get", "apt-cache", "sudo"} {
+				if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n: > \"$IMPORT_MARKER\"\nexit 1\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, dir := range []string{missing, filepath.Join(file, "impossible")} {
+			for _, tc := range []struct {
+				names []string
+				code  int
+			}{
+				{[]string{"known", "blank"}, output.CodeExtensionInvalidArgs},
+				{[]string{"known", "option"}, output.CodeExtensionInvalidArgs},
+				{[]string{"pg18-contrib"}, output.CodeExtensionNoPackage},
+			} {
+				result := ImportExtensionsResult(18, tc.names, dir)
+				if result.Code != tc.code || result.Success {
+					t.Fatalf("import %v to %q with tools=%v: %+v", tc.names, dir, toolsPresent, result)
+				}
+			}
+		}
+		for _, path := range []string{missing, marker} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("unexpected filesystem side effect at %q: %v", path, err)
+			}
+		}
+	}
+}
