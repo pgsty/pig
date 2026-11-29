@@ -607,7 +607,7 @@ func TestBuildAddActions_WithNotFound(t *testing.T) {
 		{name: "postgis", packages: []string{"postgis35_17*"}},
 	}
 	notFound := []string{"nonexistent"}
-	actions := buildPackageActions(&PackageResolveResult{resolved: resolved, Packages: resolved[0].packages, unresolved: notFound}, pkgOpInstall, false)
+	actions := buildPackageActions(&PackageResolveResult{resolved: resolved, Packages: resolved[0].packages, NotFound: notFound}, pkgOpInstall, false)
 	// Should have resolve, execute, skip
 	if len(actions) != 3 {
 		t.Errorf("Expected 3 actions, got %d", len(actions))
@@ -682,7 +682,7 @@ func TestBuildAddRisks_NeedLoad(t *testing.T) {
 	resolved := []resolvedExt{
 		{name: "timescaledb", ext: &Extension{Name: "timescaledb", NeedLoad: true}},
 	}
-	risks := buildAddRisks(resolved, nil)
+	risks := buildAddRisks(resolved, nil, nil)
 	foundLoadRisk := false
 	for _, risk := range risks {
 		if strings.Contains(risk, "shared_preload_libraries") {
@@ -704,7 +704,7 @@ func TestBuildRmRisks_WithDependents(t *testing.T) {
 	resolved := []resolvedExt{
 		{name: "postgis", ext: postgisExt, packages: []string{"postgis35_17*"}},
 	}
-	risks := buildRmRisks(resolved, nil)
+	risks := buildRmRisks(resolved, nil, nil)
 	foundDependentRisk := false
 	for _, risk := range risks {
 		if strings.Contains(risk, "Dependent") || strings.Contains(risk, "postgis_topology") {
@@ -721,7 +721,7 @@ func TestBuildRmRisks_GeneralRisks(t *testing.T) {
 	resolved := []resolvedExt{
 		{name: "postgis", ext: &Extension{Name: "postgis"}, packages: []string{"postgis35_17*"}},
 	}
-	risks := buildRmRisks(resolved, nil)
+	risks := buildRmRisks(resolved, nil, nil)
 	foundDBObjectRisk := false
 	foundAppRisk := false
 	for _, risk := range risks {
@@ -900,5 +900,56 @@ func TestBuildRmPlanOpenHaloReplayPinning(t *testing.T) {
 				t.Fatalf("separately risk = %v (risks=%v), want %v", gotSeparate, rm.Risks, tc.wantSeparate)
 			}
 		})
+	}
+}
+
+func TestBuildRmPlanDebianOpenHaloProtectedHintStaysAligned(t *testing.T) {
+	cleanup := setupPlanParityCatalog()
+	defer cleanup()
+	config.OSType, config.OSCode = config.DistroDEB, "d12"
+
+	rm, err := BuildRmPlan(18, []string{"openhalo", "pgsql-contrib"}, PackagePlanOptions{})
+	if err == nil {
+		t.Fatal("expected protected package error for openhalo + pgsql-contrib on Debian")
+	}
+	if rm.Command != "pig ext rm -v 18 openhalo pgsql-contrib" {
+		t.Fatalf("Command = %q, want -v 18 aligned with pg18-server diagnostic", rm.Command)
+	}
+	if !strings.Contains(rm.Expected, "pg18-server") {
+		t.Fatalf("Expected = %q, want pg18-server hint", rm.Expected)
+	}
+	if !strings.Contains(strings.Join(rm.Risks, " "), "separately") {
+		t.Fatalf("expected cross-major risk warning, got %v", rm.Risks)
+	}
+}
+
+func TestRemovalRejectsVersionSpecAndSeparatesNoPackageRisks(t *testing.T) {
+	cleanup := setupPlanParityCatalog()
+	defer cleanup()
+	noPkg := &Extension{Name: "nopkg_ext", Pkg: "nopkg_ext", Lead: true}
+	Catalog.Extensions = append(Catalog.Extensions, noPkg)
+	Catalog.ExtNameMap[noPkg.Name] = noPkg
+	Catalog.ExtPkgMap[noPkg.Pkg] = noPkg
+
+	if _, err := BuildRmPlan(18, []string{"openhalo-19=1.0", "alpha"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildRmPlan should reject =version specifier")
+	}
+	if res := RmExtensions(18, []string{"openhalo-19=1.0", "alpha"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("RmExtensions(=version) = %+v, want invalid args failure", res)
+	}
+
+	rm, err := BuildRmPlan(18, []string{"alpha", "nopkg_ext", "missing_ext"}, PackagePlanOptions{})
+	if err != nil {
+		t.Fatalf("BuildRmPlan error = %v", err)
+	}
+	joinedRisks := strings.Join(rm.Risks, "\n")
+	if !strings.Contains(joinedRisks, "Extensions not found in catalog: missing_ext") {
+		t.Fatalf("missing not-found risk: %v", rm.Risks)
+	}
+	if !strings.Contains(joinedRisks, "No package available for extensions: nopkg_ext") {
+		t.Fatalf("missing no-package risk: %v", rm.Risks)
+	}
+	if strings.Contains(joinedRisks, "Extensions not found in catalog: nopkg_ext") {
+		t.Fatalf("no-package extension misreported as not found: %v", rm.Risks)
 	}
 }

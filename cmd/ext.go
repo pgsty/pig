@@ -200,6 +200,9 @@ the plan does not predict all package-manager dependency removals.`,
   pig ext rm orioledb-server -v 17 --plan     # preview explicit OrioleDB kernel removal
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := ext.ValidateRemovalOperands(args); err != nil {
+			return handleExtProbeError(err)
+		}
 		target := extTarget()
 		pgVer, err := target.ProbePackageVersion(args)
 		if err != nil {

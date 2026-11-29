@@ -96,11 +96,11 @@ func BuildAddPlanWithError(pgVer int, names []string, opts PackagePlanOptions) (
 			Risks:    []string{err.Error()},
 		}, err
 	}
-	resolved, notFound := resolution.resolved, resolution.unresolved
+	resolved := resolution.resolved
 	actions := buildPackageActions(resolution, pkgOpInstall, opts.Yes)
 	affects := buildAddAffects(resolved, pgVer)
 	expected := buildAddExpected(resolved)
-	risks := buildAddRisks(resolved, notFound)
+	risks := buildAddRisks(resolved, resolution.NotFound, resolution.NoPackage)
 
 	return &output.Plan{
 		Command:  command,
@@ -112,7 +112,7 @@ func BuildAddPlanWithError(pgVer int, names []string, opts PackagePlanOptions) (
 }
 
 func buildPackageActions(resolution *PackageResolveResult, operation pkgOp, yes bool) []output.Action {
-	resolved, notFound := resolution.resolved, resolution.unresolved
+	resolved := resolution.resolved
 	actions := []output.Action{}
 	step := 1
 
@@ -141,10 +141,17 @@ func buildPackageActions(resolution *PackageResolveResult, operation pkgOp, yes 
 		step++
 	}
 
-	if len(notFound) > 0 {
+	if len(resolution.NotFound) > 0 {
 		actions = append(actions, output.Action{
 			Step:        step,
-			Description: fmt.Sprintf("Skip (not found): %s", strings.Join(notFound, ", ")),
+			Description: fmt.Sprintf("Skip (not found): %s", strings.Join(resolution.NotFound, ", ")),
+		})
+		step++
+	}
+	if len(resolution.NoPackage) > 0 {
+		actions = append(actions, output.Action{
+			Step:        step,
+			Description: fmt.Sprintf("Skip (no package available): %s", strings.Join(resolution.NoPackage, ", ")),
 		})
 	}
 
@@ -204,7 +211,7 @@ func buildAddExpected(resolved []resolvedExt) string {
 	return "No extensions to install"
 }
 
-func buildAddRisks(resolved []resolvedExt, notFound []string) []string {
+func buildAddRisks(resolved []resolvedExt, notFound, noPackage []string) []string {
 	var risks []string
 
 	// NeedLoad risk
@@ -214,9 +221,12 @@ func buildAddRisks(resolved []resolvedExt, notFound []string) []string {
 		}
 	}
 
-	// Not found risk
+	// Not found / no package risks
 	if len(notFound) > 0 {
 		risks = append(risks, fmt.Sprintf("Extensions not found in catalog: %s", strings.Join(notFound, ", ")))
+	}
+	if len(noPackage) > 0 {
+		risks = append(risks, fmt.Sprintf("No package available for extensions: %s", strings.Join(noPackage, ", ")))
 	}
 
 	return risks
@@ -250,6 +260,15 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 			Expected: "error: no extensions specified",
 			Risks:    []string{"No extension names were provided"},
 		}, nil
+	}
+	if err := ValidateRemovalOperands(names); err != nil {
+		return &output.Plan{
+			Command:  opts.Command("pig ext rm", names),
+			Actions:  []output.Action{},
+			Affects:  []output.Resource{},
+			Expected: fmt.Sprintf("error: %v", err),
+			Risks:    []string{err.Error()},
+		}, err
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, false)
@@ -311,8 +330,7 @@ func removalReplayTarget(pgVer int, names []string, resolution *PackageResolveRe
 
 func hasOpenHaloOperand(names []string) bool {
 	for _, name := range names {
-		base, _, _ := strings.Cut(name, "=")
-		if kernel, _ := OpenHaloTarget(base); kernel != "" {
+		if kernel, _ := OpenHaloTarget(name); kernel != "" {
 			return true
 		}
 	}
@@ -327,7 +345,7 @@ func sameRemovalOutcome(a *PackageResolveResult, aBlocked []*FailedExtItem, b *P
 		return false
 	}
 	for i := range aBlocked {
-		if aBlocked[i].Name != bBlocked[i].Name || aBlocked[i].Package != bBlocked[i].Package || aBlocked[i].Code != bBlocked[i].Code {
+		if aBlocked[i].Name != bBlocked[i].Name || aBlocked[i].Package != bBlocked[i].Package || aBlocked[i].Code != bBlocked[i].Code || aBlocked[i].Error != bBlocked[i].Error {
 			return false
 		}
 	}
@@ -364,7 +382,7 @@ func addRemovalPackageDetails(plan *output.Plan, pgVer int, resolution *PackageR
 // buildRmPlanFromState constructs a remove plan from given state.
 // This is separated for easier testing.
 func buildRmPlanFromState(command string, resolution *PackageResolveResult, yes bool) *output.Plan {
-	resolved, notFound := resolution.resolved, resolution.unresolved
+	resolved := resolution.resolved
 	if len(resolved) == 0 {
 		return &output.Plan{
 			Command:  command,
@@ -378,7 +396,7 @@ func buildRmPlanFromState(command string, resolution *PackageResolveResult, yes 
 	actions := buildPackageActions(resolution, pkgOpRemove, yes)
 	affects := buildRmAffects(resolved)
 	expected := buildRmExpected(resolved)
-	risks := buildRmRisks(resolved, notFound)
+	risks := buildRmRisks(resolved, resolution.NotFound, resolution.NoPackage)
 
 	return &output.Plan{
 		Command:  command,
@@ -419,7 +437,7 @@ func buildRmExpected(resolved []resolvedExt) string {
 	return fmt.Sprintf("Packages removed: %s (requested: %s)", strings.Join(packages, ", "), strings.Join(names, ", "))
 }
 
-func buildRmRisks(resolved []resolvedExt, notFound []string) []string {
+func buildRmRisks(resolved []resolvedExt, notFound, noPackage []string) []string {
 	var risks []string
 
 	// Check for dependents (RequiredBy / Dependency reverse map)
@@ -447,6 +465,9 @@ func buildRmRisks(resolved []resolvedExt, notFound []string) []string {
 
 	if len(notFound) > 0 {
 		risks = append(risks, fmt.Sprintf("Extensions not found in catalog: %s", strings.Join(notFound, ", ")))
+	}
+	if len(noPackage) > 0 {
+		risks = append(risks, fmt.Sprintf("No package available for extensions: %s", strings.Join(noPackage, ", ")))
 	}
 
 	return risks

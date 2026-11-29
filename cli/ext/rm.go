@@ -5,14 +5,30 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
+	"strings"
 	"time"
 
 	"github.com/sirupsen/logrus"
 )
 
+// ValidateRemovalOperands rejects unsupported version specifiers (name=version)
+// before probing or resolution so removal never diverges from OpenHalo target checks.
+func ValidateRemovalOperands(names []string) error {
+	for _, raw := range names {
+		trimmed := strings.TrimSpace(raw)
+		if strings.Contains(trimmed, "=") {
+			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: extension removal does not support '=version' specifiers", ErrInvalidPackageName, trimmed)}
+		}
+	}
+	return nil
+}
+
 // RmExtensions removes extensions and returns a structured Result
 // This function is used for YAML/JSON output modes
 func RmExtensions(pgVer int, names []string, yes bool) *output.Result {
+	if err := ValidateRemovalOperands(names); err != nil {
+		return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+	}
 	prep, result := prepareExtensionPkgOp(preparePkgOpOptions{
 		Operation:             pkgOpRemove,
 		PgVersion:             pgVer,
