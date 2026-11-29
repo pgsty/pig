@@ -1,16 +1,20 @@
 package patroni
 
 import (
+	"net/url"
 	"strings"
 
 	"pig/internal/output"
 	"pig/internal/utils"
 )
 
-// BuildSetPlan renders the exact logical Patronictl argv without executing it.
+// BuildSetPlan renders the logical Patronictl argv without executing it,
+// redacting connection credentials in DCS URLs.
 // --yes deliberately has no representation here: a plan never mutates state.
 func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
-	nativeCommand := utils.ShellQuoteArgs(o.patronictlArgs("patronictl", BuildSetArgs(pairs, false)...))
+	displayOpts := o
+	displayOpts.DCSURL = redactDCSURL(o.DCSURL)
+	nativeCommand := utils.ShellQuoteArgs(displayOpts.patronictlArgs("patronictl", BuildSetArgs(pairs, false)...))
 	pairTokens := make([]string, 0, len(pairs))
 	for _, pair := range pairs {
 		pairTokens = append(pairTokens, pair.Token)
@@ -68,4 +72,51 @@ func SetNextActions(pgPairs []string) []output.NextAction {
 			"pig pt restart CLUSTER --pending: " + strings.Join(analysis.RestartParams, ", ")
 	}
 	return []output.NextAction{{Command: "pig pt list", Reason: reason, Required: false}}
+}
+
+// redactDCSURL strips userinfo, query parameters, and fragments from DCS URLs
+// before rendering them in plans, failing closed on malformed credential forms.
+func redactDCSURL(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	parts := strings.Split(raw, ",")
+	for i, part := range parts {
+		parts[i] = redactSingleDCSURL(part)
+	}
+	return strings.Join(parts, ",")
+}
+
+func redactSingleDCSURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		if strings.ContainsAny(trimmed, "@?:") {
+			return "<redacted>"
+		}
+		return raw
+	}
+	changed := false
+	if u.User != nil {
+		u.User = url.User("redacted")
+		changed = true
+	}
+	if u.RawQuery != "" {
+		u.RawQuery = "redacted"
+		changed = true
+	}
+	if u.Fragment != "" {
+		u.Fragment = "redacted"
+		changed = true
+	}
+	if !changed {
+		if strings.Contains(trimmed, "@") {
+			return "<redacted>"
+		}
+		return raw
+	}
+	return u.String()
 }
