@@ -1,6 +1,8 @@
 package install
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -263,5 +265,50 @@ func TestBuildInstallPlanKeepsRawOperandBoundaries(t *testing.T) {
 	want := "Execute: sudo apt-get -o Acquire::Retries=3 install 'two words' 'foo$v'"
 	if len(plan.Actions) < 2 || plan.Actions[1].Description != want {
 		t.Fatalf("plan actions = %#v, want %q", plan.Actions, want)
+	}
+}
+
+func TestInstallDebianVersionPrefixAndRemovalModifier(t *testing.T) {
+	catalog := newInstallPlanCatalog(&ext.Extension{Name: "translated", Pkg: "translated", Lead: true, DebPkg: "native-$v"})
+	catalog.ExtNameMap["raw-"] = catalog.ExtNameMap["translated"]
+	catalog.ExtNameMap["bad"] = &ext.Extension{Name: "bad", DebPkg: "postgresql-18-"}
+	t.Cleanup(withInstallPlanTestEnv(t, config.DistroDEB, "12", catalog))
+	previous := runPackageInstall
+	t.Cleanup(func() { runPackageInstall = previous })
+	var executed []string
+	runPackageInstall = func(args []string) error {
+		executed = slices.Clone(args)
+		return nil
+	}
+	for _, tc := range []struct {
+		input, native string
+		raw           bool
+	}{
+		{"bash=5.2.15-", "bash=5.2.15-*", true},
+		{"translated=3.5-", "native-18=3.5-*", false},
+		{"postgresql-18-", "", true},
+		{"raw-", "", false},
+		{"bad", "", false},
+		{"pkg=foo=bar-", "", true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			executed = nil
+			names := []string{tc.input}
+			plan, planErr := BuildInstallPlan(18, names, ext.PackagePlanOptions{NoTranslation: tc.raw})
+			if executed != nil {
+				t.Fatal("plan invoked the package manager")
+			}
+			execErr := InstallPackages(18, names, false, tc.raw)
+			if tc.native == "" {
+				if !errors.Is(planErr, ErrInvalidPackageName) || !errors.Is(execErr, ErrInvalidPackageName) || len(plan.Actions) != 0 || executed != nil {
+					t.Fatalf("invalid package: plan=%+v, errors=(%v, %v), argv=%q", plan, planErr, execErr, executed)
+				}
+				return
+			}
+			want := []string{"apt-get", "-o", "Acquire::Retries=3", "install", tc.native}
+			if planErr != nil || execErr != nil || !slices.Equal(executed, want) || !containsInstallAction(plan.Actions, "sudo "+utils.ShellQuoteArgs(want)) {
+				t.Fatalf("version pin: plan=%+v, errors=(%v, %v), argv=%q", plan, planErr, execErr, executed)
+			}
+		})
 	}
 }

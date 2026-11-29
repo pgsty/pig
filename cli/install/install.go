@@ -18,11 +18,9 @@ import (
 // native package-manager option or action modifier rather than a package name.
 var ErrInvalidPackageName = ext.ErrInvalidPackageName
 
-// ValidatePackageNames rejects operands whose trimmed form starts with '-', and
-// on APT/Debian systems also rejects trailing '-' because apt-get install
-// interprets <pkg>- as package removal.
+// ValidatePackageNames checks user-supplied package names before alias resolution.
 func ValidatePackageNames(names []string) error {
-	return ext.ValidateInstallPackageNames(names, config.OSType == config.DistroDEB || config.PackageManagerCmd() == "apt-get")
+	return ext.ValidateInstallRequests(names, config.OSType == config.DistroDEB || config.PackageManagerCmd() == "apt-get")
 }
 
 // PackageOptions keeps the existing installer as the single place that
@@ -149,7 +147,7 @@ func (opts PackageOptions) localRepositoryArgs(manager string) []string {
 // its transaction so dnf/yum query tooling requested in the same package set is
 // available even on a minimal host.
 func verifyLocalPackagesAvailable(manager string, packages []string, opts PackageOptions) error {
-	if err := ValidatePackageNames(packages); err != nil {
+	if err := ext.ValidateInstallPackageNames(packages, manager == "apt-get"); err != nil {
 		return err
 	}
 	if manager != "apt-get" {

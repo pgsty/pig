@@ -57,6 +57,18 @@ func ValidateInstallPackageNames(names []string, apt bool) error {
 	return nil
 }
 
+// ValidateInstallRequests checks the package name in PIG's name=version syntax.
+// The resolver expands a version prefix before the final native operand check.
+func ValidateInstallRequests(names []string, apt bool) error {
+	for _, raw := range names {
+		name, _ := splitNameVersion(raw, true)
+		if err := ValidateInstallPackageNames([]string{name}, apt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ValidateInstallResolution validates an install PackageResolveResult, rejecting
 // operands that expanded to zero packages as well as invalid final package names.
 func ValidateInstallResolution(resolved *PackageResolveResult, apt bool) error {
