@@ -127,9 +127,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 		if source == packageExplicitAlias || source == packageCategoryAlias {
 			request.alias = name
 		}
-		for _, pkg := range ProcessPkgName(pkgPattern, pgVer) {
-			request.packages = append(request.packages, applyPackageVersion(pkg, version))
-		}
+		request.packages = expandRequestPackages(source, pkgPattern, version, pgVer)
 		res.requests = append(res.requests, request)
 
 		switch reason {
@@ -165,6 +163,22 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 	}
 
 	return res
+}
+
+func expandRequestPackages(source packageSource, pkgPattern, version string, pgVer int) []string {
+	if source == packageRaw {
+		pkg := strings.TrimSpace(pkgPattern)
+		if pkg == "" {
+			return nil
+		}
+		return []string{applyPackageVersion(pkg, version)}
+	}
+	rawPkgs := ProcessPkgName(pkgPattern, pgVer)
+	pkgs := make([]string, 0, len(rawPkgs))
+	for _, pkg := range rawPkgs {
+		pkgs = append(pkgs, applyPackageVersion(pkg, version))
+	}
+	return pkgs
 }
 
 func splitNameVersion(raw string, parse bool) (name string, version string) {

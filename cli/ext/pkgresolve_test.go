@@ -287,6 +287,19 @@ func TestResolveInstallPackagesNoTranslation(t *testing.T) {
 	}
 }
 
+func TestResolveInstallPackagesRawPreservesOperandBoundaries(t *testing.T) {
+	cleanup := withResolveTestEnv(t, config.DistroDEB, "12", newEmptyTestCatalog())
+	defer cleanup()
+
+	for _, noTranslation := range []bool{false, true} {
+		res := ResolveInstallPackages(18, []string{"two words", "foo$v", "a,b"}, noTranslation)
+		want := []string{"two words", "foo$v", "a,b"}
+		if !reflect.DeepEqual(res.Packages, want) {
+			t.Fatalf("noTranslation=%v packages = %#v, want %#v", noTranslation, res.Packages, want)
+		}
+	}
+}
+
 func TestApplyPackageVersionDebWildcardOnlyForExplicitPin(t *testing.T) {
 	cleanup := withResolveTestEnv(t, config.DistroDEB, "12", newEmptyTestCatalog())
 	defer cleanup()

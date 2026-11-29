@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"pig/cli/ext"
 	"pig/internal/output"
@@ -17,6 +18,8 @@ func BuildInstallPlan(pgVer int, names []string, opts ext.PackagePlanOptions) *o
 		risk := "No compatible package manager available for current OS"
 		if len(names) == 0 {
 			risk = "No package names were provided"
+		} else if errors.Is(err, ErrInvalidPackageName) {
+			risk = err.Error()
 		}
 		return &output.Plan{
 			Command:  command,

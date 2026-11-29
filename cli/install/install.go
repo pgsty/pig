@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,22 @@ import (
 
 	"github.com/sirupsen/logrus"
 )
+
+// ErrInvalidPackageName marks a package operand that could be parsed as a
+// native package-manager option rather than a package name.
+var ErrInvalidPackageName = errors.New("invalid package name")
+
+// ValidatePackageNames rejects operands whose trimmed form starts with '-'
+// before they can be interpreted as flags by apt-get, dnf, yum, or query tools.
+func ValidatePackageNames(names []string) error {
+	for _, raw := range names {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "-") {
+			return fmt.Errorf("%w %q: package names must not start with '-'", ErrInvalidPackageName, trimmed)
+		}
+	}
+	return nil
+}
 
 // PackageOptions keeps the existing installer as the single place that
 // resolves aliases and builds package-manager argv. LocalOnly is used by
@@ -98,6 +115,9 @@ func prepareInstall(pgVer int, names []string, opts PackageOptions) (*installTra
 		pgVer = pgver.DefaultMajor
 	}
 	tx := &installTransaction{resolved: ext.ResolveInstallPackages(pgVer, names, opts.NoTranslation)}
+	if err := ValidatePackageNames(tx.resolved.Packages); err != nil {
+		return nil, err
+	}
 	base := []string{manager}
 	refresh := "makecache"
 	if manager == "apt-get" {
@@ -132,6 +152,9 @@ func (opts PackageOptions) localRepositoryArgs(manager string) []string {
 // its transaction so dnf/yum query tooling requested in the same package set is
 // available even on a minimal host.
 func verifyLocalPackagesAvailable(manager string, packages []string, opts PackageOptions) error {
+	if err := ValidatePackageNames(packages); err != nil {
+		return err
+	}
 	if manager != "apt-get" {
 		return verifyELLocalPackagesAvailable(manager, packages, opts.localRepositoryArgs(manager))
 	}

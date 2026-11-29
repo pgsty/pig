@@ -95,3 +95,41 @@ func TestInstallOpenHaloVersionSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallRejectsOptionLikeOperands(t *testing.T) {
+	oldPlan, oldRaw, oldVersion, oldPath := installPlan, installNoTranslation, installPgVer, installPgConfig
+	oldOS, oldCode, oldFormat, oldDir, oldCatalog := config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog
+	t.Cleanup(func() {
+		installPlan, installNoTranslation, installPgVer, installPgConfig = oldPlan, oldRaw, oldVersion, oldPath
+		config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog = oldOS, oldCode, oldFormat, oldDir, oldCatalog
+	})
+	config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir = config.DistroDEB, "d12", config.OUTPUT_JSON, t.TempDir()
+	installPgVer, installPgConfig = 18, ""
+	for _, tc := range []struct {
+		name          string
+		plan          bool
+		noTranslation bool
+		args          []string
+	}{
+		{"plan_raw_flag", true, true, []string{"--version"}},
+		{"exec_raw_flag", false, true, []string{"--version"}},
+		{"exec_translated_flag", false, false, []string{"-o=Acquire::http::Proxy=bad"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installPlan, installNoTranslation = tc.plan, tc.noTranslation
+			var err error
+			raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, tc.args) })
+			if err == nil {
+				t.Fatalf("%s unexpectedly succeeded: %s", tc.name, raw)
+			}
+			var res struct {
+				Success bool   `json:"success"`
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			if jerr := json.Unmarshal([]byte(raw), &res); jerr != nil || res.Success || !strings.Contains(res.Message, "invalid package name") {
+				t.Fatalf("%s output = %q (%v)", tc.name, raw, jerr)
+			}
+		})
+	}
+}

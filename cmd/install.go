@@ -53,6 +53,9 @@ Examples:
   pig install pg17 --plan              # preview translated install command
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := install.ValidatePackageNames(args); err != nil {
+			return handleExtProbeError(err)
+		}
 		if err := ext.ReloadCatalog(); err != nil {
 			return err
 		}

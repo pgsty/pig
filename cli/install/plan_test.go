@@ -232,3 +232,27 @@ func TestInstallPlanUsesExecutedArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildInstallPlanRejectsOptionLikePackageNames(t *testing.T) {
+	cleanup := withInstallPlanTestEnv(t, config.DistroDEB, "12", nil)
+	defer cleanup()
+
+	plan := BuildInstallPlan(18, []string{"--version"}, ext.PackagePlanOptions{NoTranslation: true})
+	if len(plan.Actions) != 0 {
+		t.Fatalf("option-like package should have no execute actions: %#v", plan.Actions)
+	}
+	if !strings.Contains(plan.Expected, "invalid package name") || !containsInstallRisk(plan.Risks, "must not start with '-'") {
+		t.Fatalf("unexpected error plan: expected=%q risks=%v", plan.Expected, plan.Risks)
+	}
+}
+
+func TestBuildInstallPlanKeepsRawOperandBoundaries(t *testing.T) {
+	cleanup := withInstallPlanTestEnv(t, config.DistroDEB, "12", nil)
+	defer cleanup()
+
+	plan := BuildInstallPlan(18, []string{"two words", "foo$v"}, ext.PackagePlanOptions{NoTranslation: true})
+	want := "Execute: sudo apt-get -o Acquire::Retries=3 install 'two words' 'foo$v'"
+	if len(plan.Actions) < 2 || plan.Actions[1].Description != want {
+		t.Fatalf("plan actions = %#v, want %q", plan.Actions, want)
+	}
+}

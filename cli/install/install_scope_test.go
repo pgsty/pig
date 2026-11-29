@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -176,5 +177,31 @@ func TestLocalInstallWithoutPackagesSkipsRefresh(t *testing.T) {
 	err := InstallPackagesWithOptions(17, []string{"no_pkg"}, PackageOptions{LocalOnly: true})
 	if err == nil || err.Error() != "no packages to be installed" {
 		t.Fatalf("empty transaction error = %v", err)
+	}
+}
+
+func TestInstallRejectsOptionLikePackageNames(t *testing.T) {
+	for _, tc := range []struct{ distro, version string }{
+		{config.DistroDEB, "12"}, {config.DistroEL, "9"},
+	} {
+		t.Run(tc.distro+tc.version, func(t *testing.T) {
+			t.Cleanup(withInstallPlanTestEnv(t, tc.distro, tc.version, nil))
+			oldRun, oldQuery := runPackageInstall, runPackageQuery
+			t.Cleanup(func() { runPackageInstall, runPackageQuery = oldRun, oldQuery })
+			runPackageInstall = func(argv []string) error {
+				t.Fatalf("option-like operand invoked %q", argv)
+				return nil
+			}
+			runPackageQuery = func(name string, args ...string) ([]byte, error) {
+				t.Fatalf("option-like operand queried %s %q", name, args)
+				return nil, nil
+			}
+			for _, names := range [][]string{{"--version"}, {"nginx", "-o=Acquire::http::Proxy=bad"}, {" --help"}} {
+				err := InstallPackagesWithOptions(18, names, PackageOptions{NoTranslation: true, LocalOnly: true})
+				if !errors.Is(err, ErrInvalidPackageName) {
+					t.Fatalf("InstallPackagesWithOptions(%v) = %v, want ErrInvalidPackageName", names, err)
+				}
+			}
+		})
 	}
 }
