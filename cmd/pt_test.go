@@ -288,7 +288,7 @@ func TestPatroniSetCommandValidationTranslationPlanAndConfirmation(t *testing.T)
 
 func TestPatroniSetRestartHintRequiresExplicitCluster(t *testing.T) {
 	raw := captureStderr(t, func() {
-		patroni.PrintSetHints([]string{"shared_buffers=4GB"})
+		(patroni.CommandOptions{}).PrintSetHints([]string{"shared_buffers=4GB"})
 	})
 	if !strings.Contains(raw, "$ pig pt list") ||
 		!strings.Contains(raw, "pig pt restart CLUSTER --pending") {
@@ -303,10 +303,23 @@ func TestPatroniSetRestartHintRequiresExplicitCluster(t *testing.T) {
 		t.Fatalf("restart hint emitted invalid replayable command: %q", raw)
 	}
 	raw = captureStderr(t, func() {
-		patroni.PrintSetHints([]string{"work_mem=4MB"})
+		(patroni.CommandOptions{}).PrintSetHints([]string{"work_mem=4MB"})
 	})
 	if !strings.Contains(raw, "If the change was applied") {
 		t.Fatalf("non-restart hint claims an unverified change: %q", raw)
+	}
+	scoped := captureStderr(t, func() {
+		(patroni.CommandOptions{ConfigFile: "/etc/patroni/other.yml", DBSU: "pgadmin", Insecure: true}).PrintSetHints([]string{"shared_buffers=4GB"})
+	})
+	if !strings.Contains(scoped, "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --insecure list") ||
+		!strings.Contains(scoped, "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --insecure restart CLUSTER --pending") {
+		t.Fatalf("scoped text hint lost target selectors: %q", scoped)
+	}
+	secretHint := captureStderr(t, func() {
+		(patroni.CommandOptions{ConfigFile: "/etc/patroni/other.yml", DCSURL: "https://u:SYNTHETIC_HINT@10.0.0.1:2379"}).PrintSetHints([]string{"shared_buffers=4GB"})
+	})
+	if strings.Contains(secretHint, "SYNTHETIC_HINT") || strings.Contains(secretHint, "$ pig pt list") || !strings.Contains(secretHint, "same target options") {
+		t.Fatalf("secret text hint leaked or emitted bare default command: %q", secretHint)
 	}
 }
 

@@ -398,7 +398,7 @@ func TestSetNextActionsOnlyAnalyzePostgreSQLPairs(t *testing.T) {
 	if !reflect.DeepEqual(pg, []string{"shared_buffers=4GB"}) {
 		t.Fatalf("PostgreSQLSetTokens() = %#v", pg)
 	}
-	actions := SetNextActions(pg)
+	actions := (CommandOptions{}).SetNextActions(pg)
 	if len(actions) != 1 || actions[0].Command != "pig pt list" {
 		t.Fatalf("SetNextActions() = %#v", actions)
 	}
@@ -406,8 +406,13 @@ func TestSetNextActionsOnlyAnalyzePostgreSQLPairs(t *testing.T) {
 		strings.Contains(actions[0].Reason, "pig pt restart --pending") {
 		t.Fatalf("restart guidance must require an explicit cluster: %#v", actions)
 	}
-	if got := SetNextActions(PostgreSQLSetTokens(pairs[:1])); len(got) != 0 {
+	if got := (CommandOptions{}).SetNextActions(PostgreSQLSetTokens(pairs[:1])); len(got) != 0 {
 		t.Fatalf("Patroni-only actions = %#v", got)
+	}
+	for _, bad := range []string{"--dcs-url=http://evil:2379", "-c=/evil.yml"} {
+		if _, err := ParseSetPairs([]string{bad}); err == nil {
+			t.Fatalf("ParseSetPairs(%q) should reject flag-like key", bad)
+		}
 	}
 }
 

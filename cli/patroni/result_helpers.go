@@ -90,22 +90,6 @@ func isConfigNotFound(err error, output string) bool {
 		(strings.Contains(msg, "provided config file") && strings.Contains(msg, "not existing or no read rights"))
 }
 
-// commandErrorDetail combines command output and error into a single detail string.
-func commandErrorDetail(output string, err error) string {
-	outMsg := strings.TrimSpace(output)
-	errMsg := strings.TrimSpace(errString(err))
-	if outMsg == "" {
-		return errMsg
-	}
-	if errMsg == "" {
-		return outMsg
-	}
-	if strings.Contains(errMsg, outMsg) {
-		return errMsg
-	}
-	return errMsg + ": " + outMsg
-}
-
 func validateResolvedClusterName(path, cluster string) error {
 	trimmed := strings.TrimSpace(cluster)
 	if trimmed == "" {

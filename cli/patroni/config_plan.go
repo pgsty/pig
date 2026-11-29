@@ -3,15 +3,12 @@ package patroni
 import (
 	"net"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"pig/internal/output"
 	"pig/internal/utils"
 )
-
-var errorURLTokenPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s'"<>]+`)
 
 // BuildSetPlan renders the logical Patronictl argv without executing it,
 // redacting connection credentials in DCS URLs and preserving non-secret
@@ -23,8 +20,12 @@ func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
 	displayOpts.DCSURL = redactedDCS
 	nativeCommand := utils.ShellQuoteArgs(displayOpts.patronictlArgs("patronictl", BuildSetArgs(pairs, false)...))
 	pairTokens := make([]string, 0, len(pairs))
+	hasDashToken := false
 	for _, pair := range pairs {
 		pairTokens = append(pairTokens, pair.Token)
+		if strings.HasPrefix(strings.TrimSpace(pair.Token), "-") {
+			hasDashToken = true
+		}
 	}
 
 	targetArgs, targetSafe := o.pigTargetArgs()
@@ -35,15 +36,17 @@ func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
 	verifyDetail := "rerun pig pt list with the same target options"
 	if targetSafe {
 		executeParts := append([]string{"pig", "pt"}, targetArgs...)
-		executeParts = append(executeParts, "set")
+		executeParts = append(executeParts, "set", "--yes")
+		if hasDashToken {
+			executeParts = append(executeParts, "--")
+		}
 		executeParts = append(executeParts, pairTokens...)
-		executeParts = append(executeParts, "--yes")
 		applyAction = output.NextAction{
 			Command:  utils.ShellQuoteArgs(executeParts),
 			Reason:   "apply the reviewed Patroni configuration change",
 			Required: true,
 		}
-		verifyDetail = utils.ShellQuoteArgs(append(append([]string{"pig", "pt"}, targetArgs...), "list"))
+		verifyDetail = utils.ShellQuoteArgs(o.pigListArgs(targetArgs))
 	}
 
 	pgPairs := PostgreSQLSetTokens(pairs)
@@ -80,11 +83,6 @@ func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
 	}
 }
 
-// SetNextActions analyzes only PostgreSQL-routed pairs for default target options.
-func SetNextActions(pgPairs []string) []output.NextAction {
-	return (CommandOptions{}).SetNextActions(pgPairs)
-}
-
 // SetNextActions analyzes only PostgreSQL-routed pairs while preserving safe
 // target options (and omitting copyable commands when DCS credentials were redacted).
 func (o CommandOptions) SetNextActions(pgPairs []string) []output.NextAction {
@@ -97,30 +95,47 @@ func (o CommandOptions) SetNextActions(pgPairs []string) []output.NextAction {
 		reason := "rerun pig pt list with the same target options to check cluster members after the configuration change"
 		if analysis.RequiresRestart {
 			reason = "rerun pig pt list with the same target options to identify CLUSTER before applying pending PostgreSQL restart parameters with " +
-				"pig pt restart CLUSTER --pending: " + strings.Join(analysis.RestartParams, ", ")
+				"pig pt restart CLUSTER --pending (using the same target options): " + strings.Join(analysis.RestartParams, ", ")
 		}
 		return []output.NextAction{{Reason: reason, Required: false}}
 	}
 	reason := "check cluster members after the configuration change"
 	if analysis.RequiresRestart {
+		restartCmd := utils.ShellQuoteArgs(o.pigRestartArgs(targetArgs))
 		reason = "identify CLUSTER before applying pending PostgreSQL restart parameters with " +
-			"pig pt restart CLUSTER --pending: " + strings.Join(analysis.RestartParams, ", ")
+			restartCmd + ": " + strings.Join(analysis.RestartParams, ", ")
 	}
-	listCmd := utils.ShellQuoteArgs(append(append([]string{"pig", "pt"}, targetArgs...), "list"))
+	listCmd := utils.ShellQuoteArgs(o.pigListArgs(targetArgs))
 	return []output.NextAction{{Command: listCmd, Reason: reason, Required: false}}
+}
+
+func (o CommandOptions) pigListArgs(targetArgs []string) []string {
+	args := append([]string{"pig", "pt"}, targetArgs...)
+	return append(args, "list")
+}
+
+func (o CommandOptions) pigRestartArgs(targetArgs []string) []string {
+	args := append([]string{"pig", "pt"}, targetArgs...)
+	return append(args, "restart", "CLUSTER", "--pending")
 }
 
 func (o CommandOptions) pigTargetArgs() ([]string, bool) {
 	var args []string
 	if o.ConfigFile != "" {
+		if strings.TrimSpace(o.ConfigFile) == "" {
+			return nil, false
+		}
 		args = append(args, "-c", o.ConfigFile)
 	}
 	if o.DBSU != "" {
+		if strings.TrimSpace(o.DBSU) == "" {
+			return nil, false
+		}
 		args = append(args, "--dbsu", o.DBSU)
 	}
 	if o.DCSURL != "" {
 		redacted, changed := redactDCSURL(o.DCSURL)
-		if changed {
+		if changed || redacted == "" {
 			return nil, false
 		}
 		args = append(args, "--dcs-url", redacted)
@@ -132,12 +147,15 @@ func (o CommandOptions) pigTargetArgs() ([]string, bool) {
 }
 
 // redactDCSURL strips userinfo, query parameters, and fragments from DCS URLs
-// before rendering them in plans or error details. Only explicitly verified
-// hierarchical URLs and bare host[:port] endpoints are kept; ambiguous or
-// opaque inputs fail closed to "<redacted>".
+// before rendering them in plans or structured diagnostics. Only explicitly
+// verified hierarchical URLs and bare host[:port] endpoints are kept; ambiguous,
+// blank, or opaque inputs fail closed to "<redacted>".
 func redactDCSURL(raw string) (string, bool) {
-	if strings.TrimSpace(raw) == "" {
+	if raw == "" {
 		return "", false
+	}
+	if strings.TrimSpace(raw) == "" {
+		return "<redacted>", true
 	}
 	parts := splitDCSEndpoints(raw)
 	anyChanged := false
@@ -177,7 +195,7 @@ func splitDCSEndpoints(raw string) []string {
 func redactSingleDCSURL(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", false
+		return "<redacted>", true
 	}
 	if strings.ContainsAny(trimmed, " \t\r\n") {
 		return "<redacted>", true
@@ -194,6 +212,12 @@ func redactSingleDCSURL(raw string) (string, bool) {
 func redactHierarchicalURL(trimmed string) (string, bool) {
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" || u.Opaque != "" || u.Host == "" || strings.Contains(u.Host, "@") {
+		return "<redacted>", true
+	}
+	if !isSafeHost(u.Hostname()) || (u.Port() != "" && !isASCIIPort(u.Port())) {
+		return "<redacted>", true
+	}
+	if strings.Contains(u.Path, "@") || strings.Contains(u.EscapedPath(), "@") {
 		return "<redacted>", true
 	}
 	changed := false
@@ -263,33 +287,14 @@ func isSafeHost(host string) bool {
 	return true
 }
 
-// redactErrorDetail scrubs configured DCS URLs and any inline URL credentials
-// echoed in subprocess stderr before attaching them to structured results.
-func redactErrorDetail(detail, rawDCSURL string) string {
-	if detail == "" {
-		return ""
+// safeListErrorDetail produces a PIG-owned diagnostic string for structured
+// list/status failures without forwarding raw subprocess stderr that may echo
+// relative auth queries, schemeless credentials, or bearer tokens.
+func (o CommandOptions) safeListErrorDetail(summary string) string {
+	detail := summary + " (config=" + o.configPath()
+	if o.DCSURL != "" {
+		redacted, _ := redactDCSURL(o.DCSURL)
+		detail += ", dcs=" + redacted
 	}
-	if strings.TrimSpace(rawDCSURL) != "" {
-		if redacted, changed := redactDCSURL(rawDCSURL); changed {
-			detail = strings.ReplaceAll(detail, rawDCSURL, redacted)
-			for _, part := range splitDCSEndpoints(rawDCSURL) {
-				trimmed := strings.TrimSpace(part)
-				if trimmed == "" {
-					continue
-				}
-				if partRedacted, partChanged := redactSingleDCSURL(trimmed); partChanged {
-					detail = strings.ReplaceAll(detail, trimmed, partRedacted)
-				}
-			}
-		}
-	}
-	return errorURLTokenPattern.ReplaceAllStringFunc(detail, func(token string) string {
-		core := strings.TrimRight(token, ".,;:)]}")
-		suffix := token[len(core):]
-		if !strings.ContainsAny(core, "@?#") {
-			return token
-		}
-		redacted, _ := redactSingleDCSURL(core)
-		return redacted + suffix
-	})
+	return detail + "; raw patronictl output withheld)"
 }

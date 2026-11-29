@@ -250,6 +250,9 @@ func ParseSetPairs(tokens []string) ([]SetPair, error) {
 		if key == "" {
 			return nil, fmt.Errorf("configuration argument %d has an empty key", index+1)
 		}
+		if strings.HasPrefix(key, "-") {
+			return nil, fmt.Errorf("configuration key %q must not start with '-'", key)
+		}
 		for _, prefix := range rejectedStructuralPrefixes {
 			if strings.HasPrefix(key, prefix) {
 				return nil, fmt.Errorf("%q is a structural Patroni path; use 'pig pt edit-config --set KEY=VALUE'", key)

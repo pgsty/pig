@@ -140,19 +140,31 @@ func RedactSetArgs(args []string) []string {
 }
 
 // PrintSetHints prints post-set verification and restart hints for PostgreSQL
-// configuration parameters updated via `pig pt set`.
-func PrintSetHints(pgPairs []string) {
+// configuration parameters updated via `pig pt set`, preserving non-secret
+// target selectors and avoiding bare default-cluster commands when DCS
+// credentials were redacted.
+func (o CommandOptions) PrintSetHints(pgPairs []string) {
 	if len(pgPairs) == 0 {
 		return
 	}
 	analysis := AnalyzePGConfigPairs(pgPairs)
+	targetArgs, targetSafe := o.pigTargetArgs()
 	if analysis.RequiresRestart {
 		utils.PrintWarn("If changed, these PostgreSQL parameters require a restart: %s", strings.Join(analysis.RestartParams, ", "))
+		if !targetSafe {
+			utils.PrintInfo("If the change was applied, verify by running pig pt list with the same target options")
+			utils.PrintInfo("If members report pending restart, run pig pt restart CLUSTER --pending with the same target options")
+			return
+		}
 		utils.PrintInfo("If the change was applied, verify with:")
-		utils.PrintHint([]string{"pig", "pt", "list"})
-		utils.PrintInfo("If members report pending restart, run: pig pt restart CLUSTER --pending")
+		utils.PrintHint(o.pigListArgs(targetArgs))
+		utils.PrintInfo("If members report pending restart, run: %s", utils.ShellQuoteArgs(o.pigRestartArgs(targetArgs)))
+		return
+	}
+	if !targetSafe {
+		utils.PrintInfo("If the change was applied, verify by running pig pt list with the same target options")
 		return
 	}
 	utils.PrintInfo("If the change was applied, verify with:")
-	utils.PrintHint([]string{"pig", "pt", "list"})
+	utils.PrintHint(o.pigListArgs(targetArgs))
 }

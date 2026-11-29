@@ -110,6 +110,24 @@ func TestBuildSetPlanRedactsDCSURLCredentials(t *testing.T) {
 			want:   "<redacted>",
 		},
 		{
+			name:   "hierarchical_path_with_at_fails_closed",
+			dcsURL: "http://127.0.0.1:2379/user:SYNTHETIC_PATH@host",
+			secret: "SYNTHETIC_PATH",
+			want:   "<redacted>",
+		},
+		{
+			name:   "hierarchical_out_of_range_port_fails_closed",
+			dcsURL: "http://127.0.0.1:99999",
+			secret: "99999",
+			want:   "<redacted>",
+		},
+		{
+			name:   "whitespace_only_dcs_fails_closed",
+			dcsURL: "   ",
+			secret: "",
+			want:   "<redacted>",
+		},
+		{
 			name:   "single_scheme_multi_endpoint_preserved",
 			dcsURL: "etcd3://10.0.0.1:2379,10.0.0.2:2379",
 			secret: "",
@@ -144,7 +162,7 @@ func TestBuildSetPlanRedactsDCSURLCredentials(t *testing.T) {
 					t.Fatalf("Render(%s) leaked secret %q:\n%s", format, tc.secret, raw)
 				}
 			}
-			if tc.secret != "" {
+			if tc.secret != "" || tc.want == "<redacted>" {
 				if len(plan.NextActions) == 0 || plan.NextActions[0].Command != "" {
 					t.Fatalf("redacted DCS URL should omit copyable execute command, got %#v", plan.NextActions)
 				}
@@ -165,16 +183,17 @@ func TestBuildSetPlanPreservesSafeTargetsInNextActionsAndVerifications(t *testin
 		DBSU:       "pgadmin",
 	}
 	plan := opts.BuildSetPlan(pairs)
-	wantApply := "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379 --insecure set ttl=60 shared_buffers=4GB --yes"
+	wantApply := "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379 --insecure set --yes ttl=60 shared_buffers=4GB"
 	wantList := "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379 --insecure list"
+	wantRestart := "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379 --insecure restart CLUSTER --pending"
 	if len(plan.NextActions) < 2 {
 		t.Fatalf("expected apply and list next actions, got %#v", plan.NextActions)
 	}
 	if plan.NextActions[0].Command != wantApply {
 		t.Fatalf("NextActions[0].Command = %q, want %q", plan.NextActions[0].Command, wantApply)
 	}
-	if plan.NextActions[1].Command != wantList {
-		t.Fatalf("NextActions[1].Command = %q, want %q", plan.NextActions[1].Command, wantList)
+	if plan.NextActions[1].Command != wantList || !strings.Contains(plan.NextActions[1].Reason, wantRestart) {
+		t.Fatalf("NextActions[1] = %#v, want command %q and restart %q", plan.NextActions[1], wantList, wantRestart)
 	}
 	if len(plan.Verifications) != 1 || plan.Verifications[0].Detail != wantList {
 		t.Fatalf("Verifications = %#v, want detail %q", plan.Verifications, wantList)

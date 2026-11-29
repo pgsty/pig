@@ -409,7 +409,7 @@ func TestListAndStatusResultRedactDCSCredentialsInErrorDetail(t *testing.T) {
 
 	patroniLookPath = func(file string) (string, error) { return "/usr/bin/patronictl", nil }
 	patroniDBSUCommandStdout = func(dbsu string, args []string) (string, error) {
-		return "Failed to reach http://dcsuser:SYNTHETIC_ERR_TOKEN@127.0.0.1:2379/v2/keys?token=SYNTHETIC_Q", errors.New("exit status 1")
+		return "GET /v2/keys?token=SYNTHETIC_REL_QUERY via user:SYNTHETIC_BARE@127.0.0.1:2379 failed", errors.New("exit status 1")
 	}
 
 	opts := CommandOptions{ConfigFile: "/tmp/pt.yml", DCSURL: "http://dcsuser:SYNTHETIC_ERR_TOKEN@127.0.0.1:2379"}
@@ -423,8 +423,8 @@ func TestListAndStatusResultRedactDCSCredentialsInErrorDetail(t *testing.T) {
 		if strings.Contains(res.Detail, "SYNTHETIC_") {
 			t.Fatalf("%s leaked credentials in Detail: %q", name, res.Detail)
 		}
-		if !strings.Contains(res.Detail, "http://redacted@127.0.0.1:2379/v2/keys?redacted") {
-			t.Fatalf("%s Detail = %q, want redacted URL", name, res.Detail)
+		if !strings.Contains(res.Detail, "http://redacted@127.0.0.1:2379") || !strings.Contains(res.Detail, "withheld") {
+			t.Fatalf("%s Detail = %q, want safe redacted diagnostic", name, res.Detail)
 		}
 	}
 }

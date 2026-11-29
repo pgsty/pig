@@ -193,7 +193,7 @@ var patroniSetCmd = &cobra.Command{
 					return err
 				}
 				if !structured {
-					patroni.PrintSetHints(pgPairs)
+					opts.PrintSetHints(pgPairs)
 				}
 				return nil
 			},
