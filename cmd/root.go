@@ -96,11 +96,14 @@ func commandInitOptions(cmd *cobra.Command) config.InitOptions {
 	}
 }
 
-// Query commands and the side-effect-free Inventory/Sty workflows may read an
-// existing config but must not manufacture ~/.pig/config.yml.
+// Query commands, --plan previews, and the side-effect-free Inventory/Sty
+// workflows may read an existing config but must not manufacture ~/.pig/config.yml.
 func commandAvoidsPersistentConfig(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
+	}
+	if planFlag := cmd.Flag("plan"); planFlag != nil && planFlag.Value.String() == "true" {
+		return true
 	}
 	if cmd.Annotations != nil && cmd.Annotations["type"] == "query" {
 		return true

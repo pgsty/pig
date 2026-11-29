@@ -174,6 +174,51 @@ func TestQueryCommandsNeverCreatePersistentConfig(t *testing.T) {
 	}
 }
 
+func TestPlanPreviewsAvoidPersistentConfigCreation(t *testing.T) {
+	original := struct {
+		homeDir, configDir, configFile, pigstyHome, pigstyConfig string
+		outputFormat, configOutputFormat                         string
+	}{
+		config.HomeDir, config.ConfigDir, config.ConfigFile, config.PigstyHome, config.PigstyConfig,
+		outputFormat, config.OutputFormat,
+	}
+	t.Cleanup(func() {
+		config.HomeDir, config.ConfigDir, config.ConfigFile = original.homeDir, original.configDir, original.configFile
+		config.PigstyHome, config.PigstyConfig = original.pigstyHome, original.pigstyConfig
+		outputFormat, config.OutputFormat = original.outputFormat, original.configOutputFormat
+		viper.Reset()
+	})
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	outputFormat = config.OUTPUT_TEXT
+
+	for _, cmd := range []*cobra.Command{installCmd, extRmCmd, patroniSetCmd} {
+		flag := cmd.Flag("plan")
+		if flag == nil {
+			t.Fatalf("%s missing --plan flag", cmd.CommandPath())
+		}
+		prev := flag.Value.String()
+		if err := flag.Value.Set("true"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = flag.Value.Set(prev) })
+
+		if !commandAvoidsPersistentConfig(cmd) || commandInitOptions(cmd).CreateConfig {
+			t.Fatalf("%s --plan should not create persistent config", cmd.CommandPath())
+		}
+		if err := commandModulePreRun(cmd, nil); err != nil {
+			t.Fatalf("%s --plan pre-run failed: %v", cmd.CommandPath(), err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, ".pig")); !os.IsNotExist(err) {
+			t.Fatalf("%s --plan created ~/.pig unexpectedly: err=%v", cmd.CommandPath(), err)
+		}
+		if err := flag.Value.Set(prev); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestQueryModuleHooksDoNotPreparePersistentConfig(t *testing.T) {
 	original := struct {
 		homeDir, configDir, configFile, pigstyHome, pigstyConfig string
