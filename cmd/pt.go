@@ -5,6 +5,7 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -99,6 +100,16 @@ func patroniCommandPreRun(cmd *cobra.Command, args []string) error {
 	if err := commandModulePreRun(cmd, args); err != nil {
 		return err
 	}
+	if patroniEmptyFlagProvided(cmd, "dcs-url", patroniDCSURL) || patroniEmptyFlagProvided(cmd, "dcs", patroniDCSURL) {
+		return structuredParamError(
+			output.MODULE_PT,
+			"pig patroni",
+			"invalid --dcs-url",
+			"--dcs-url must not be empty or whitespace-only",
+			nil,
+			nil,
+		)
+	}
 	// A native passthrough has no Pig structured representation. Reject it
 	// before config probing or process execution.
 	if cmd == patroniCmd && len(args) > 0 && config.IsStructuredOutput() {
@@ -117,6 +128,14 @@ func patroniCommandPreRun(cmd *cobra.Command, args []string) error {
 
 func patroniOptions() patroni.CommandOptions {
 	return patroni.CommandOptions{ConfigFile: patroniConfigFile, DCSURL: patroniDCSURL, Insecure: patroniInsecure, DBSU: patroniDBSU}
+}
+
+func patroniEmptyFlagProvided(cmd *cobra.Command, name, value string) bool {
+	if cmd == nil {
+		return false
+	}
+	flag := cmd.Flag(name)
+	return flag != nil && flag.Changed && strings.TrimSpace(value) == ""
 }
 
 func patroniLogNeedsConfig() bool { return patroniLogDir == "" }

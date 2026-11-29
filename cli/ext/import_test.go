@@ -111,6 +111,22 @@ func TestDownloadAndExtOpsRejectInvalidResolvedPackageNames(t *testing.T) {
 	if _, err := BuildRmPlan(18, []string{"empty_sep"}, PackagePlanOptions{}); err == nil {
 		t.Fatal("BuildRmPlan should fail on separator-only empty expansion")
 	}
+
+	// ext import must also fail closed on separator-only empty expansion even when mixed with a valid extension.
+	Catalog = makeTestCatalog(
+		&Extension{Name: "good_ext", Pkg: "good_ext", Lead: true, DebPkg: "good-pkg"},
+		&Extension{Name: "empty_sep", Pkg: "empty_sep", Lead: true, DebPkg: " , , "},
+	)
+	fakeBin := t.TempDir()
+	for _, tool := range []string{"apt-get", "apt-cache"} {
+		if err := os.WriteFile(filepath.Join(fakeBin, tool), []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if res := ImportExtensionsResult(18, []string{"good_ext", "empty_sep"}, t.TempDir()); res.Success || res.Code != 100101 {
+		t.Fatalf("ImportExtensionsResult(mixed empty_sep) = %+v, want invalid args failure", res)
+	}
 }
 
 func TestMergeDEBCandidates(t *testing.T) {

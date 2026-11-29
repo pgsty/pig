@@ -533,4 +533,19 @@ func TestPatroniSetPlanPreservesTargetsAndOmitsSecretCommand(t *testing.T) {
 	if len(secretPlan.NextActions) == 0 || secretPlan.NextActions[0].Command != "" {
 		t.Fatalf("secret plan should omit copyable execute command: %#v", secretPlan.NextActions)
 	}
+
+	for _, badFlag := range [][]string{
+		{"pt", "-c", cfgPath, "--dcs-url=", "set", "ttl=60", "--plan", "-o", "json"},
+		{"pt", "-c", cfgPath, "--dcs=", "set", "ttl=60", "--plan", "-o", "json"},
+		{"pt", "-c", cfgPath, "-d", "   ", "set", "ttl=60", "--plan", "-o", "json"},
+	} {
+		var err error
+		badOut := captureStdout(t, func() { err = executePtTest(t, badFlag...) })
+		if err == nil {
+			t.Fatalf("%v should fail closed on empty --dcs-url, got: %s", badFlag, badOut)
+		}
+		if strings.Contains(badOut, `"command":"pig pt`) {
+			t.Fatalf("%v emitted executable plan command: %s", badFlag, badOut)
+		}
+	}
 }

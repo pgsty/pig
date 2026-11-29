@@ -76,41 +76,9 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 		return result
 	}
 
-	var pkgNames []string
-	var failed []string
-	for _, name := range names {
-		if target, _ := OpenHaloTarget(name); target != "" {
-			pkgNames = append(pkgNames, target)
-			continue
-		}
-		ext, ok := aliases.catalog.ExtNameMap[name]
-		if !ok {
-			ext, ok = aliases.catalog.ExtPkgMap[name]
-		}
-
-		if !ok {
-			// Try static and category aliases after the catalog names.
-			if pgPkg, source := aliases.lookup(pgVer, name); source != packageRaw {
-				if pgPkg == "" {
-					failed = append(failed, name)
-					continue
-				}
-				pkgNames = append(pkgNames, ProcessPkgName(pgPkg, pgVer)...)
-				continue
-			} else {
-				logrus.Debugf("cannot find '%s' in extension name or alias", name)
-				failed = append(failed, name)
-				continue
-			}
-		}
-		pkgName := ext.PackageName(pgVer)
-		if pkgName == "" {
-			logrus.Warnf("no package found for extension %s", ext.Name)
-			failed = append(failed, name)
-			continue
-		}
-		logrus.Debugf("translate extension %s to package name: %s", ext.Name, pkgName)
-		pkgNames = append(pkgNames, ProcessPkgName(pkgName, pgVer)...)
+	pkgNames, failed, emptyBad := resolveImportPackages(aliases, pgVer, names)
+	if emptyBad != "" {
+		return importInvalidExpansionResult(pgVer, importPath, names, emptyBad, startTime)
 	}
 
 	if len(pkgNames) == 0 {
@@ -182,6 +150,65 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 
 	message := fmt.Sprintf("Imported %d packages to %s", len(pkgNames), importPath)
 	return output.OK(message, data)
+}
+
+func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (pkgNames, failed []string, emptyBad string) {
+	for _, name := range names {
+		if target, _ := OpenHaloTarget(name); target != "" {
+			pkgNames = append(pkgNames, target)
+			continue
+		}
+		ext, ok := aliases.catalog.ExtNameMap[name]
+		if !ok {
+			ext, ok = aliases.catalog.ExtPkgMap[name]
+		}
+		if !ok {
+			pgPkg, source := aliases.lookup(pgVer, name)
+			if source == packageRaw {
+				logrus.Debugf("cannot find '%s' in extension name or alias", name)
+				failed = append(failed, name)
+				continue
+			}
+			if pgPkg == "" {
+				failed = append(failed, name)
+				continue
+			}
+			expanded := ProcessPkgName(pgPkg, pgVer)
+			if len(expanded) == 0 {
+				return nil, nil, name
+			}
+			pkgNames = append(pkgNames, expanded...)
+			continue
+		}
+		pkgName := ext.PackageName(pgVer)
+		if pkgName == "" {
+			logrus.Warnf("no package found for extension %s", ext.Name)
+			failed = append(failed, name)
+			continue
+		}
+		logrus.Debugf("translate extension %s to package name: %s", ext.Name, pkgName)
+		expanded := ProcessPkgName(pkgName, pgVer)
+		if len(expanded) == 0 {
+			return nil, nil, name
+		}
+		pkgNames = append(pkgNames, expanded...)
+	}
+	return pkgNames, failed, ""
+}
+
+func importInvalidExpansionResult(pgVer int, importPath string, names []string, badName string, startTime time.Time) *output.Result {
+	err := &invalidPackageNameError{msg: fmt.Sprintf("%s %q: resolved to an empty package list", ErrInvalidPackageName, badName)}
+	result := output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+	result.Data = &ImportResultData{
+		PgVersion:  pgVer,
+		OSCode:     config.OSCode,
+		Arch:       config.OSArch,
+		RepoDir:    importPath,
+		Requested:  names,
+		Failed:     []string{badName},
+		DurationMs: time.Since(startTime).Milliseconds(),
+	}
+	return result
 }
 
 // DownloadRPM downloads RPM packages and dependencies with dnf (repotrack on EL7).
