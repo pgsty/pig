@@ -163,14 +163,15 @@ func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
 	if Catalog == nil {
 		return nil
 	}
+	if d.catalogRow != nil && catalogContainsRow(Catalog, d.catalogRow) && d.matchesCatalogSnapshot(d.catalogRow) {
+		return d.catalogRow
+	}
 	var matches []*Extension
 	for _, entry := range []*Extension{Catalog.ExtNameMap[d.Name], Catalog.ExtPkgMap[d.Pkg]} {
-		if entry == nil || entry.Name != d.Name || slices.Contains(matches, entry) {
+		if entry == nil || entry.Name != d.Name || entry.Pkg != d.Pkg || entry.Version != d.Version || slices.Contains(matches, entry) {
 			continue
 		}
-		if (d.Pkg == "" || entry.Pkg == d.Pkg) && (d.Version == "" || entry.Version == d.Version) {
-			matches = append(matches, entry)
-		}
+		matches = append(matches, entry)
 	}
 	if len(matches) == 0 {
 		return nil
@@ -178,37 +179,90 @@ func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
 	if len(matches) == 1 {
 		return matches[0]
 	}
-	best, bestScore := matches[0], -1
+	best, bestScore, tied := matches[0], -1, false
 	for _, entry := range matches {
-		if score := d.catalogEntryScore(entry); score > bestScore {
-			best, bestScore = entry, score
+		score := d.catalogEntryScore(entry)
+		if score > bestScore {
+			best, bestScore, tied = entry, score, false
+		} else if score == bestScore {
+			tied = true
 		}
+	}
+	if tied {
+		return nil
 	}
 	return best
 }
 
+func catalogContainsRow(cat *ExtensionCatalog, row *Extension) bool {
+	if cat == nil || row == nil {
+		return false
+	}
+	return cat.ExtNameMap[row.Name] == row || cat.ExtPkgMap[row.Pkg] == row
+}
+
+func (d *ExtensionInfoData) matchesCatalogSnapshot(entry *Extension) bool {
+	if entry == nil || entry.Name != d.Name || entry.Pkg != d.Pkg || entry.Version != d.Version {
+		return false
+	}
+	if entry.LeadExt != d.LeadExt || entry.Category != d.Category || entry.License != d.License ||
+		entry.Lang != d.Language || entry.URL != d.URL || entry.Source != d.Source ||
+		entry.EnDesc != d.Description || entry.ZhDesc != d.ZhDesc || entry.Comment != d.Comment {
+		return false
+	}
+	return d.propertiesEqual(entry) &&
+		packageInfoEqual(d.RpmPackage, catalogPackageInfo(entry.RpmPkg, entry.RpmRepo, entry.RpmVer, entry.RpmPg, entry.RpmDeps)) &&
+		packageInfoEqual(d.DebPackage, catalogPackageInfo(entry.DebPkg, entry.DebRepo, entry.DebVer, entry.DebPg, entry.DebDeps))
+}
+
 func (d *ExtensionInfoData) catalogEntryScore(entry *Extension) int {
 	score := 0
-	if d.Description != "" && entry.EnDesc == d.Description {
-		score += 4
-	}
-	if d.Category != "" && entry.Category == d.Category {
-		score++
-	}
-	if d.License != "" && entry.License == d.License {
-		score++
-	}
-	if d.Language != "" && entry.Lang == d.Language {
-		score++
-	}
-	if d.URL != "" && entry.URL == d.URL {
-		score++
-	}
-	if d.Properties != nil && entry.NeedLoad == d.Properties.NeedLoad &&
-		entry.NeedDDL == d.Properties.NeedDDL && entry.HasBin == d.Properties.HasBin && entry.HasLib == d.Properties.HasLib {
-		score += 2
+	for _, match := range []bool{
+		entry.EnDesc == d.Description,
+		entry.ZhDesc == d.ZhDesc,
+		entry.LeadExt == d.LeadExt,
+		entry.Category == d.Category,
+		entry.License == d.License,
+		entry.Lang == d.Language,
+		entry.URL == d.URL,
+		entry.Source == d.Source,
+		entry.Comment == d.Comment,
+		slices.Equal(entry.Requires, d.Requires),
+		slices.Equal(entry.SeeAlso, d.SeeAlso),
+		slices.Equal(entry.Schemas, d.Schemas),
+		slices.Equal(filterActivePGVersionStrings(entry.PgVer), d.PgVer),
+		d.propertiesEqual(entry),
+		packageInfoEqual(d.RpmPackage, catalogPackageInfo(entry.RpmPkg, entry.RpmRepo, entry.RpmVer, entry.RpmPg, entry.RpmDeps)),
+		packageInfoEqual(d.DebPackage, catalogPackageInfo(entry.DebPkg, entry.DebRepo, entry.DebVer, entry.DebPg, entry.DebDeps)),
+	} {
+		if match {
+			score++
+		}
 	}
 	return score
+}
+
+func (d *ExtensionInfoData) propertiesEqual(entry *Extension) bool {
+	if d.Properties == nil {
+		return false
+	}
+	return entry.HasBin == d.Properties.HasBin &&
+		entry.HasLib == d.Properties.HasLib &&
+		entry.NeedLoad == d.Properties.NeedLoad &&
+		entry.NeedDDL == d.Properties.NeedDDL &&
+		entry.Relocatable == d.Properties.Relocatable &&
+		entry.Trusted == d.Properties.Trusted
+}
+
+func packageInfoEqual(a, b *PackageInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Package == b.Package &&
+		a.Repository == b.Repository &&
+		a.Version == b.Version &&
+		slices.Equal(a.PgVer, b.PgVer) &&
+		slices.Equal(a.Deps, b.Deps)
 }
 
 // Text returns a human-readable extension status summary.

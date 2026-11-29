@@ -77,6 +77,7 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 		Comment:    e.Comment,
 		RpmPackage: catalogPackageInfo(e.RpmPkg, e.RpmRepo, e.RpmVer, e.RpmPg, e.RpmDeps),
 		DebPackage: catalogPackageInfo(e.DebPkg, e.DebRepo, e.DebVer, e.DebPg, e.DebDeps),
+		catalogRow: e,
 	}
 
 	// Operations

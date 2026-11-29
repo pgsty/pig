@@ -297,15 +297,67 @@ func TestExtensionInfoMatchesBothIndexesByVersion(t *testing.T) {
 }
 
 func TestExtensionInfoDisambiguatesIdenticalTripleAcrossIndexes(t *testing.T) {
-	lead := &Extension{Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true, EnDesc: "LEAD_ROW_A", NeedLoad: true}
-	other := &Extension{Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false, EnDesc: "NONLEAD_ROW_B", NeedLoad: false}
-	withExtResultEnv(t, makeTestCatalog(lead, other), nil, "", "", "", "")
-	for name, want := range map[string]*Extension{lead.Pkg: lead, other.Name: other} {
-		info := GetExtensionInfo([]string{name}).Data.(*ExtensionInfoData)
-		if info.Description != want.EnDesc || info.Text() != want.FormatInfo() {
-			t.Fatalf("lookup %q diverged: json=%q text=\n%s", name, info.Description, info.Text())
+	t.Run("differs_in_source_trusted_and_rpm_metadata", func(t *testing.T) {
+		lead := &Extension{
+			ID: 1, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true,
+			EnDesc: "SAME_DESC", Source: "src-a.tar.gz", Trusted: "t", Relocatable: "t",
+			RpmRepo: "PGDG", RpmPkg: "fixture-a",
 		}
-	}
+		other := &Extension{
+			ID: 2, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false,
+			EnDesc: "SAME_DESC", Source: "src-b.tar.gz", Trusted: "f", Relocatable: "f",
+			RpmRepo: "PGDG", RpmPkg: "fixture-b",
+		}
+		withExtResultEnv(t, makeTestCatalog(lead, other), nil, "", "", "", "")
+		for name, want := range map[string]*Extension{lead.Pkg: lead, other.Name: other} {
+			info := GetExtensionInfo([]string{name}).Data.(*ExtensionInfoData)
+			if info.Source != want.Source || info.Text() != want.FormatInfo() {
+				t.Fatalf("live lookup %q diverged: source=%q text=\n%s", name, info.Source, info.Text())
+			}
+			wire, err := json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded ExtensionInfoData
+			if err := json.Unmarshal(wire, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded.Text() != want.FormatInfo() {
+				t.Fatalf("decoded lookup %q diverged:\ngot:\n%s\nwant:\n%s", name, decoded.Text(), want.FormatInfo())
+			}
+		}
+	})
+
+	t.Run("decoded_tie_falls_back_to_compact_without_guessing", func(t *testing.T) {
+		lead := &Extension{ID: 1, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true, EnDesc: "IDENTICAL", State: "available"}
+		other := &Extension{ID: 2, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false, EnDesc: "IDENTICAL", State: "deprecated"}
+		withExtResultEnv(t, makeTestCatalog(lead, other), nil, "", "", "", "")
+
+		live := GetExtensionInfo([]string{lead.Pkg}).Data.(*ExtensionInfoData)
+		if live.Text() != lead.FormatInfo() {
+			t.Fatalf("live lookup must stay pinned to lead row:\n%s", live.Text())
+		}
+		wire, err := json.Marshal(live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded ExtensionInfoData
+		if err := json.Unmarshal(wire, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if text := decoded.Text(); !strings.HasPrefix(text, "Extension: fixture (bundle)") || strings.Contains(text, "deprecated") {
+			t.Fatalf("ambiguous decoded tie should render compact collected fields, got:\n%s", text)
+		}
+	})
+
+	t.Run("empty_pkg_or_version_does_not_match_nonempty_row", func(t *testing.T) {
+		row := &Extension{ID: 1, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true}
+		withExtResultEnv(t, makeTestCatalog(row), nil, "", "", "", "")
+		partial := &ExtensionInfoData{Name: "fixture", Pkg: "", Version: ""}
+		if got := partial.matchingCatalogEntry(); got != nil {
+			t.Fatalf("empty pkg/version should not match non-empty catalog row, got %+v", got)
+		}
+	})
 }
 
 func TestFormatInfoUsesStandaloneDependencyIndex(t *testing.T) {
