@@ -3,6 +3,12 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 */
 package ext
 
+import (
+	"encoding/json"
+
+	"go.yaml.in/yaml/v4"
+)
+
 /********************
  * Data Transfer Objects (DTOs) for ANCS Output
  * These structures are used for structured YAML/JSON output
@@ -56,6 +62,32 @@ type ExtensionInfoData struct {
 	Operations  *ExtensionOperations `json:"operations" yaml:"operations"`
 	Comment     string               `json:"comment,omitempty" yaml:"comment,omitempty"`
 	catalogRow  *Extension
+	lookupByPkg bool
+	lookupKey   string
+}
+
+type extensionInfoDataAlias ExtensionInfoData
+
+// UnmarshalJSON decodes into a zeroed value so stale live catalog pins never
+// leak across reused ExtensionInfoData instances.
+func (d *ExtensionInfoData) UnmarshalJSON(data []byte) error {
+	var decoded extensionInfoDataAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*d = ExtensionInfoData(decoded)
+	return nil
+}
+
+// UnmarshalYAML decodes into a zeroed value so stale live catalog pins never
+// leak across reused ExtensionInfoData instances.
+func (d *ExtensionInfoData) UnmarshalYAML(value *yaml.Node) error {
+	var decoded extensionInfoDataAlias
+	if err := value.Decode(&decoded); err != nil {
+		return err
+	}
+	*d = ExtensionInfoData(decoded)
+	return nil
 }
 
 // ExtensionProperties contains extension property flags

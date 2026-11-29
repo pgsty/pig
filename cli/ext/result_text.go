@@ -166,6 +166,17 @@ func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
 	if d.catalogRow != nil && catalogContainsRow(Catalog, d.catalogRow) && d.matchesCatalogSnapshot(d.catalogRow) {
 		return d.catalogRow
 	}
+	if d.lookupKey != "" {
+		var reloaded *Extension
+		if d.lookupByPkg {
+			reloaded = Catalog.ExtPkgMap[d.lookupKey]
+		} else {
+			reloaded = Catalog.ExtNameMap[d.lookupKey]
+		}
+		if reloaded != nil && reloaded.Name == d.Name && reloaded.Pkg == d.Pkg && reloaded.Version == d.Version {
+			return reloaded
+		}
+	}
 	var matches []*Extension
 	for _, entry := range []*Extension{Catalog.ExtNameMap[d.Name], Catalog.ExtPkgMap[d.Pkg]} {
 		if entry == nil || entry.Name != d.Name || entry.Pkg != d.Pkg || entry.Version != d.Version || slices.Contains(matches, entry) {
@@ -210,7 +221,12 @@ func (d *ExtensionInfoData) matchesCatalogSnapshot(entry *Extension) bool {
 		entry.EnDesc != d.Description || entry.ZhDesc != d.ZhDesc || entry.Comment != d.Comment {
 		return false
 	}
-	return d.propertiesEqual(entry) &&
+	return slices.Equal(entry.Requires, d.Requires) &&
+		slices.Equal(entry.SeeAlso, d.SeeAlso) &&
+		slices.Equal(entry.Schemas, d.Schemas) &&
+		slices.Equal(filterActivePGVersionStrings(entry.PgVer), d.PgVer) &&
+		d.propertiesEqual(entry) &&
+		d.operationsEqual(entry) &&
 		packageInfoEqual(d.RpmPackage, catalogPackageInfo(entry.RpmPkg, entry.RpmRepo, entry.RpmVer, entry.RpmPg, entry.RpmDeps)) &&
 		packageInfoEqual(d.DebPackage, catalogPackageInfo(entry.DebPkg, entry.DebRepo, entry.DebVer, entry.DebPg, entry.DebDeps))
 }
@@ -232,6 +248,7 @@ func (d *ExtensionInfoData) catalogEntryScore(entry *Extension) int {
 		slices.Equal(entry.Schemas, d.Schemas),
 		slices.Equal(filterActivePGVersionStrings(entry.PgVer), d.PgVer),
 		d.propertiesEqual(entry),
+		d.operationsEqual(entry),
 		packageInfoEqual(d.RpmPackage, catalogPackageInfo(entry.RpmPkg, entry.RpmRepo, entry.RpmVer, entry.RpmPg, entry.RpmDeps)),
 		packageInfoEqual(d.DebPackage, catalogPackageInfo(entry.DebPkg, entry.DebRepo, entry.DebVer, entry.DebPg, entry.DebDeps)),
 	} {
@@ -240,6 +257,32 @@ func (d *ExtensionInfoData) catalogEntryScore(entry *Extension) int {
 		}
 	}
 	return score
+}
+
+func (d *ExtensionInfoData) operationsEqual(entry *Extension) bool {
+	if d.Operations == nil || entry == nil {
+		return d.Operations == nil
+	}
+	wantConfig := ""
+	if entry.NeedLoad {
+		libName := entry.GetExtraString("lib")
+		if libName == "" {
+			libName = entry.Name
+		}
+		wantConfig = fmt.Sprintf("shared_preload_libraries = '%s'", libName)
+	}
+	wantCreate := ""
+	if entry.NeedDDL {
+		if len(entry.Requires) > 0 {
+			wantCreate = fmt.Sprintf("CREATE EXTENSION %s CASCADE;", entry.Name)
+		} else {
+			wantCreate = fmt.Sprintf("CREATE EXTENSION %s;", entry.Name)
+		}
+	}
+	return d.Operations.Install == "pig ext add "+entry.commandPackage() &&
+		d.Operations.Build == entry.GetBuildCommand() &&
+		d.Operations.Config == wantConfig &&
+		d.Operations.Create == wantCreate
 }
 
 func (d *ExtensionInfoData) propertiesEqual(entry *Extension) bool {

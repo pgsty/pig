@@ -358,6 +358,56 @@ func TestExtensionInfoDisambiguatesIdenticalTripleAcrossIndexes(t *testing.T) {
 			t.Fatalf("empty pkg/version should not match non-empty catalog row, got %+v", got)
 		}
 	})
+
+	t.Run("reused_decode_resets_private_pin_for_same_triple", func(t *testing.T) {
+		lead := &Extension{ID: 1, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true, EnDesc: "SAME", Schemas: []string{"s1"}, Requires: []string{"r1"}}
+		other := &Extension{ID: 2, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false, EnDesc: "SAME", Schemas: []string{"s2"}, Requires: []string{"r2"}}
+		withExtResultEnv(t, makeTestCatalog(lead, other), nil, "", "", "", "")
+		otherInfo := GetExtensionInfo([]string{other.Name}).Data.(*ExtensionInfoData)
+		for _, codec := range []struct {
+			name   string
+			encode func(any) ([]byte, error)
+			decode func([]byte, any) error
+		}{
+			{"JSON", json.Marshal, json.Unmarshal},
+			{"YAML", yaml.Marshal, yaml.Unmarshal},
+		} {
+			t.Run(codec.name, func(t *testing.T) {
+				target := GetExtensionInfo([]string{lead.Pkg}).Data.(*ExtensionInfoData)
+				wire, err := codec.encode(otherInfo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := codec.decode(wire, target); err != nil {
+					t.Fatal(err)
+				}
+				if target.Text() != other.FormatInfo() {
+					t.Fatalf("reused %s decode kept stale row pin:\ngot:\n%s\nwant:\n%s", codec.name, target.Text(), other.FormatInfo())
+				}
+			})
+		}
+	})
+
+	t.Run("same_version_reload_rebinds_duplicate_row_by_lookup_index", func(t *testing.T) {
+		lead1 := &Extension{ID: 1, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true, EnDesc: "IDENTICAL", State: "available"}
+		other1 := &Extension{ID: 2, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false, EnDesc: "IDENTICAL", State: "deprecated"}
+		withExtResultEnv(t, makeTestCatalog(lead1, other1), nil, "", "", "", "")
+
+		livePkg := GetExtensionInfo([]string{"bundle"}).Data.(*ExtensionInfoData)
+		liveName := GetExtensionInfo([]string{"fixture"}).Data.(*ExtensionInfoData)
+
+		// Reload catalog with fresh row pointers at the same version.
+		lead2 := &Extension{ID: 1, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true, EnDesc: "IDENTICAL", State: "reloaded-lead"}
+		other2 := &Extension{ID: 2, Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false, EnDesc: "IDENTICAL", State: "reloaded-other"}
+		Catalog = makeTestCatalog(lead2, other2)
+
+		if livePkg.Text() != lead2.FormatInfo() {
+			t.Fatalf("pkg-indexed live result lost binding after reload:\n%s", livePkg.Text())
+		}
+		if liveName.Text() != other2.FormatInfo() {
+			t.Fatalf("name-indexed live result lost binding after reload:\n%s", liveName.Text())
+		}
+	})
 }
 
 func TestFormatInfoUsesStandaloneDependencyIndex(t *testing.T) {

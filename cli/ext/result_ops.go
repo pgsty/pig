@@ -73,12 +73,15 @@ func GetExtensionInfo(names []string) *output.Result {
 	var notFound []string
 
 	for _, name := range names {
-		e, ok := lookupCatalogExt(name)
+		e, byPkg, ok := lookupCatalogExtWithIndex(name)
 		if !ok {
 			notFound = append(notFound, name)
 			continue
 		}
-		infos = append(infos, e.ToInfoData())
+		info := e.ToInfoData()
+		info.lookupByPkg = byPkg
+		info.lookupKey = name
+		infos = append(infos, info)
 	}
 
 	if len(infos) == 0 {
@@ -391,9 +394,14 @@ func ScanExtensionsResult() *output.Result {
 }
 
 func lookupCatalogExt(name string) (*Extension, bool) {
+	e, _, ok := lookupCatalogExtWithIndex(name)
+	return e, ok
+}
+
+func lookupCatalogExtWithIndex(name string) (*Extension, bool, bool) {
 	if e, ok := Catalog.ExtNameMap[name]; ok {
-		return e, true
+		return e, false, true
 	}
 	e, ok := Catalog.ExtPkgMap[name]
-	return e, ok
+	return e, true, ok
 }
