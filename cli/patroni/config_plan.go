@@ -3,6 +3,7 @@ package patroni
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -10,42 +11,58 @@ import (
 	"pig/internal/utils"
 )
 
-// BuildSetPlan renders the logical Patronictl argv without executing it,
-// redacting connection credentials in DCS URLs and preserving non-secret
-// target selectors in next actions and verification commands.
-// --yes deliberately has no representation here: a plan never mutates state.
-func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
-	redactedDCS, _ := redactDCSURL(o.DCSURL)
-	displayOpts := o
-	displayOpts.DCSURL = redactedDCS
-	nativeCommand := utils.ShellQuoteArgs(displayOpts.patronictlArgs("patronictl", BuildSetArgs(pairs, false)...))
-	pairTokens := make([]string, 0, len(pairs))
-	hasDashToken := false
-	for _, pair := range pairs {
-		pairTokens = append(pairTokens, pair.Token)
-		if strings.HasPrefix(strings.TrimSpace(pair.Token), "-") {
-			hasDashToken = true
-		}
+// Only show bounded literal forms for known operational settings. Arbitrary
+// strings and custom GUCs can hold credentials, including numeric tokens.
+var planScalarLiteral = regexp.MustCompile("(?i)^(on|off|true|false|[+-]?[0-9]+([.][0-9]+)?(B|kB|MB|GB|TB|us|ms|s|min|h|d)?)$")
+
+func visibleSetValue(pair SetPair) bool {
+	_, value, _ := strings.Cut(pair.Token, "=")
+	if value == "" || value == "null" {
+		return true
 	}
+	if !planScalarLiteral.MatchString(value) {
+		return false
+	}
+	switch strings.ToLower(pair.Key) {
+	case "max_connections", "shared_buffers", "work_mem", "maintenance_work_mem",
+		"effective_cache_size", "max_worker_processes", "max_replication_slots", "max_wal_senders":
+		return true
+	}
+	_, ok := patroniScalarSetKeys[pair.Key]
+	return ok
+}
+
+// BuildSetPlan renders the selected target and the ordered, redacted native argv.
+// --yes deliberately has no representation in the native preview.
+func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
+	displayOpts := o
+	displayOpts.DCSURL, _ = redactDCSURL(o.DCSURL)
+	displayPairs := make([]SetPair, len(pairs))
+	pairTokens := make([]string, len(pairs))
+	valuesVisible := true
+	for i, pair := range pairs {
+		if !visibleSetValue(pair) {
+			pair.Token = pair.Key + "=<redacted>"
+			valuesVisible = false
+		}
+		displayPairs[i] = pair
+		pairTokens[i] = pair.Token
+	}
+	nativeCommand := utils.ShellQuoteArgs(displayOpts.patronictlArgs("patronictl", BuildSetArgs(displayPairs, false)...))
 
 	targetArgs, targetSafe := o.pigTargetArgs()
 	applyAction := output.NextAction{
-		Reason:   "rerun the original invocation with --yes to apply the reviewed Patroni configuration change (DCS URL credentials are omitted from the plan)",
+		Reason:   "rerun the original invocation with --yes to apply the change using the original values and target",
 		Required: true,
+	}
+	if targetSafe && valuesVisible {
+		executeParts := append([]string{"pig", "pt"}, targetArgs...)
+		executeParts = append(executeParts, "set", "--yes")
+		applyAction.Command = utils.ShellQuoteArgs(append(executeParts, pairTokens...))
+		applyAction.Reason = "apply the reviewed Patroni configuration change"
 	}
 	verifyDetail := "rerun pig pt list with the same target options"
 	if targetSafe {
-		executeParts := append([]string{"pig", "pt"}, targetArgs...)
-		executeParts = append(executeParts, "set", "--yes")
-		if hasDashToken {
-			executeParts = append(executeParts, "--")
-		}
-		executeParts = append(executeParts, pairTokens...)
-		applyAction = output.NextAction{
-			Command:  utils.ShellQuoteArgs(executeParts),
-			Reason:   "apply the reviewed Patroni configuration change",
-			Required: true,
-		}
 		verifyDetail = utils.ShellQuoteArgs(o.pigListArgs(targetArgs))
 	}
 
@@ -70,7 +87,6 @@ func (o CommandOptions) BuildSetPlan(pairs []SetPair) *output.Plan {
 		Expected: "Patronictl displays and applies one dynamic-configuration diff",
 		Risks: []string{
 			"DCS configuration mistakes can affect every cluster member.",
-			"This plan contains caller-supplied configuration values and may contain sensitive data.",
 		},
 		Preconditions: []output.Check{
 			{Name: "patroni config", Status: "selected", Detail: o.configPath()},

@@ -1,28 +1,63 @@
 package patroni
 
 import (
-	"pig/internal/config"
+	"slices"
 	"strings"
 	"testing"
+
+	"pig/internal/config"
 )
 
 func TestBuildSetPlanShowsSelectedConfigAndExactNativeCommand(t *testing.T) {
 	opts := CommandOptions{ConfigFile: "/tmp/patroni config.yml"}
-	pairs, err := ParseSetPairs([]string{"ttl=60", "work_mem=a=b", "empty="})
+	pairs, err := ParseSetPairs([]string{"ttl=60", "work_mem=4MB", "empty=", "custom.reset=null"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan := opts.BuildSetPlan(pairs)
-	for _, want := range []string{
-		"patronictl -c '/tmp/patroni config.yml' edit-config --set ttl=60 --pg work_mem=a=b --pg empty=",
-		"caller-supplied configuration values",
-	} {
-		if !strings.Contains(plan.Text(), want) {
-			t.Fatalf("plan does not contain %q:\n%s", want, plan.Text())
-		}
+	want := "patronictl -c '/tmp/patroni config.yml' edit-config --set ttl=60 --pg work_mem=4MB --pg empty= --pg custom.reset=null"
+	if plan.Command != want {
+		t.Fatalf("plan.Command = %q, want %q", plan.Command, want)
 	}
 	if strings.Contains(plan.Command, "--force") {
 		t.Fatalf("plan command unexpectedly contains --force: %s", plan.Command)
+	}
+}
+
+func TestSetPlanRedactsValuesWithoutChangingExecution(t *testing.T) {
+	tokens := []string{
+		"ttl=60", "max_connections=200", "primary_conninfo=host=SYNTHETIC_DB password=SYNTHETIC_PASS",
+		"primary_conninfo=postgresql://SYNTHETIC_HOST/db", "custom.setting=SYNTHETIC_OPAQUE",
+		"custom.pin=8675309", "work_mem=SYNTHETIC_TEXT",
+	}
+	pairs, err := ParseSetPairs(tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := BuildSetArgs(pairs, true)
+	plan := (CommandOptions{ConfigFile: "/tmp/blue.yml"}).BuildSetPlan(pairs)
+	for _, format := range []string{config.OUTPUT_TEXT, config.OUTPUT_JSON, config.OUTPUT_JSON_PRETTY, config.OUTPUT_YAML} {
+		raw, err := plan.Render(format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "SYNTHETIC_") || strings.Contains(string(raw), "8675309") {
+			t.Errorf("%s plan contains a masked value: %s", format, raw)
+		}
+	}
+	for _, field := range []string{plan.Command, plan.Affects[0].Detail, plan.Preconditions[1].Detail} {
+		for _, want := range []string{"ttl=60", "max_connections=200", "primary_conninfo=<redacted>", "custom.pin=<redacted>", "work_mem=<redacted>"} {
+			if !strings.Contains(field, want) {
+				t.Errorf("%q missing in %q", want, field)
+			}
+		}
+	}
+	if len(plan.NextActions) != 2 || plan.NextActions[0].Command != "" ||
+		plan.NextActions[1].Command != "pig pt -c /tmp/blue.yml list" || plan.Verifications[0].Detail != plan.NextActions[1].Command {
+		t.Fatalf("unexpected follow-ups: %+v, %+v", plan.NextActions, plan.Verifications)
+	}
+	if got := BuildSetArgs(pairs, true); !slices.Equal(got, native) {
+		t.Fatalf("building the plan changed execution argv: %q", got)
 	}
 }
 

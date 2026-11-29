@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"pig/cli/patroni"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -230,11 +232,11 @@ func TestPatroniSetCommandValidationTranslationPlanAndConfirmation(t *testing.T)
 	var gotForce bool
 	oldSet := patroniSetExec
 	t.Cleanup(func() { patroniSetExec = oldSet })
-	patroniSetExec = func(_ patroni.CommandOptions, _ string, pairs []patroni.SetPair, force bool) error {
+	patroniSetExec = func(opts patroni.CommandOptions, dbsu string, pairs []patroni.SetPair, force bool) (patroni.CommandOptions, error) {
 		calls++
 		gotPairs = append([]patroni.SetPair(nil), pairs...)
 		gotForce = force
-		return nil
+		return opts.Resolved(dbsu)
 	}
 
 	for _, args := range [][]string{
@@ -546,6 +548,81 @@ func TestPatroniSetPlanPreservesTargetsAndOmitsSecretCommand(t *testing.T) {
 		}
 		if strings.Contains(badOut, `"command":"pig pt`) {
 			t.Fatalf("%v emitted executable plan command: %s", badFlag, badOut)
+		}
+	}
+}
+
+func TestPatroniSetFollowupsUseExecutedEnvironmentTarget(t *testing.T) {
+	caller, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	record := filepath.Join(bin, "argv")
+	if err := os.WriteFile(filepath.Join(bin, "patronictl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PT_ARGV\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const relative = "config/blue member's.yml"
+	cfg := filepath.Join(mustCmdGetwd(t), relative)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PT_ARGV", record)
+	t.Setenv("PATRONICTL_CONFIG_FILE", relative)
+	t.Setenv("PIG_DBSU", caller.Username)
+	prefix := utils.ShellQuoteArgs([]string{"pig", "pt", "-c", cfg, "--dbsu", caller.Username})
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			var execErr error
+			run := func() {
+				execErr = executePtTestWithoutConfigEnv(t, "pt", "set", "max_connections=200", "--yes", "-o", format)
+			}
+			if format == "text" {
+				hints := captureStderr(t, run)
+				if !strings.Contains(hints, "$ "+prefix+" list") || !strings.Contains(hints, prefix+" restart CLUSTER --pending") {
+					t.Fatalf("unscoped text hints: %s", hints)
+				}
+			} else {
+				raw := captureStdout(t, run)
+				var result output.Result
+				if err := json.Unmarshal([]byte(raw), &result); err != nil || !result.Success || len(result.NextActions) != 1 {
+					t.Fatalf("invalid result: %v, %s", err, raw)
+				}
+				action := result.NextActions[0]
+				if action.Command != prefix+" list" || !strings.Contains(action.Reason, prefix+" restart CLUSTER --pending") {
+					t.Fatalf("unscoped action: %+v", action)
+				}
+			}
+			if execErr != nil {
+				t.Fatal(execErr)
+			}
+			got, err := os.ReadFile(record)
+			want := strings.Join([]string{"-c", cfg, "edit-config", "--pg", "max_connections=200", "--force", ""}, "\n")
+			if err != nil || string(got) != want {
+				t.Fatalf("executed argv = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
+func TestPatroniSetValidationBeforeTargetProbe(t *testing.T) {
+	t.Setenv("PATRONICTL_CONFIG_FILE", "")
+	t.Setenv("PIG_DBSU", "pig-test-unavailable-dbsu")
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"malformed", "--plan"}, output.GenericParamError(output.MODULE_PT)},
+		{[]string{"ttl=60"}, output.CodePtConfirmationRequired},
+		{[]string{"ttl=60", "--yes"}, output.CodePtNotFound},
+	} {
+		var runErr error
+		raw := captureStdout(t, func() {
+			args := append([]string{"pt", "set", "-o", "json"}, tc.args...)
+			runErr = executePtTestWithoutConfigEnv(t, args...)
+		})
+		var result output.Result
+		if err := json.Unmarshal([]byte(raw), &result); err != nil || runErr == nil || result.Code != tc.code {
+			t.Fatalf("set %v = %s, %v; expected code %d", tc.args, raw, runErr, tc.code)
 		}
 	}
 }

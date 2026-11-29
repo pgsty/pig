@@ -47,7 +47,11 @@ var (
 // Resolved returns the options for one config-aware invocation. Native help
 // and systemd helpers can use their own paths without probing configuration.
 func (o CommandOptions) Resolved(dbsu string) (CommandOptions, error) {
-	path, err := ResolveConfigFile(o.ConfigFile, dbsu)
+	if dbsu == "" {
+		dbsu = o.DBSU
+	}
+	o.DBSU = utils.GetDBSU(dbsu)
+	path, err := ResolveConfigFile(o.ConfigFile, o.DBSU)
 	if err != nil {
 		return CommandOptions{}, &codedPatroniError{code: output.CodePtConfigResolveFailed, err: err}
 	}
@@ -165,9 +169,16 @@ func patronictlHelpRequested(args []string) bool {
 // config-aware commands it prepends only Pig's selected root options. It never
 // inspects native output.
 func (o CommandOptions) Passthrough(dbsu string, args []string) error {
+	_, err := o.runPatronictl(dbsu, args)
+	return err
+}
+
+// runPatronictl returns the target used for the actual subprocess so local
+// helpers can generate follow-up commands without selecting a target again.
+func (o CommandOptions) runPatronictl(dbsu string, args []string) (CommandOptions, error) {
 	binPath, err := patroniLookPath("patronictl")
 	if err != nil {
-		return &codedPatroniError{
+		return CommandOptions{}, &codedPatroniError{
 			code: output.CodePtNotFound,
 			err:  fmt.Errorf("patronictl not found in PATH, please install Patroni first"),
 		}
@@ -175,7 +186,7 @@ func (o CommandOptions) Passthrough(dbsu string, args []string) error {
 	if !filepath.IsAbs(binPath) {
 		binPath, err = filepath.Abs(binPath)
 		if err != nil {
-			return fmt.Errorf("resolve patronictl executable path: %w", err)
+			return CommandOptions{}, fmt.Errorf("resolve patronictl executable path: %w", err)
 		}
 	}
 	// Native help is config-independent. Launch it without probing a config or
@@ -183,16 +194,16 @@ func (o CommandOptions) Passthrough(dbsu string, args []string) error {
 	// node has been configured.
 	if patronictlHelpRequested(args) {
 		logrus.Debug("starting patronictl native help passthrough")
-		return patroniPassthroughDBSUCommand(dbsu, append([]string{binPath}, args...))
+		return o, patroniPassthroughDBSUCommand(dbsu, append([]string{binPath}, args...))
 	}
 	// Resolve the binary in the caller's PATH before a conventional config
 	// probe or the native command changes OS identity.
 	o, err = o.Resolved(dbsu)
 	if err != nil {
-		return err
+		return CommandOptions{}, err
 	}
 	logrus.Debug("starting patronictl passthrough")
-	return patroniPassthroughDBSUCommand(dbsu, o.patronictlArgs(binPath, args...))
+	return o, patroniPassthroughDBSUCommand(o.DBSU, o.patronictlArgs(binPath, args...))
 }
 
 // SetRoute identifies the one native edit-config flag for a set pair.
@@ -296,11 +307,12 @@ func PostgreSQLSetTokens(pairs []SetPair) []string {
 
 // ApplySet executes exactly one Patronictl edit-config call. Patronictl owns
 // the diff, prompt, concurrency check, parsing, and DCS update.
-func (o CommandOptions) ApplySet(dbsu string, pairs []SetPair, force bool) error {
+// The returned options identify the target used for follow-up commands.
+func (o CommandOptions) ApplySet(dbsu string, pairs []SetPair, force bool) (CommandOptions, error) {
 	if len(pairs) == 0 {
-		return fmt.Errorf("at least one key=value pair is required")
+		return CommandOptions{}, fmt.Errorf("at least one key=value pair is required")
 	}
-	return o.Passthrough(dbsu, BuildSetArgs(pairs, force))
+	return o.runPatronictl(dbsu, BuildSetArgs(pairs, force))
 }
 
 // GetClusterName reads the configured Patroni scope for local status output.

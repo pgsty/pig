@@ -383,8 +383,12 @@ func TestApplySetUsesOnePassthroughInvocation(t *testing.T) {
 		got = append([]string(nil), args...)
 		return nil
 	}
-	if err := opts.ApplySet("postgres", pairs, false); err != nil {
+	target, err := opts.ApplySet("postgres", pairs, false)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if target.ConfigFile != opts.ConfigFile || target.DBSU != "postgres" {
+		t.Fatalf("executed target = %+v", target)
 	}
 	want := []string{filepath.Join(mustGetwd(t), "bin", "patronictl"), "-c", "/etc/test.yml", "edit-config", "--set", "ttl=60", "--pg", "max_connections=200"}
 	if calls != 1 || !reflect.DeepEqual(got, want) {

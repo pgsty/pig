@@ -226,15 +226,15 @@ func runLegacyStructuredKind(module int, command, kind string, args []string, pa
 	return runLegacyStructuredContract(module, command, kind, args, params, nil, fn)
 }
 
-func runLegacyStructuredSensitiveWithNextActions(module int, command string, args []string, params map[string]interface{}, nextActions []output.NextAction, fn func() error) error {
+func runLegacyStructuredSensitiveWithNextActions(module int, command string, args []string, params map[string]interface{}, nextActions func() []output.NextAction, fn func() error) error {
 	return runLegacyStructuredContractWithPolicy(module, command, "", args, params, nextActions, legacyStructuredPolicy{RedactCapturedOutput: true}, fn)
 }
 
-func runLegacyStructuredContract(module int, command, kind string, args []string, params map[string]interface{}, nextActions []output.NextAction, fn func() error) error {
+func runLegacyStructuredContract(module int, command, kind string, args []string, params map[string]interface{}, nextActions func() []output.NextAction, fn func() error) error {
 	return runLegacyStructuredContractWithPolicy(module, command, kind, args, params, nextActions, legacyStructuredPolicy{}, fn)
 }
 
-func runLegacyStructuredContractWithPolicy(module int, command, kind string, args []string, params map[string]interface{}, nextActions []output.NextAction, policy legacyStructuredPolicy, fn func() error) error {
+func runLegacyStructuredContractWithPolicy(module int, command, kind string, args []string, params map[string]interface{}, nextActions func() []output.NextAction, policy legacyStructuredPolicy, fn func() error) error {
 	if fn == nil {
 		return fmt.Errorf("nil command executor for %s", command)
 	}
@@ -272,8 +272,8 @@ func runLegacyStructuredContractWithPolicy(module int, command, kind string, arg
 		return handleAuxResult(result)
 	}
 	result := output.OK(command+" completed", data)
-	if len(nextActions) > 0 {
-		result.WithNextActions(nextActions...)
+	if nextActions != nil {
+		result.WithNextActions(nextActions()...)
 	}
 	return handleAuxResult(result)
 }

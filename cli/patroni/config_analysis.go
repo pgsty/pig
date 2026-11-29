@@ -151,20 +151,17 @@ func (o CommandOptions) PrintSetHints(pgPairs []string) {
 	targetArgs, targetSafe := o.pigTargetArgs()
 	if analysis.RequiresRestart {
 		utils.PrintWarn("If changed, these PostgreSQL parameters require a restart: %s", strings.Join(analysis.RestartParams, ", "))
-		if !targetSafe {
-			utils.PrintInfo("If the change was applied, verify by running pig pt list with the same target options")
-			utils.PrintInfo("If members report pending restart, run pig pt restart CLUSTER --pending with the same target options")
-			return
-		}
-		utils.PrintInfo("If the change was applied, verify with:")
-		utils.PrintHint(o.pigListArgs(targetArgs))
-		utils.PrintInfo("If members report pending restart, run: %s", utils.ShellQuoteArgs(o.pigRestartArgs(targetArgs)))
-		return
 	}
 	if !targetSafe {
 		utils.PrintInfo("If the change was applied, verify by running pig pt list with the same target options")
+		if analysis.RequiresRestart {
+			utils.PrintInfo("If members report pending restart, run pig pt restart CLUSTER --pending with the same target options")
+		}
 		return
 	}
 	utils.PrintInfo("If the change was applied, verify with:")
-	utils.PrintHint(o.pigListArgs(targetArgs))
+	utils.PrintInfo("$ %s", utils.ShellQuoteArgs(o.pigListArgs(targetArgs)))
+	if analysis.RequiresRestart {
+		utils.PrintInfo("If members report pending restart, run: %s", utils.ShellQuoteArgs(o.pigRestartArgs(targetArgs)))
+	}
 }

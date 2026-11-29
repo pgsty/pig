@@ -140,21 +140,25 @@ func patroniEmptyFlagProvided(cmd *cobra.Command, name, value string) bool {
 
 func patroniLogNeedsConfig() bool { return patroniLogDir == "" }
 
+func resolvedPatroniOptions() (patroni.CommandOptions, error) {
+	opts, err := patroniOptions().Resolved(utils.GetDBSU(patroniDBSU))
+	if err != nil && config.IsStructuredOutput() {
+		code := output.StatusCodeOf(err, output.CodePtConfigResolveFailed)
+		return opts, handleAuxResult(output.Fail(code, "failed to resolve Patroni configuration").WithDetail(err.Error()))
+	}
+	return opts, err
+}
+
 // Each config-aware helper selects its configuration once. Native execution
 // resolves it after looking up patronictl, and service commands run directly.
 func withPatroniConfig(needsConfig func() bool, run func(*cobra.Command, []string, patroni.CommandOptions) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		opts := patroniOptions()
-		if needsConfig == nil || needsConfig() {
-			var err error
-			opts, err = opts.Resolved(utils.GetDBSU(patroniDBSU))
-			if err != nil {
-				if config.IsStructuredOutput() {
-					code := output.StatusCodeOf(err, output.CodePtConfigResolveFailed)
-					return handleAuxResult(output.Fail(code, "failed to resolve Patroni configuration").WithDetail(err.Error()))
-				}
-				return err
-			}
+		if needsConfig != nil && !needsConfig() {
+			return run(cmd, args, patroniOptions())
+		}
+		opts, err := resolvedPatroniOptions()
+		if err != nil {
+			return err
 		}
 		return run(cmd, args, opts)
 	}
@@ -169,7 +173,7 @@ var patroniSetCmd = &cobra.Command{
   pig pt set max_connections=200
   pig pt set ttl=60 synchronous_mode=on --yes
   pig pt set shared_buffers=4GB --plan`,
-	RunE: withPatroniConfig(func() bool { return patroniSetPlan }, func(cmd *cobra.Command, args []string, opts patroni.CommandOptions) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		redactedArgs := patroni.RedactSetArgs(args)
 		pairs, err := patroni.ParseSetPairs(args)
 		if err != nil {
@@ -184,6 +188,10 @@ var patroniSetCmd = &cobra.Command{
 		}
 
 		if patroniSetPlan {
+			opts, err := resolvedPatroniOptions()
+			if err != nil {
+				return err
+			}
 			return handlePlanOutput(opts.BuildSetPlan(pairs))
 		}
 		if config.IsStructuredOutput() && !patroniSetYes {
@@ -200,24 +208,25 @@ var patroniSetCmd = &cobra.Command{
 		dbsu := utils.GetDBSU(patroniDBSU)
 		pgPairs := patroni.PostgreSQLSetTokens(pairs)
 		structured := config.IsStructuredOutput()
-		nextActions := opts.SetNextActions(pgPairs)
+		var target patroni.CommandOptions
 		return runtimeCommandError(cmd, runLegacyStructuredSensitiveWithNextActions(
 			output.MODULE_PT,
 			"pig patroni set",
 			redactedArgs,
 			map[string]interface{}{"count": len(pairs)},
-			nextActions,
+			func() []output.NextAction { return target.SetNextActions(pgPairs) },
 			func() error {
-				if err := patroniSetExec(opts, dbsu, pairs, patroniSetYes); err != nil {
+				target, err = patroniSetExec(patroniOptions(), dbsu, pairs, patroniSetYes)
+				if err != nil {
 					return err
 				}
 				if !structured {
-					opts.PrintSetHints(pgPairs)
+					target.PrintSetHints(pgPairs)
 				}
 				return nil
 			},
 		))
-	}),
+	},
 }
 
 var patroniLogCmd = &cobra.Command{
