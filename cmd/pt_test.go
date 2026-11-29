@@ -481,3 +481,43 @@ func TestPatroniStructuredStatusConfigResolveFailureEmitsJSON(t *testing.T) {
 		t.Fatalf("expected config resolution failure envelope, got %+v", payload)
 	}
 }
+
+func TestPatroniSetPlanPreservesTargetsAndOmitsSecretCommand(t *testing.T) {
+	t.Cleanup(resetPtTestState)
+	cfgPath := filepath.Join(t.TempDir(), "other-patroni.yml")
+	if err := os.WriteFile(cfgPath, []byte("scope: other\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := captureStdout(t, func() {
+		if err := executePtTest(t, "pt", "-c", cfgPath, "--dbsu", "pgadmin", "-d", "etcd3://10.0.0.1:2379,10.0.0.2:2379", "-k", "set", "ttl=60", "--plan", "-o", "json"); err != nil {
+			t.Fatalf("safe plan failed: %v", err)
+		}
+	})
+	var safePlan output.Plan
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &safePlan); err != nil {
+		t.Fatalf("unmarshal safe plan: %v\nraw=%s", err, raw)
+	}
+	if len(safePlan.NextActions) == 0 || !strings.Contains(safePlan.NextActions[0].Command, "-c "+cfgPath) ||
+		!strings.Contains(safePlan.NextActions[0].Command, "--dbsu pgadmin") ||
+		!strings.Contains(safePlan.NextActions[0].Command, "--dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379") ||
+		!strings.Contains(safePlan.NextActions[0].Command, "--insecure") {
+		t.Fatalf("safe plan NextActions[0] lost target selectors: %#v", safePlan.NextActions)
+	}
+
+	secretRaw := captureStdout(t, func() {
+		if err := executePtTest(t, "pt", "-c", cfgPath, "-d", "user:SYNTHETIC_CLI_SECRET@10.0.0.1:2379?token=SYNTHETIC_Q", "set", "ttl=60", "--plan", "-o", "json"); err != nil {
+			t.Fatalf("secret plan failed: %v", err)
+		}
+	})
+	if strings.Contains(secretRaw, "SYNTHETIC_") {
+		t.Fatalf("secret plan leaked credentials: %s", secretRaw)
+	}
+	var secretPlan output.Plan
+	if err := json.Unmarshal([]byte(strings.TrimSpace(secretRaw)), &secretPlan); err != nil {
+		t.Fatalf("unmarshal secret plan: %v\nraw=%s", err, secretRaw)
+	}
+	if len(secretPlan.NextActions) == 0 || secretPlan.NextActions[0].Command != "" {
+		t.Fatalf("secret plan should omit copyable execute command: %#v", secretPlan.NextActions)
+	}
+}

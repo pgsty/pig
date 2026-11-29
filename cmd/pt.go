@@ -116,7 +116,7 @@ func patroniCommandPreRun(cmd *cobra.Command, args []string) error {
 }
 
 func patroniOptions() patroni.CommandOptions {
-	return patroni.CommandOptions{ConfigFile: patroniConfigFile, DCSURL: patroniDCSURL, Insecure: patroniInsecure}
+	return patroni.CommandOptions{ConfigFile: patroniConfigFile, DCSURL: patroniDCSURL, Insecure: patroniInsecure, DBSU: patroniDBSU}
 }
 
 func patroniLogNeedsConfig() bool { return patroniLogDir == "" }
@@ -181,7 +181,7 @@ var patroniSetCmd = &cobra.Command{
 		dbsu := utils.GetDBSU(patroniDBSU)
 		pgPairs := patroni.PostgreSQLSetTokens(pairs)
 		structured := config.IsStructuredOutput()
-		nextActions := patroni.SetNextActions(pgPairs)
+		nextActions := opts.SetNextActions(pgPairs)
 		return runtimeCommandError(cmd, runLegacyStructuredSensitiveWithNextActions(
 			output.MODULE_PT,
 			"pig patroni set",

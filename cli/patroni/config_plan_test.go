@@ -80,6 +80,48 @@ func TestBuildSetPlanRedactsDCSURLCredentials(t *testing.T) {
 			want:   "<redacted>",
 		},
 		{
+			name:   "schemeless_userinfo_with_query",
+			dcsURL: "user:SYNTHETIC_OPAQUE@127.0.0.1:2379?token=SYNTHETIC_Q",
+			secret: "SYNTHETIC_",
+			want:   "<redacted>",
+		},
+		{
+			name:   "schemeless_userinfo_with_fragment",
+			dcsURL: "user:SYNTHETIC_FRAG_PASS@127.0.0.1:2379#SYNTHETIC_F",
+			secret: "SYNTHETIC_",
+			want:   "<redacted>",
+		},
+		{
+			name:   "query_with_comma_does_not_leak_tail",
+			dcsURL: "http://127.0.0.1:2379/etcd?token=a,SYNTHETIC_TAIL",
+			secret: "SYNTHETIC_TAIL",
+			want:   "http://127.0.0.1:2379/etcd?redacted",
+		},
+		{
+			name:   "password_with_comma_fails_closed",
+			dcsURL: "http://user:1234,SYNTHETIC_PASS@127.0.0.1:2379",
+			secret: "1234",
+			want:   "<redacted>",
+		},
+		{
+			name:   "non_numeric_port_fails_closed",
+			dcsURL: "user:SYNTHETIC_PASS",
+			secret: "SYNTHETIC_PASS",
+			want:   "<redacted>",
+		},
+		{
+			name:   "single_scheme_multi_endpoint_preserved",
+			dcsURL: "etcd3://10.0.0.1:2379,10.0.0.2:2379",
+			secret: "",
+			want:   "etcd3://10.0.0.1:2379,10.0.0.2:2379",
+		},
+		{
+			name:   "single_scheme_multi_endpoint_redacts_userinfo_keeps_peers",
+			dcsURL: "etcd3://u:SYNTHETIC_PEER@10.0.0.1:2379,10.0.0.2:2379",
+			secret: "SYNTHETIC_PEER",
+			want:   "etcd3://redacted@10.0.0.1:2379,10.0.0.2:2379",
+		},
+		{
 			name:   "plain_url_preserved",
 			dcsURL: "https://127.0.0.1:2379",
 			secret: "",
@@ -102,6 +144,49 @@ func TestBuildSetPlanRedactsDCSURLCredentials(t *testing.T) {
 					t.Fatalf("Render(%s) leaked secret %q:\n%s", format, tc.secret, raw)
 				}
 			}
+			if tc.secret != "" {
+				if len(plan.NextActions) == 0 || plan.NextActions[0].Command != "" {
+					t.Fatalf("redacted DCS URL should omit copyable execute command, got %#v", plan.NextActions)
+				}
+			}
 		})
+	}
+}
+
+func TestBuildSetPlanPreservesSafeTargetsInNextActionsAndVerifications(t *testing.T) {
+	pairs, err := ParseSetPairs([]string{"ttl=60", "shared_buffers=4GB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := CommandOptions{
+		ConfigFile: "/etc/patroni/other.yml",
+		DCSURL:     "etcd3://10.0.0.1:2379,10.0.0.2:2379",
+		Insecure:   true,
+		DBSU:       "pgadmin",
+	}
+	plan := opts.BuildSetPlan(pairs)
+	wantApply := "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379 --insecure set ttl=60 shared_buffers=4GB --yes"
+	wantList := "pig pt -c /etc/patroni/other.yml --dbsu pgadmin --dcs-url etcd3://10.0.0.1:2379,10.0.0.2:2379 --insecure list"
+	if len(plan.NextActions) < 2 {
+		t.Fatalf("expected apply and list next actions, got %#v", plan.NextActions)
+	}
+	if plan.NextActions[0].Command != wantApply {
+		t.Fatalf("NextActions[0].Command = %q, want %q", plan.NextActions[0].Command, wantApply)
+	}
+	if plan.NextActions[1].Command != wantList {
+		t.Fatalf("NextActions[1].Command = %q, want %q", plan.NextActions[1].Command, wantList)
+	}
+	if len(plan.Verifications) != 1 || plan.Verifications[0].Detail != wantList {
+		t.Fatalf("Verifications = %#v, want detail %q", plan.Verifications, wantList)
+	}
+
+	secretOpts := opts
+	secretOpts.DCSURL = "https://u:SYNTHETIC_SECRET@10.0.0.1:2379"
+	secretPlan := secretOpts.BuildSetPlan(pairs)
+	if len(secretPlan.NextActions) < 2 || secretPlan.NextActions[0].Command != "" || secretPlan.NextActions[1].Command != "" {
+		t.Fatalf("secret plan must omit copyable commands to avoid targeting wrong cluster: %#v", secretPlan.NextActions)
+	}
+	if strings.Contains(secretPlan.Verifications[0].Detail, "SYNTHETIC_SECRET") || secretPlan.Verifications[0].Detail == "pig pt list" {
+		t.Fatalf("unexpected verification detail for secret plan: %#v", secretPlan.Verifications)
 	}
 }

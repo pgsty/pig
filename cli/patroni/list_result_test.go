@@ -7,6 +7,7 @@ package patroni
 
 import (
 	"errors"
+	"pig/internal/output"
 	"strings"
 	"testing"
 )
@@ -393,6 +394,38 @@ func TestListResultUsesOptionalCluster(t *testing.T) {
 	}
 	if data.Cluster != "pg-meta" {
 		t.Fatalf("data.Cluster = %q, want pg-meta", data.Cluster)
+	}
+}
+
+func TestListAndStatusResultRedactDCSCredentialsInErrorDetail(t *testing.T) {
+	patroniTestDepsMu.Lock()
+	oldLookPath := patroniLookPath
+	oldDBSUCommandStdout := patroniDBSUCommandStdout
+	t.Cleanup(func() {
+		patroniLookPath = oldLookPath
+		patroniDBSUCommandStdout = oldDBSUCommandStdout
+		patroniTestDepsMu.Unlock()
+	})
+
+	patroniLookPath = func(file string) (string, error) { return "/usr/bin/patronictl", nil }
+	patroniDBSUCommandStdout = func(dbsu string, args []string) (string, error) {
+		return "Failed to reach http://dcsuser:SYNTHETIC_ERR_TOKEN@127.0.0.1:2379/v2/keys?token=SYNTHETIC_Q", errors.New("exit status 1")
+	}
+
+	opts := CommandOptions{ConfigFile: "/tmp/pt.yml", DCSURL: "http://dcsuser:SYNTHETIC_ERR_TOKEN@127.0.0.1:2379"}
+	for name, res := range map[string]*output.Result{
+		"list":   opts.ListResult("postgres", nil),
+		"status": opts.StatusResult("postgres"),
+	} {
+		if res.Success {
+			t.Fatalf("%s expected failure", name)
+		}
+		if strings.Contains(res.Detail, "SYNTHETIC_") {
+			t.Fatalf("%s leaked credentials in Detail: %q", name, res.Detail)
+		}
+		if !strings.Contains(res.Detail, "http://redacted@127.0.0.1:2379/v2/keys?redacted") {
+			t.Fatalf("%s Detail = %q, want redacted URL", name, res.Detail)
+		}
 	}
 }
 

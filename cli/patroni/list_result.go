@@ -90,17 +90,18 @@ func (o CommandOptions) ListResult(dbsu string, group *int, clusters ...string) 
 	args := o.buildListResultArgs(binPath, group, clusters...)
 	jsonOutput, err := patroniDBSUCommandStdout(dbsu, args)
 	if err != nil {
+		detail := redactErrorDetail(commandErrorDetail(jsonOutput, err), o.DCSURL)
 		if isPermissionDenied(err, jsonOutput) {
 			return output.Fail(output.CodePtPermDenied, "Permission denied executing patronictl list").
-				WithDetail(commandErrorDetail(jsonOutput, err))
+				WithDetail(detail)
 		}
 		if isConfigNotFound(err, jsonOutput) {
 			return output.Fail(output.CodePtConfigNotFound,
 				fmt.Sprintf("Patroni config not found: %s", o.configPath())).
-				WithDetail(commandErrorDetail(jsonOutput, err))
+				WithDetail(detail)
 		}
 		return output.Fail(output.CodePtListFailed, "Failed to execute patronictl list").
-			WithDetail(commandErrorDetail(jsonOutput, err))
+			WithDetail(detail)
 	}
 
 	data, err := parsePatroniListJSON(jsonOutput)

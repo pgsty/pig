@@ -29,6 +29,7 @@ type CommandOptions struct {
 	ConfigFile string
 	DCSURL     string
 	Insecure   bool
+	DBSU       string
 }
 
 var (
