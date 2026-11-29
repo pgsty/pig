@@ -1,7 +1,6 @@
 package install
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,19 +15,14 @@ import (
 )
 
 // ErrInvalidPackageName marks a package operand that could be parsed as a
-// native package-manager option rather than a package name.
-var ErrInvalidPackageName = errors.New("invalid package name")
+// native package-manager option or action modifier rather than a package name.
+var ErrInvalidPackageName = ext.ErrInvalidPackageName
 
-// ValidatePackageNames rejects operands whose trimmed form starts with '-'
-// before they can be interpreted as flags by apt-get, dnf, yum, or query tools.
+// ValidatePackageNames rejects operands whose trimmed form starts with '-', and
+// on APT/Debian systems also rejects trailing '-' because apt-get install
+// interprets <pkg>- as package removal.
 func ValidatePackageNames(names []string) error {
-	for _, raw := range names {
-		trimmed := strings.TrimSpace(raw)
-		if strings.HasPrefix(trimmed, "-") {
-			return fmt.Errorf("%w %q: package names must not start with '-'", ErrInvalidPackageName, trimmed)
-		}
-	}
-	return nil
+	return ext.ValidateInstallPackageNames(names, config.OSType == config.DistroDEB || config.PackageManagerCmd() == "apt-get")
 }
 
 // PackageOptions keeps the existing installer as the single place that
@@ -103,6 +97,9 @@ type installTransaction struct {
 func prepareInstall(pgVer int, names []string, opts PackageOptions) (*installTransaction, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no package names provided")
+	}
+	if err := ValidatePackageNames(names); err != nil {
+		return nil, err
 	}
 	manager := config.PackageManagerCmd()
 	if manager == "" {

@@ -30,6 +30,7 @@ type preparedPkgOp struct {
 }
 
 type preparePkgOpOptions struct {
+	Operation             pkgOp
 	PgVersion             int
 	Requested             []string
 	ParseVersionSpec      bool
@@ -65,6 +66,9 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 	}
 
 	resolved := ResolveExtensionPackages(pgVer, opts.Requested, opts.ParseVersionSpec)
+	if err := validateResolvedOperationPackages(opts.Operation, resolved.Packages); err != nil {
+		return nil, output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+	}
 	failed := make([]*FailedExtItem, 0, len(resolved.NotFound)+len(resolved.NoPackage))
 	for _, name := range resolved.NotFound {
 		failed = append(failed, &FailedExtItem{
@@ -90,6 +94,13 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 		Failed:     failed,
 		Resolution: resolved,
 	}, nil
+}
+
+func validateResolvedOperationPackages(op pkgOp, packages []string) error {
+	if op == pkgOpRemove {
+		return ValidatePackageNames(packages)
+	}
+	return ValidateInstallPackageNames(packages, config.OSType == config.DistroDEB || config.PackageManagerCmd() == "apt-get")
 }
 
 func buildPackageManagerCommand(op pkgOp, yes bool, packages []string) []string {

@@ -202,6 +202,39 @@ func TestInstallRejectsOptionLikePackageNames(t *testing.T) {
 					t.Fatalf("InstallPackagesWithOptions(%v) = %v, want ErrInvalidPackageName", names, err)
 				}
 			}
+			if tc.distro == config.DistroDEB {
+				for _, noTrans := range []bool{false, true} {
+					err := InstallPackagesWithOptions(18, []string{"postgresql-18-"}, PackageOptions{NoTranslation: noTrans, LocalOnly: true})
+					if !errors.Is(err, ErrInvalidPackageName) {
+						t.Fatalf("DEB InstallPackagesWithOptions(postgresql-18-, raw=%v) = %v, want ErrInvalidPackageName", noTrans, err)
+					}
+				}
+			}
 		})
+	}
+}
+
+func TestInstallRejectsRawOptionMappedByCustomCatalog(t *testing.T) {
+	cat := &ext.ExtensionCatalog{
+		Extensions: []*ext.Extension{
+			{Name: "-alias", Pkg: "-alias", Lead: true, DebPkg: "safe-pkg"},
+			{Name: "evil_alias", Pkg: "evil_alias", Lead: true, DebPkg: "--evil"},
+			{Name: "remove_alias", Pkg: "remove_alias", Lead: true, DebPkg: "postgresql-18-"},
+		},
+		ExtNameMap: map[string]*ext.Extension{},
+		ExtPkgMap:  map[string]*ext.Extension{},
+	}
+	for _, e := range cat.Extensions {
+		cat.ExtNameMap[e.Name] = e
+		cat.ExtPkgMap[e.Pkg] = e
+	}
+	t.Cleanup(withInstallPlanTestEnv(t, config.DistroDEB, "12", cat))
+	for _, name := range []string{"-alias", "evil_alias", "remove_alias"} {
+		if _, err := prepareInstall(18, []string{name}, PackageOptions{}); !errors.Is(err, ErrInvalidPackageName) {
+			t.Fatalf("prepareInstall(%q) = %v, want ErrInvalidPackageName", name, err)
+		}
+		if _, err := BuildInstallPlanWithError(18, []string{name}, ext.PackagePlanOptions{}); !errors.Is(err, ErrInvalidPackageName) {
+			t.Fatalf("BuildInstallPlanWithError(%q) = %v, want ErrInvalidPackageName", name, err)
+		}
 	}
 }

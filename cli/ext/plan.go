@@ -55,6 +55,13 @@ func (o PackagePlanOptions) Command(prefix string, names []string) string {
 // BuildAddPlan constructs a structured execution plan for ext add.
 // It shows what will happen without actually executing the installation.
 func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) *output.Plan {
+	plan, _ := BuildAddPlanWithError(pgVer, names, opts)
+	return plan
+}
+
+// BuildAddPlanWithError constructs an execution plan for ext add and returns
+// an error if the resolved packages violate package-manager operand boundaries.
+func BuildAddPlanWithError(pgVer int, names []string, opts PackagePlanOptions) (*output.Plan, error) {
 	command := opts.Command("pig ext add", names)
 	if Catalog == nil {
 		return &output.Plan{
@@ -63,7 +70,7 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) *output.Pl
 			Affects:  []output.Resource{},
 			Expected: "error: extension catalog not initialized",
 			Risks:    []string{"Extension catalog not loaded, cannot resolve packages"},
-		}
+		}, nil
 	}
 	if len(names) == 0 {
 		return &output.Plan{
@@ -72,7 +79,7 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) *output.Pl
 			Affects:  []output.Resource{},
 			Expected: "error: no extensions specified",
 			Risks:    []string{"No extension names were provided"},
-		}
+		}, nil
 	}
 
 	if pgVer == 0 {
@@ -80,6 +87,15 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) *output.Pl
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, true)
+	if err := validateResolvedOperationPackages(pkgOpInstall, resolution.Packages); err != nil {
+		return &output.Plan{
+			Command:  command,
+			Actions:  []output.Action{},
+			Affects:  []output.Resource{},
+			Expected: fmt.Sprintf("error: %v", err),
+			Risks:    []string{err.Error()},
+		}, err
+	}
 	resolved, notFound := resolution.resolved, resolution.unresolved
 	actions := buildPackageActions(resolution, pkgOpInstall, opts.Yes)
 	affects := buildAddAffects(resolved, pgVer)
@@ -92,7 +108,7 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) *output.Pl
 		Affects:  affects,
 		Expected: expected,
 		Risks:    risks,
-	}
+	}, nil
 }
 
 func buildPackageActions(resolution *PackageResolveResult, operation pkgOp, yes bool) []output.Action {
@@ -237,6 +253,15 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, false)
+	if err := validateResolvedOperationPackages(pkgOpRemove, resolution.Packages); err != nil {
+		return &output.Plan{
+			Command:  opts.Command("pig ext rm", names),
+			Actions:  []output.Action{},
+			Affects:  []output.Resource{},
+			Expected: fmt.Sprintf("error: %v", err),
+			Risks:    []string{err.Error()},
+		}, err
+	}
 	blocked := checkRemovalSafety(pgVer, resolution)
 	replayMajor, replayRisks := removalReplayTarget(pgVer, names, resolution, blocked)
 	opts.Target = MajorProbeOptions{Version: replayMajor}

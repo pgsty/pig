@@ -4,6 +4,7 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
+	"errors"
 	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/utils"
@@ -155,7 +156,10 @@ Description:
 
 		// Plan mode: show plan without executing
 		if extAddPlan {
-			plan := ext.BuildAddPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
+			plan, err := ext.BuildAddPlanWithError(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
+			if err != nil && errors.Is(err, ext.ErrInvalidPackageName) {
+				return handleExtProbeError(err)
+			}
 			return handlePlanOutput(plan)
 		}
 
@@ -205,6 +209,9 @@ the plan does not predict all package-manager dependency removals.`,
 		// Plan mode: show plan without executing
 		if extRmPlan {
 			plan, err := ext.BuildRmPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: extYes})
+			if err != nil && errors.Is(err, ext.ErrInvalidPackageName) {
+				return handleExtProbeError(err)
+			}
 			if outputErr := handlePlanOutput(plan); outputErr != nil {
 				return outputErr
 			}

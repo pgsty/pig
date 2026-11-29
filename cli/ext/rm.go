@@ -14,6 +14,7 @@ import (
 // This function is used for YAML/JSON output modes
 func RmExtensions(pgVer int, names []string, yes bool) *output.Result {
 	prep, result := prepareExtensionPkgOp(preparePkgOpOptions{
+		Operation:             pkgOpRemove,
 		PgVersion:             pgVer,
 		Requested:             names,
 		ParseVersionSpec:      false,

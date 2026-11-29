@@ -34,6 +34,7 @@ func UpgradeExtensions(pgVer int, names []string, yes bool) *output.Result {
 	}
 
 	prep, result := prepareExtensionPkgOp(preparePkgOpOptions{
+		Operation:             pkgOpUpdate,
 		PgVersion:             pgVer,
 		Requested:             names,
 		ParseVersionSpec:      false,

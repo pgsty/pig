@@ -51,6 +51,42 @@ func TestDownloadDEBSkipsVirtualDependencies(t *testing.T) {
 	}
 }
 
+func TestDownloadAndExtOpsRejectInvalidResolvedPackageNames(t *testing.T) {
+	if _, err := DownloadRPM([]string{"--version"}, t.TempDir()); err == nil {
+		t.Fatal("DownloadRPM should reject leading '-' package names")
+	}
+	if _, err := DownloadDEB([]string{"--version"}, t.TempDir()); err == nil {
+		t.Fatal("DownloadDEB should reject leading '-' package names")
+	}
+
+	oldCatalog, oldOS, oldCode := Catalog, config.OSType, config.OSCode
+	t.Cleanup(func() { Catalog, config.OSType, config.OSCode = oldCatalog, oldOS, oldCode })
+	config.OSType, config.OSCode = config.DistroDEB, "d12"
+	Catalog = makeTestCatalog(
+		&Extension{Name: "bad_flag", Pkg: "bad_flag", Lead: true, DebPkg: "--evil"},
+		&Extension{Name: "bad_remove", Pkg: "bad_remove", Lead: true, DebPkg: "postgresql-18-"},
+	)
+
+	if res := AddExtensions(18, []string{"bad_flag"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("AddExtensions(bad_flag) = %+v, want invalid args failure", res)
+	}
+	if res := AddExtensions(18, []string{"bad_remove"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("AddExtensions(bad_remove) = %+v, want invalid args failure", res)
+	}
+	if res := UpgradeExtensions(18, []string{"bad_remove"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("UpgradeExtensions(bad_remove) = %+v, want invalid args failure", res)
+	}
+	if res := RmExtensions(18, []string{"bad_flag"}, true); res.Success || res.Code != 100101 {
+		t.Fatalf("RmExtensions(bad_flag) = %+v, want invalid args failure", res)
+	}
+	if _, err := BuildAddPlanWithError(18, []string{"bad_remove"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildAddPlanWithError should fail on APT trailing '-' package")
+	}
+	if _, err := BuildRmPlan(18, []string{"bad_flag"}, PackagePlanOptions{}); err == nil {
+		t.Fatal("BuildRmPlan should fail on leading '-' package")
+	}
+}
+
 func TestMergeDEBCandidates(t *testing.T) {
 	pkgs := []string{"pkgA", "pkgB", "pkgA"}
 	deps := map[string][]string{

@@ -114,6 +114,10 @@ func TestInstallRejectsOptionLikeOperands(t *testing.T) {
 		{"plan_raw_flag", true, true, []string{"--version"}},
 		{"exec_raw_flag", false, true, []string{"--version"}},
 		{"exec_translated_flag", false, false, []string{"-o=Acquire::http::Proxy=bad"}},
+		{"plan_apt_remove_suffix", true, true, []string{"postgresql-18-"}},
+		{"exec_apt_remove_suffix", false, true, []string{"postgresql-18-"}},
+		{"plan_normal_split_flag", true, false, []string{"nginx --version"}},
+		{"exec_normal_split_flag", false, false, []string{"nginx --version"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			installPlan, installNoTranslation = tc.plan, tc.noTranslation
@@ -126,8 +130,9 @@ func TestInstallRejectsOptionLikeOperands(t *testing.T) {
 				Success bool   `json:"success"`
 				Code    int    `json:"code"`
 				Message string `json:"message"`
+				Detail  string `json:"detail"`
 			}
-			if jerr := json.Unmarshal([]byte(raw), &res); jerr != nil || res.Success || !strings.Contains(res.Message, "invalid package name") {
+			if jerr := json.Unmarshal([]byte(raw), &res); jerr != nil || res.Success || res.Code != 100101 || (!strings.Contains(res.Message, "invalid package name") && !strings.Contains(res.Detail, "invalid package name")) {
 				t.Fatalf("%s output = %q (%v)", tc.name, raw, jerr)
 			}
 		})

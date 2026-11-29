@@ -1,6 +1,7 @@
 package ext
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"pig/internal/config"
@@ -140,7 +141,11 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	durationMs := time.Since(startTime).Milliseconds()
 
 	if downloadErr != nil {
-		result := output.Fail(output.CodeExtensionImportFailed, downloadErr.Error())
+		code := output.CodeExtensionImportFailed
+		if errors.Is(downloadErr, ErrInvalidPackageName) {
+			code = output.CodeExtensionInvalidArgs
+		}
+		result := output.Fail(code, downloadErr.Error())
 		result.Data = &ImportResultData{
 			PgVersion:  pgVer,
 			OSCode:     config.OSCode,
@@ -181,6 +186,9 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 
 // DownloadRPM downloads RPM packages and dependencies with dnf (repotrack on EL7).
 func DownloadRPM(pkgNames []string, workDir string) ([]string, error) {
+	if err := ValidatePackageNames(pkgNames); err != nil {
+		return nil, err
+	}
 	osarch := config.OSArch
 	if rpmArch, ok := config.RPMArch(osarch); ok {
 		osarch = rpmArch + ",noarch"
@@ -203,6 +211,9 @@ func DownloadRPM(pkgNames []string, workDir string) ([]string, error) {
 
 // DownloadDEB downloads DEB packages with apt-get and apt-cache
 func DownloadDEB(pkgNames []string, workDir string) ([]string, error) {
+	if err := ValidatePackageNames(pkgNames); err != nil {
+		return nil, err
+	}
 
 	// Step 1: Get dependencies one by one
 	dependencySet := make(map[string][]string)
@@ -226,6 +237,9 @@ func DownloadDEB(pkgNames []string, workDir string) ([]string, error) {
 	// Merge requested packages + dependencies into a large list and remove duplicates.
 	// NOTE: apt-get download does not include dependencies automatically.
 	candidates := mergeDEBCandidates(pkgNames, dependencySet)
+	if err := ValidatePackageNames(candidates); err != nil {
+		return nil, err
+	}
 	if len(candidates) == 0 {
 		logrus.Infof("no packages to download")
 		return nil, nil

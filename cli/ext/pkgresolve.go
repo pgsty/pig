@@ -1,11 +1,56 @@
 package ext
 
 import (
+	"errors"
 	"fmt"
 	"pig/internal/config"
+	"pig/internal/output"
 	"strconv"
 	"strings"
 )
+
+// ErrInvalidPackageName marks a package operand that could be interpreted as a
+// native package-manager flag or action modifier rather than a package name.
+var ErrInvalidPackageName = errors.New("invalid package name")
+
+type invalidPackageNameError struct {
+	msg string
+}
+
+func (e *invalidPackageNameError) Error() string   { return e.msg }
+func (e *invalidPackageNameError) Unwrap() error   { return ErrInvalidPackageName }
+func (e *invalidPackageNameError) StatusCode() int { return output.CodeExtensionInvalidArgs }
+
+// ValidatePackageNames rejects operands whose trimmed form starts with '-'
+// before they can be parsed as options by apt-get, dnf, yum, repotrack, or query tools.
+func ValidatePackageNames(names []string) error {
+	for _, raw := range names {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "-") {
+			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: package names must not start with '-'", ErrInvalidPackageName, trimmed)}
+		}
+	}
+	return nil
+}
+
+// ValidateInstallPackageNames validates package operands for install/upgrade
+// operations. In addition to rejecting leading '-', when apt is true it rejects
+// trailing '-' because apt-get install interprets <pkg>- as package removal.
+func ValidateInstallPackageNames(names []string, apt bool) error {
+	if err := ValidatePackageNames(names); err != nil {
+		return err
+	}
+	if !apt {
+		return nil
+	}
+	for _, raw := range names {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasSuffix(trimmed, "-") {
+			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: APT install package names must not end with '-' (use ext rm to remove packages)", ErrInvalidPackageName, trimmed)}
+		}
+	}
+	return nil
+}
 
 // resolvedExt holds the extension metadata and unique packages contributed by
 // one resolved request. It is shared by runtime package resolution and plans.
@@ -127,7 +172,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 		if source == packageExplicitAlias || source == packageCategoryAlias {
 			request.alias = name
 		}
-		request.packages = expandRequestPackages(source, pkgPattern, version, pgVer)
+		request.packages = expandRequestPackages(opts.EnableTranslation, pkgPattern, version, pgVer)
 		res.requests = append(res.requests, request)
 
 		switch reason {
@@ -165,8 +210,8 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 	return res
 }
 
-func expandRequestPackages(source packageSource, pkgPattern, version string, pgVer int) []string {
-	if source == packageRaw {
+func expandRequestPackages(enableTranslation bool, pkgPattern, version string, pgVer int) []string {
+	if !enableTranslation {
 		pkg := strings.TrimSpace(pkgPattern)
 		if pkg == "" {
 			return nil

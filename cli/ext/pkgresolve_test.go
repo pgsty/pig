@@ -291,12 +291,31 @@ func TestResolveInstallPackagesRawPreservesOperandBoundaries(t *testing.T) {
 	cleanup := withResolveTestEnv(t, config.DistroDEB, "12", newEmptyTestCatalog())
 	defer cleanup()
 
-	for _, noTranslation := range []bool{false, true} {
-		res := ResolveInstallPackages(18, []string{"two words", "foo$v", "a,b"}, noTranslation)
-		want := []string{"two words", "foo$v", "a,b"}
-		if !reflect.DeepEqual(res.Packages, want) {
-			t.Fatalf("noTranslation=%v packages = %#v, want %#v", noTranslation, res.Packages, want)
-		}
+	rawRes := ResolveInstallPackages(18, []string{"two words", "foo$v", "a,b"}, true)
+	wantRaw := []string{"two words", "foo$v", "a,b"}
+	if !reflect.DeepEqual(rawRes.Packages, wantRaw) {
+		t.Fatalf("noTranslation=true packages = %#v, want %#v", rawRes.Packages, wantRaw)
+	}
+
+	normalRes := ResolveInstallPackages(18, []string{"two words", "foo$v", "a,b"}, false)
+	wantNormal := []string{"two", "words", "foo18", "a", "b"}
+	if !reflect.DeepEqual(normalRes.Packages, wantNormal) {
+		t.Fatalf("noTranslation=false packages = %#v, want %#v", normalRes.Packages, wantNormal)
+	}
+}
+
+func TestValidateInstallPackageNamesRejectsOptionAndAPTRemovalSuffix(t *testing.T) {
+	if err := ValidateInstallPackageNames([]string{"postgresql-18-"}, true); err == nil {
+		t.Fatal("expected APT trailing '-' operand to be rejected")
+	}
+	if err := ValidateInstallPackageNames([]string{"pkg-"}, false); err != nil {
+		t.Fatalf("non-APT trailing '-' should not trigger APT removal guard: %v", err)
+	}
+	if err := ValidateInstallPackageNames([]string{" --opt"}, false); err == nil {
+		t.Fatal("expected leading '-' operand to be rejected")
+	}
+	if err := ValidatePackageNames([]string{"-x"}); err == nil {
+		t.Fatal("expected leading '-' to be rejected by ValidatePackageNames")
 	}
 }
 

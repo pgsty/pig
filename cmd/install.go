@@ -4,8 +4,10 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
+	"errors"
 	"pig/cli/ext"
 	"pig/cli/install"
+	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
 
@@ -71,11 +73,14 @@ Examples:
 				pgVer = probed
 			}
 
-			plan := install.BuildInstallPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
+			plan, err := install.BuildInstallPlanWithError(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
+			if err != nil && errors.Is(err, install.ErrInvalidPackageName) {
+				return handleExtProbeError(err)
+			}
 			return handlePlanOutput(plan)
 		}
 
-		return runLegacyStructured(output.MODULE_EXT, "pig install", args, map[string]interface{}{
+		err := runLegacyStructured(output.MODULE_EXT, "pig install", args, map[string]interface{}{
 			"version":        installPgVer,
 			"path":           installPgConfig,
 			"yes":            installYes,
@@ -95,6 +100,10 @@ Examples:
 			}
 			return nil
 		})
+		if !config.IsStructuredOutput() && errors.Is(err, install.ErrInvalidPackageName) {
+			return handleExtProbeError(err)
+		}
+		return err
 	},
 }
 
