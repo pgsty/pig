@@ -296,6 +296,18 @@ func TestExtensionInfoMatchesBothIndexesByVersion(t *testing.T) {
 	}
 }
 
+func TestExtensionInfoDisambiguatesIdenticalTripleAcrossIndexes(t *testing.T) {
+	lead := &Extension{Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: true, EnDesc: "LEAD_ROW_A", NeedLoad: true}
+	other := &Extension{Name: "fixture", Pkg: "bundle", Version: "1.0", Lead: false, EnDesc: "NONLEAD_ROW_B", NeedLoad: false}
+	withExtResultEnv(t, makeTestCatalog(lead, other), nil, "", "", "", "")
+	for name, want := range map[string]*Extension{lead.Pkg: lead, other.Name: other} {
+		info := GetExtensionInfo([]string{name}).Data.(*ExtensionInfoData)
+		if info.Description != want.EnDesc || info.Text() != want.FormatInfo() {
+			t.Fatalf("lookup %q diverged: json=%q text=\n%s", name, info.Description, info.Text())
+		}
+	}
+}
+
 func TestFormatInfoUsesStandaloneDependencyIndex(t *testing.T) {
 	extension := &Extension{Name: "fixture"}
 	catalog := &ExtensionCatalog{Dependency: map[string][]string{"fixture": {"downstream"}}}

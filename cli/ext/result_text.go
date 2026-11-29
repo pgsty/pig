@@ -8,6 +8,7 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -134,15 +135,8 @@ func (d *ExtensionInfoData) Text() string {
 	}
 	// The full table belongs to a catalog entry. A package alias can select
 	// a different row from the name index, even within the same package.
-	if Catalog != nil {
-		for _, entry := range []*Extension{Catalog.ExtNameMap[d.Name], Catalog.ExtPkgMap[d.Pkg]} {
-			if entry == nil || entry.Name != d.Name {
-				continue
-			}
-			if (d.Pkg == "" || entry.Pkg == d.Pkg) && (d.Version == "" || entry.Version == d.Version) {
-				return entry.FormatInfo()
-			}
-		}
+	if entry := d.matchingCatalogEntry(); entry != nil {
+		return entry.FormatInfo()
 	}
 	// Fallback: build a simplified text representation from DTO data
 	var sb strings.Builder
@@ -163,6 +157,58 @@ func (d *ExtensionInfoData) Text() string {
 		}
 	}
 	return sb.String()
+}
+
+func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
+	if Catalog == nil {
+		return nil
+	}
+	var matches []*Extension
+	for _, entry := range []*Extension{Catalog.ExtNameMap[d.Name], Catalog.ExtPkgMap[d.Pkg]} {
+		if entry == nil || entry.Name != d.Name || slices.Contains(matches, entry) {
+			continue
+		}
+		if (d.Pkg == "" || entry.Pkg == d.Pkg) && (d.Version == "" || entry.Version == d.Version) {
+			matches = append(matches, entry)
+		}
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	best, bestScore := matches[0], -1
+	for _, entry := range matches {
+		if score := d.catalogEntryScore(entry); score > bestScore {
+			best, bestScore = entry, score
+		}
+	}
+	return best
+}
+
+func (d *ExtensionInfoData) catalogEntryScore(entry *Extension) int {
+	score := 0
+	if d.Description != "" && entry.EnDesc == d.Description {
+		score += 4
+	}
+	if d.Category != "" && entry.Category == d.Category {
+		score++
+	}
+	if d.License != "" && entry.License == d.License {
+		score++
+	}
+	if d.Language != "" && entry.Lang == d.Language {
+		score++
+	}
+	if d.URL != "" && entry.URL == d.URL {
+		score++
+	}
+	if d.Properties != nil && entry.NeedLoad == d.Properties.NeedLoad &&
+		entry.NeedDDL == d.Properties.NeedDDL && entry.HasBin == d.Properties.HasBin && entry.HasLib == d.Properties.HasLib {
+		score += 2
+	}
+	return score
 }
 
 // Text returns a human-readable extension status summary.
