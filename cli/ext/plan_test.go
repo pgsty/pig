@@ -858,3 +858,47 @@ func TestAddPlanPreloadServicesFollowPackageMajors(t *testing.T) {
 		t.Fatalf("preload services = %v", services)
 	}
 }
+
+func TestBuildRmPlanOpenHaloReplayPinning(t *testing.T) {
+	cleanup := setupPlanParityCatalog()
+	defer cleanup()
+	only19 := &Extension{
+		Name:   "only19",
+		Pkg:    "only19",
+		Lead:   true,
+		RpmPkg: "only19_$v",
+		RpmPg:  []string{"19"},
+		DebPkg: "postgresql-$v-only19",
+		DebPg:  []string{"19"},
+	}
+	Catalog.Extensions = append(Catalog.Extensions, only19)
+	Catalog.ExtNameMap[only19.Name] = only19
+	Catalog.ExtPkgMap[only19.Pkg] = only19
+
+	for _, tc := range []struct {
+		name         string
+		args         []string
+		wantCommand  string
+		wantSeparate bool
+	}{
+		{"openhalo_and_pg19_server", []string{"openhalo-19", "pg19-server"}, "pig ext rm -v 19 openhalo-19 pg19-server", false},
+		{"openhalo_and_pg18_server", []string{"openhalo-19", "pg18-server"}, "pig ext rm -v 19 openhalo-19 pg18-server", false},
+		{"openhalo_and_missing", []string{"openhalo-19", "missing_ext"}, "pig ext rm -v 19 openhalo-19 missing_ext", false},
+		{"openhalo_and_pg18_ext", []string{"openhalo-19", "alpha"}, "pig ext rm -v 18 openhalo-19 alpha", true},
+		{"openhalo_and_pg19_only_ext", []string{"openhalo-19", "only19"}, "pig ext rm -v 18 openhalo-19 only19", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rm, err := BuildRmPlan(18, tc.args, PackagePlanOptions{})
+			if err != nil {
+				t.Fatalf("BuildRmPlan(%v) error = %v", tc.args, err)
+			}
+			if rm.Command != tc.wantCommand {
+				t.Fatalf("Command = %q, want %q", rm.Command, tc.wantCommand)
+			}
+			gotSeparate := strings.Contains(strings.Join(rm.Risks, " "), "separately")
+			if gotSeparate != tc.wantSeparate {
+				t.Fatalf("separately risk = %v (risks=%v), want %v", gotSeparate, rm.Risks, tc.wantSeparate)
+			}
+		})
+	}
+}

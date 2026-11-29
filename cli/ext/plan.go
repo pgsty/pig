@@ -216,23 +216,10 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	if pgVer == 0 {
 		pgVer = pgver.DefaultMajor
 	}
-	// Freeze a destructive replay to a major even if pg_config later moves.
-	fixed := 0
-	for _, name := range names {
-		base, _, _ := strings.Cut(name, "=")
-		if kernel, _ := OpenHaloTarget(base); kernel != "" {
-			fixed++
-		}
-	}
-	replayMajor := pgVer
-	if fixed > 0 && fixed == len(names) {
-		replayMajor = openHaloMajor
-	}
-	opts.Target = MajorProbeOptions{Version: replayMajor}
-	command := opts.Command("pig ext rm", names)
+	opts.Target = MajorProbeOptions{Version: pgVer}
 	if Catalog == nil {
 		return &output.Plan{
-			Command:  command,
+			Command:  opts.Command("pig ext rm", names),
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "error: extension catalog not initialized",
@@ -241,7 +228,7 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	}
 	if len(names) == 0 {
 		return &output.Plan{
-			Command:  command,
+			Command:  opts.Command("pig ext rm", names),
 			Actions:  []output.Action{},
 			Affects:  []output.Resource{},
 			Expected: "error: no extensions specified",
@@ -250,11 +237,11 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	}
 
 	resolution := ResolveExtensionPackages(pgVer, names, false)
-	var replayRisks []string
-	if fixed > 0 && fixed < len(names) && pgVer != openHaloMajor {
-		replayRisks = []string{fmt.Sprintf("The pinned replay selects PostgreSQL %d, but OpenHalo requires %d. Preview the two major versions separately before removal.", pgVer, openHaloMajor)}
-	}
-	if blocked := checkRemovalSafety(pgVer, resolution); len(blocked) > 0 {
+	blocked := checkRemovalSafety(pgVer, resolution)
+	replayMajor, replayRisks := removalReplayTarget(pgVer, names, resolution, blocked)
+	opts.Target = MajorProbeOptions{Version: replayMajor}
+	command := opts.Command("pig ext rm", names)
+	if len(blocked) > 0 {
 		message := removalSafetyMessage(blocked)
 		checks := make([]output.Check, 0, len(blocked))
 		for _, failure := range blocked {
@@ -275,6 +262,51 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	addRemovalPackageDetails(plan, pgVer, resolution)
 	plan.Risks = append(plan.Risks, replayRisks...)
 	return plan, nil
+}
+
+// removalReplayTarget pins a destructive replay to a fixed major even if
+// pg_config later moves. When an implicit request includes OpenHalo and
+// resolves identically under PG 19 (for example openhalo-19 with pg19-server,
+// pg18-server, or an unknown name), pin -v 19 so the saved command replays
+// cleanly instead of failing validation or emitting a false cross-major risk.
+func removalReplayTarget(pgVer int, names []string, resolution *PackageResolveResult, blocked []*FailedExtItem) (int, []string) {
+	if pgVer == openHaloMajor || !hasOpenHaloOperand(names) {
+		return pgVer, nil
+	}
+	alt := ResolveExtensionPackages(openHaloMajor, names, false)
+	altBlocked := checkRemovalSafety(openHaloMajor, alt)
+	if sameRemovalOutcome(resolution, blocked, alt, altBlocked) {
+		return openHaloMajor, nil
+	}
+	return pgVer, []string{fmt.Sprintf(
+		"The pinned replay selects PostgreSQL %d, but OpenHalo requires %d. Preview the two major versions separately before removal.",
+		pgVer, openHaloMajor,
+	)}
+}
+
+func hasOpenHaloOperand(names []string) bool {
+	for _, name := range names {
+		base, _, _ := strings.Cut(name, "=")
+		if kernel, _ := OpenHaloTarget(base); kernel != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func sameRemovalOutcome(a *PackageResolveResult, aBlocked []*FailedExtItem, b *PackageResolveResult, bBlocked []*FailedExtItem) bool {
+	if !slices.Equal(a.Packages, b.Packages) || !slices.Equal(a.NotFound, b.NotFound) || !slices.Equal(a.NoPackage, b.NoPackage) {
+		return false
+	}
+	if len(aBlocked) != len(bBlocked) {
+		return false
+	}
+	for i := range aBlocked {
+		if aBlocked[i].Name != bBlocked[i].Name || aBlocked[i].Package != bBlocked[i].Package || aBlocked[i].Code != bBlocked[i].Code {
+			return false
+		}
+	}
+	return true
 }
 
 // Describe catalog contents, not installed database objects. A PL or PostGIS
