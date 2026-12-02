@@ -1119,3 +1119,22 @@ func TestFlagsFromSummarySafe(t *testing.T) {
 		t.Error("flagsFromSummary with nil catalog should return empty string")
 	}
 }
+
+func TestExtensionInfoMutatedLiveSnapshotDoesNotFallBackToOriginalRow(t *testing.T) {
+	cat := loadEmbeddedCatalogForTest(t)
+	withExtResultEnv(t, cat, nil, config.DistroEL, "el9", "amd64", "")
+
+	res := GetExtensionInfo([]string{"postgis"})
+	if res == nil || !res.Success {
+		t.Fatalf("GetExtensionInfo(postgis) = %+v", res)
+	}
+	info, ok := res.Data.(*ExtensionInfoData)
+	if !ok {
+		t.Fatalf("unexpected data type: %T", res.Data)
+	}
+	info.Description = "CUSTOM_MUTATED_DESCRIPTION"
+	got := info.Text()
+	if !strings.Contains(got, "CUSTOM_MUTATED_DESCRIPTION") {
+		t.Fatalf("mutated live ExtensionInfoData.Text() dropped custom description:\n%s", got)
+	}
+}

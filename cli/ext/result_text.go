@@ -163,8 +163,11 @@ func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
 	if Catalog == nil {
 		return nil
 	}
-	if d.catalogRow != nil && catalogContainsRow(Catalog, d.catalogRow) && d.matchesCatalogSnapshot(d.catalogRow) {
-		return d.catalogRow
+	if d.catalogRow != nil && catalogContainsRow(Catalog, d.catalogRow) {
+		if d.matchesCatalogSnapshot(d.catalogRow) {
+			return d.catalogRow
+		}
+		return nil
 	}
 	if d.lookupKey != "" {
 		var reloaded *Extension
