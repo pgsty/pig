@@ -225,6 +225,8 @@ func extractOverlayEntry(header *tar.Header, target, dstAbs string, reader *tar.
 		if err := os.Symlink(header.Linkname, target); err != nil {
 			return fmt.Errorf("failed to create symlink: %w", err)
 		}
+	default:
+		return fmt.Errorf("unsupported archive entry type %q: %s", header.Typeflag, header.Name)
 	}
 	return nil
 }

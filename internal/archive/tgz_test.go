@@ -332,3 +332,20 @@ func TestExtractTarGzOverlayStripsRootAndSkipsProtected(t *testing.T) {
 		t.Fatalf("skipped pigsty.yml should not exist, err=%v", err)
 	}
 }
+
+func TestExtractTarGzOverlayGuards(t *testing.T) {
+	t.Run("hardlink rejected", func(t *testing.T) {
+		pkg := makeTarGzEntries(t,
+			tarGzEntry{header: &tar.Header{Name: "pigsty/a.txt", Mode: 0o644, Size: 2, Typeflag: tar.TypeReg}, body: []byte("ok")},
+			tarGzEntry{header: &tar.Header{Name: "pigsty/b.txt", Linkname: "pigsty/a.txt", Typeflag: tar.TypeLink}},
+		)
+		f, err := os.Open(pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := ExtractTarGzOverlay(f, t.TempDir(), nil); err == nil {
+			t.Fatal("expected error for hardlink in overlay archive")
+		}
+	})
+}
