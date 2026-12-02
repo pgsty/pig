@@ -220,3 +220,25 @@ func TestSudoCommandInDirNonInteractive(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveImportPackagesPrefersExplicitAliasOverExtPkgMap(t *testing.T) {
+	oldOS, oldCode, oldArch, oldCatalog := config.OSType, config.OSCode, config.OSArch, Catalog
+	t.Cleanup(func() {
+		config.OSType, config.OSCode, config.OSArch, Catalog = oldOS, oldCode, oldArch, oldCatalog
+	})
+	config.OSType, config.OSCode, config.OSArch = config.DistroEL, "el9", "amd64"
+	cat := &ExtensionCatalog{
+		ExtNameMap: map[string]*Extension{},
+		ExtPkgMap:  map[string]*Extension{},
+	}
+	ivory := &Extension{Name: "ivorysql_ora", Pkg: "ivorysql", RpmPkg: "ivorysql-$v", DebPkg: "ivorysql-$v"}
+	cat.ExtNameMap[ivory.Name] = ivory
+	cat.ExtPkgMap[ivory.Pkg] = ivory
+	Catalog = cat
+
+	aliases := newPackageAliases(cat)
+	pkgs, failed, emptyBad := resolveImportPackages(aliases, 18, []string{"ivorysql"})
+	if emptyBad != "" || len(failed) != 0 || len(pkgs) != 2 || pkgs[0] != "ivorysql-18" || pkgs[1] != "ivorysql-18-contrib" {
+		t.Fatalf("resolveImportPackages(ivorysql) = (%v, %v, %q), want [ivorysql-18 ivorysql-18-contrib]", pkgs, failed, emptyBad)
+	}
+}

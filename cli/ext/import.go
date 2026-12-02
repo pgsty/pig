@@ -109,24 +109,23 @@ func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (p
 		}
 		ext, ok := aliases.catalog.ExtNameMap[name]
 		if !ok {
+			if pgPkg, source := aliases.lookup(pgVer, name); source != packageRaw {
+				if pgPkg == "" {
+					failed = append(failed, name)
+					continue
+				}
+				expanded := ProcessPkgName(pgPkg, pgVer)
+				if len(expanded) == 0 {
+					return nil, nil, name
+				}
+				pkgNames = append(pkgNames, expanded...)
+				continue
+			}
 			ext, ok = aliases.catalog.ExtPkgMap[name]
 		}
 		if !ok {
-			pgPkg, source := aliases.lookup(pgVer, name)
-			if source == packageRaw {
-				logrus.Debugf("cannot find '%s' in extension name or alias", name)
-				failed = append(failed, name)
-				continue
-			}
-			if pgPkg == "" {
-				failed = append(failed, name)
-				continue
-			}
-			expanded := ProcessPkgName(pgPkg, pgVer)
-			if len(expanded) == 0 {
-				return nil, nil, name
-			}
-			pkgNames = append(pkgNames, expanded...)
+			logrus.Debugf("cannot find '%s' in extension name or alias", name)
+			failed = append(failed, name)
 			continue
 		}
 		pkgName := ext.PackageName(pgVer)
