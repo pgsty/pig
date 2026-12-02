@@ -275,3 +275,18 @@ func TestSlowDiagnosticsDoNotChangeNetworkSelection(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeNetworkChinaMirrorDetailsReflectEffectiveSelection(t *testing.T) {
+	client := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+	var details bytes.Buffer
+	n := probeNetwork(t.Context(), client, ProbeOptions{ChinaMirror: true, Details: &details})
+	if n.Source != ViaCC || n.Region != "china" {
+		t.Fatalf("network = %+v, want pigsty.cc / china", n)
+	}
+	got := details.String()
+	if !strings.Contains(got, "Pigsty Repo       :  pigsty.cc") || !strings.Contains(got, "Inferred Region   :  china") {
+		t.Fatalf("ChinaMirror details did not reflect effective override:\n%s", got)
+	}
+}

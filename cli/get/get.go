@@ -133,6 +133,12 @@ collect:
 	if network.InternetAccess && !seen[googleProbe].ok {
 		network.Region = "china"
 	}
+	if opts.ChinaMirror {
+		network.Source, network.Region = ViaCC, "china"
+		for i, v := range network.Versions {
+			network.Versions[i].DownloadURL = releaseURL(config.RepoPigstyCC, v.Version)
+		}
+	}
 	if opts.Details != nil {
 		for _, tag := range []string{googleProbe, ViaIO, ViaCC} {
 			if detail := seen[tag].detail; detail != "" {
@@ -143,12 +149,6 @@ collect:
 		fmt.Fprintln(opts.Details, "Pigsty Repo       : ", network.Source)
 		fmt.Fprintln(opts.Details, "Inferred Region   : ", network.Region)
 		fmt.Fprintln(opts.Details, "Latest Pigsty Ver : ", network.latestVersion())
-	}
-	if opts.ChinaMirror {
-		network.Source, network.Region = ViaCC, "china"
-		for i, v := range network.Versions {
-			network.Versions[i].DownloadURL = releaseURL(config.RepoPigstyCC, v.Version)
-		}
 	}
 	return network
 }
