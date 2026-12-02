@@ -331,3 +331,28 @@ func TestResult_String(t *testing.T) {
 		})
 	}
 }
+
+type testCodedError int
+
+func (e testCodedError) Error() string   { return "coded" }
+func (e testCodedError) StatusCode() int { return int(e) }
+
+func TestStatusCodeOfAndWithNextActions(t *testing.T) {
+	if got := StatusCodeOf(nil, 999); got != 0 {
+		t.Fatalf("StatusCodeOf(nil) = %d, want 0", got)
+	}
+	if got := StatusCodeOf(testCodedError(100101), 999); got != 100101 {
+		t.Fatalf("StatusCodeOf(coded) = %d, want 100101", got)
+	}
+	if got := StatusCodeOf(testCodedError(0), 999); got != 999 {
+		t.Fatalf("StatusCodeOf(zero) = %d, want 999", got)
+	}
+	var nilRes *Result
+	if nilRes.WithNextActions(NextAction{Command: "pig status"}) != nil {
+		t.Fatal("nil.WithNextActions should return nil")
+	}
+	res := OK("ok", nil).WithNextActions(NextAction{Command: "pig status", Reason: "verify"})
+	if len(res.NextActions) != 1 || res.NextActions[0].Command != "pig status" {
+		t.Fatalf("NextActions = %+v", res.NextActions)
+	}
+}
