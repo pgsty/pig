@@ -61,6 +61,9 @@ func parsePgVersions(pgVersions string) ([]int, error) {
 			seen[ver] = true
 		}
 	}
+	if len(versions) == 0 {
+		return nil, fmt.Errorf("invalid PG version: %s", pgVersions)
+	}
 	return versions, nil
 }
 

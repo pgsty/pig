@@ -33,6 +33,8 @@ func TestParsePGVersions(t *testing.T) {
 
 		// Invalid inputs
 		{"Invalid number", "abc", nil, true},
+		{"Comma only", ",", nil, true},
+		{"Spaces and commas", " , ", nil, true},
 		{"Mixed valid and invalid", "15,abc,16", nil, true},
 		{"Version too low", "9", nil, true},
 		{"Retired PG14 not supported for build", "14", nil, true},
