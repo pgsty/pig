@@ -436,6 +436,20 @@ func TestRunPsqlQueryIncludesCapturedOutputOnFailure(t *testing.T) {
 	}
 }
 
+func TestBuildCloneConfirmationCommandFlagLikeName(t *testing.T) {
+	opts := &CloneOptions{SourceDB: "-src", DestDB: "dst", Port: 5432, DbSU: "postgres"}
+	gotYes := BuildCloneConfirmationCommand(opts, true, false)
+	wantYes := "pig pg clone --port 5432 --dbsu postgres --yes -- -src dst"
+	if gotYes != wantYes {
+		t.Fatalf("BuildCloneConfirmationCommand(yes) = %q, want %q", gotYes, wantYes)
+	}
+	gotPlan := BuildCloneConfirmationCommand(opts, false, true)
+	wantPlan := "pig pg clone --port 5432 --dbsu postgres --plan -- -src dst"
+	if gotPlan != wantPlan {
+		t.Fatalf("BuildCloneConfirmationCommand(plan) = %q, want %q", gotPlan, wantPlan)
+	}
+}
+
 func containsCloneAction(actions []output.Action, text string) bool {
 	for _, action := range actions {
 		if strings.Contains(action.Description, text) {

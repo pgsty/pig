@@ -344,13 +344,9 @@ func BuildCloneConfirmationCommand(opts *CloneOptions, includeYes bool, includeP
 		return strings.Join(args, " ")
 	}
 	n := *opts
-	n.Yes = false
+	n.Yes = includeYes
 	n.Plan = includePlan
-	command := BuildCloneCommand(&n)
-	if includeYes {
-		command += " --yes"
-	}
-	return command
+	return BuildCloneCommand(&n)
 }
 
 func BuildDatabaseCloneSQL(opts *CloneOptions) string {
