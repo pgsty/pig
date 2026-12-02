@@ -151,6 +151,18 @@ func TestBuildSetPlanRedactsDCSURLCredentials(t *testing.T) {
 			want:   "<redacted>",
 		},
 		{
+			name:   "numeric_password_prefix_before_unescaped_hash_fails_closed",
+			dcsURL: "https://etcduser:2026#SYNTHETIC_HASH@10.0.0.1:2379",
+			secret: "etcduser:2026",
+			want:   "<redacted>",
+		},
+		{
+			name:   "numeric_password_prefix_before_unescaped_query_fails_closed",
+			dcsURL: "https://etcduser:2026?SYNTHETIC_QUERY@10.0.0.1:2379",
+			secret: "etcduser:2026",
+			want:   "<redacted>",
+		},
+		{
 			name:   "hierarchical_out_of_range_port_fails_closed",
 			dcsURL: "http://127.0.0.1:99999",
 			secret: "99999",

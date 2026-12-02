@@ -233,7 +233,7 @@ func redactHierarchicalURL(trimmed string) (string, bool) {
 	if !isSafeHost(u.Hostname()) || (u.Port() != "" && !isASCIIPort(u.Port())) {
 		return "<redacted>", true
 	}
-	if strings.Contains(u.Path, "@") || strings.Contains(u.EscapedPath(), "@") {
+	if strings.Contains(u.Path, "@") || strings.Contains(u.EscapedPath(), "@") || (u.User == nil && strings.Contains(trimmed, "@")) {
 		return "<redacted>", true
 	}
 	changed := false
