@@ -6,10 +6,23 @@ import (
 	"pig/internal/output"
 	"pig/internal/pgver"
 	"pig/internal/utils"
+	"strings"
 	"time"
 
 	"github.com/sirupsen/logrus"
 )
+
+// ValidateUpdateOperands rejects unsupported version specifiers (name=version)
+// before probing or resolution so update never diverges from OpenHalo target checks.
+func ValidateUpdateOperands(names []string) error {
+	for _, raw := range names {
+		trimmed := strings.TrimSpace(raw)
+		if strings.Contains(trimmed, "=") {
+			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: extension update does not support '=version' specifiers", ErrInvalidPackageName, trimmed)}
+		}
+	}
+	return nil
+}
 
 // UpgradeExtensions updates extensions and returns a structured Result
 // This function is used for YAML/JSON output modes
@@ -31,6 +44,9 @@ func UpgradeExtensions(pgVer int, names []string, yes bool) *output.Result {
 			AutoConfirm: yes,
 		}
 		return output.OK("no extensions specified, nothing to update", data)
+	}
+	if err := ValidateUpdateOperands(names); err != nil {
+		return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
 	}
 
 	prep, result := prepareExtensionPkgOp(preparePkgOpOptions{

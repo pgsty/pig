@@ -1138,3 +1138,13 @@ func TestExtensionInfoMutatedLiveSnapshotDoesNotFallBackToOriginalRow(t *testing
 		t.Fatalf("mutated live ExtensionInfoData.Text() dropped custom description:\n%s", got)
 	}
 }
+
+func TestUpgradeExtensionsRejectsVersionSpecifier(t *testing.T) {
+	cat := loadEmbeddedCatalogForTest(t)
+	withExtResultEnv(t, cat, nil, config.DistroEL, "el9", "amd64", "")
+
+	res := UpgradeExtensions(19, []string{"openhalo=1.0"}, true)
+	if res == nil || res.Success || res.Code != output.CodeExtensionInvalidArgs {
+		t.Fatalf("UpgradeExtensions(openhalo=1.0) = %+v, want CodeExtensionInvalidArgs", res)
+	}
+}

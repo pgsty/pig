@@ -250,6 +250,10 @@ Description:
 			return handleAuxResult(result)
 		}
 
+		if err := ext.ValidateUpdateOperands(args); err != nil {
+			return handleExtProbeError(err)
+		}
+
 		pgVer, err := extUpdateProbeVersionExec(extTarget(), args)
 		if err != nil {
 			return handleExtProbeError(err)
