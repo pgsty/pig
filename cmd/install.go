@@ -61,18 +61,17 @@ Examples:
 		if err := ext.ReloadCatalog(); err != nil {
 			return err
 		}
-		target := ext.MajorProbeOptions{Version: installPgVer, PGConfig: installPgConfig, DefaultVersion: pgver.DefaultMajor}
+		target := ext.MajorProbeOptions{Version: installPgVer, PGConfig: installPgConfig, DefaultVersion: pgver.DefaultMajor, CodedErrors: true}
+		var pgVer int
+		if !installNoTranslation {
+			probed, err := target.ProbePackageVersion(args)
+			if err != nil {
+				return handleExtProbeError(err)
+			}
+			pgVer = probed
+		}
 		// Plan mode: show plan without executing install.
 		if installPlan {
-			var pgVer int
-			if !installNoTranslation {
-				probed, err := target.ProbePackageVersion(args)
-				if err != nil {
-					return handleExtProbeError(err)
-				}
-				pgVer = probed
-			}
-
 			plan, err := install.BuildInstallPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
 			if err != nil && errors.Is(err, install.ErrInvalidPackageName) {
 				return handleExtProbeError(err)
@@ -86,14 +85,6 @@ Examples:
 			"yes":            installYes,
 			"no_translation": installNoTranslation,
 		}, func() error {
-			var pgVer int
-			if !installNoTranslation {
-				probed, err := target.ProbePackageVersion(args)
-				if err != nil {
-					return err
-				}
-				pgVer = probed
-			}
 			if err := install.InstallPackages(pgVer, args, installYes, installNoTranslation); err != nil {
 				logrus.Errorf("failed to install packages: %v", err)
 				return err

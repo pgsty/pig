@@ -138,3 +138,40 @@ func TestInstallRejectsOptionLikeOperands(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallExecutionOpenHaloAndProbeErrorsExitCode2(t *testing.T) {
+	oldPlan, oldRaw, oldVersion, oldPath := installPlan, installNoTranslation, installPgVer, installPgConfig
+	oldOS, oldCode, oldFormat, oldDir, oldCatalog := config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog
+	t.Cleanup(func() {
+		installPlan, installNoTranslation, installPgVer, installPgConfig = oldPlan, oldRaw, oldVersion, oldPath
+		config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog = oldOS, oldCode, oldFormat, oldDir, oldCatalog
+	})
+	config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir = config.DistroEL, "el9", config.OUTPUT_JSON, t.TempDir()
+	installPlan, installNoTranslation = false, false
+
+	for _, tc := range []struct {
+		name, pgConfig, want string
+		major                int
+		args                 []string
+	}{
+		{"openhalo_wrong_pg", "", "requires PostgreSQL 19", 18, []string{"openhalo"}},
+		{"both_version_and_path", "/tmp/pg_config", "specify only one", 18, []string{"vector"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installPgVer, installPgConfig = tc.major, tc.pgConfig
+			var err error
+			raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, tc.args) })
+			if err == nil {
+				t.Fatalf("%s unexpectedly succeeded: %s", tc.name, raw)
+			}
+			var res struct {
+				Success bool   `json:"success"`
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			if jerr := json.Unmarshal([]byte(raw), &res); jerr != nil || res.Success || res.Code != 100101 || !strings.Contains(res.Message, tc.want) {
+				t.Fatalf("%s output = %q (%v)", tc.name, raw, jerr)
+			}
+		})
+	}
+}
