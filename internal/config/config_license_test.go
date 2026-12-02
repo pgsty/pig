@@ -100,3 +100,39 @@ func TestConfigWithLicensePreservesExistingDocuments(t *testing.T) {
 		}
 	}
 }
+
+func TestInitConfigWithOptionsResetsViperBetweenHomes(t *testing.T) {
+	oldHome, oldDir, oldFile := HomeDir, ConfigDir, ConfigFile
+	oldPigstyHome, oldPigstyConfig, oldSource := PigstyHome, PigstyConfig, PigstyInventorySource
+	t.Cleanup(func() {
+		HomeDir, ConfigDir, ConfigFile = oldHome, oldDir, oldFile
+		PigstyHome, PigstyConfig, PigstyInventorySource = oldPigstyHome, oldPigstyConfig, oldSource
+		viper.Reset()
+	})
+	home1 := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home1, ".pig"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home1, ".pig", "config.yml"), []byte("license: home1-secret\nhome: "+filepath.Join(home1, "custom-pigsty")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home1)
+	if err := InitConfigWithOptions("", "", InitOptions{CreateConfig: false, SkipEnvironment: true}); err != nil {
+		t.Fatal(err)
+	}
+	if GetLicense() != "home1-secret" {
+		t.Fatalf("home1 license = %q, want home1-secret", GetLicense())
+	}
+
+	home2 := t.TempDir()
+	t.Setenv("HOME", home2)
+	if err := InitConfigWithOptions("", "", InitOptions{CreateConfig: false, SkipEnvironment: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetLicense(); got != "" {
+		t.Fatalf("home2 leaked license = %q", got)
+	}
+	if got := PigstyHome; strings.HasPrefix(got, home1) {
+		t.Fatalf("home2 leaked PigstyHome = %q", got)
+	}
+}

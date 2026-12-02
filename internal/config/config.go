@@ -219,6 +219,9 @@ func InitConfigWithOptions(inventory, pigstyHome string, options InitOptions) er
 		}
 	}
 
+	// reset process-global viper so consecutive in-process initializations never leak prior keys
+	viper.Reset()
+
 	// set config defaults
 	viper.SetConfigType("yml")
 	viper.SetDefault("license", "")
