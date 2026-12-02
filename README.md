@@ -67,7 +67,7 @@ curl -fsSL https://repo.pigsty.cc/pig | bash   # mainland china mirror
 
 Or just download and extract the binary, or use the `apt/dnf` package manager:
 
-For Ubuntu 22.04 / 24.04 & Debian 12 / 13 or any compatible platforms:
+For Ubuntu 22.04 / 24.04 / 26.04 & Debian 12 / 13 or any compatible platforms:
 
 ```bash
 sudo tee /etc/apt/sources.list.d/pigsty.list > /dev/null <<EOF
@@ -448,7 +448,7 @@ $ pig ext info pg_duckdb
 │ Language     │ C++                                                                           │
 │ Website      │ https://github.com/duckdb/pg_duckdb                                           │
 │ Details      │ https://pigsty.io/ext/e/pg_duckdb                                             │
-│ Source       │ pg_duckdb-1.1.1.tar.gz                                                        │
+│ Source       │ pg_duckdb-1.2.2.tar.gz curl-8.23.0.tar.gz                                     │
 ├──────────────┴───────────────────────────────────────────────────────────────────────────────┤
 │ Properties                                                                                   │
 ├──────────────┬────────────┬─────────────┬───────────┬────────────┬─────────────┬─────────────┤
@@ -465,23 +465,23 @@ $ pig ext info pg_duckdb
 │ EXT Summary                                                                                  │
 ├──────────────┬───────────────────────────────────────────────────────────────────────────────┤
 │ Repository   │ PIGSTY                                                                        │
-│ Version      │ 1.1.1                                                                         │
-│ PG Version   │ 18, 17, 16, 15, 14                                                            │
-│ Schemas      │ public                                                                        │
+│ Version      │ 1.2.2                                                                         │
+│ PG Version   │ 19, 18, 17, 16, 15                                                            │
+│ Schemas      │ duckdb                                                                        │
 ├──────────────┴───────────────────────────────────────────────────────────────────────────────┤
 │ RPM Package                                                                                  │
 ├──────────────┬───────────────────────────────────────────────────────────────────────────────┤
 │ Package      │ pg_duckdb_$v                                                                  │
 │ Repository   │ PIGSTY                                                                        │
-│ Version      │ 1.1.1                                                                         │
-│ PG Version   │ 18, 17, 16, 15, 14                                                            │
+│ Version      │ 1.2.2                                                                         │
+│ PG Version   │ 19, 18, 17, 16, 15                                                            │
 ├──────────────┴───────────────────────────────────────────────────────────────────────────────┤
 │ DEB Package                                                                                  │
 ├──────────────┬───────────────────────────────────────────────────────────────────────────────┤
 │ Package      │ postgresql-$v-pg-duckdb                                                       │
 │ Repository   │ PIGSTY                                                                        │
-│ Version      │ 1.1.1                                                                         │
-│ PG Version   │ 18, 17, 16, 15, 14                                                            │
+│ Version      │ 1.2.2                                                                         │
+│ PG Version   │ 19, 18, 17, 16, 15                                                            │
 ├──────────────┴───────────────────────────────────────────────────────────────────────────────┤
 │ Operation                                                                                    │
 ├──────────────┬───────────────────────────────────────────────────────────────────────────────┤
@@ -490,11 +490,11 @@ $ pig ext info pg_duckdb
 │ CREATE       │ CREATE EXTENSION pg_duckdb;                                                   │
 │ BUILD        │ pig build pkg pg_duckdb;  # build rpm / deb                                   │
 ├──────────────┴───────────────────────────────────────────────────────────────────────────────┤
-│ Comment: conflict with duckdb_fdw                                                            │
+│ Comment: Embeds DuckDB 2.0.1. Preload required. Conflicts with duckdb_fdw.                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 # Print in JSON format
 $ pig ext info pg_duckdb -o json
-{"api":1,"success":true,"code":0,"message":"Extension: pg_duckdb","data":{"name":"pg_duckdb","pkg":"pg_duckdb","lead_ext":"pg_duckdb","category":"OLAP","license":"MIT","language":"C++","version":"1.1.1","url":"https://github.com/duckdb/pg_duckdb","source":"pg_duckdb-1.1.1.tar.gz","description":"DuckDB Embedded in Postgres","zh_desc":"在PostgreSQL中的嵌入式DuckDB扩展","properties":{"has_bin":false,"has_lib":true,"need_load":true,"need_ddl":true,"relocatable":"f","trusted":"f"},"required_by":["pg_mooncake"],"see_also":["pg_mooncake","pg_ducklake","duckdb_fdw","pg_parquet","pg_lake","pg_clickhouse","aws_s3","file_fdw","pg_bulkload","columnar"],"pg_ver":["18","17","16","15","14"],"schemas":["public"],"rpm_package":{"package":"pg_duckdb_$v","repository":"PIGSTY","version":"1.1.1","pg_ver":["18","17","16","15","14"]},"deb_package":{"package":"postgresql-$v-pg-duckdb","repository":"PIGSTY","version":"1.1.1","pg_ver":["18","17","16","15","14"]},"operations":{"install":"pig ext add pg_duckdb","config":"shared_preload_libraries = 'pg_duckdb'","create":"CREATE EXTENSION pg_duckdb;","build":"pig build pkg pg_duckdb;  # build rpm / deb"},"comment":"conflict with duckdb_fdw"}}
+{"api":1,"success":true,"code":0,"message":"Extension: pg_duckdb","data":{"name":"pg_duckdb","pkg":"pg_duckdb","lead_ext":"pg_duckdb","category":"OLAP","license":"MIT","language":"C++","version":"1.2.2","url":"https://github.com/duckdb/pg_duckdb","source":"pg_duckdb-1.2.2.tar.gz curl-8.23.0.tar.gz","description":"DuckDB Embedded in Postgres","zh_desc":"在PostgreSQL中的嵌入式DuckDB扩展","properties":{"has_bin":false,"has_lib":true,"need_load":true,"need_ddl":true,"relocatable":"f","trusted":"f"},"required_by":["pg_mooncake"],"see_also":["pg_mooncake","pg_ducklake","duckdb_fdw","pg_parquet","pg_lake","pg_clickhouse","aws_s3","file_fdw","pg_bulkload","columnar"],"pg_ver":["19","18","17","16","15"],"schemas":["duckdb"],"rpm_package":{"package":"pg_duckdb_$v","repository":"PIGSTY","version":"1.2.2","pg_ver":["19","18","17","16","15"]},"deb_package":{"package":"postgresql-$v-pg-duckdb","repository":"PIGSTY","version":"1.2.2","pg_ver":["19","18","17","16","15"]},"operations":{"install":"pig ext add pg_duckdb","config":"shared_preload_libraries = 'pg_duckdb'","create":"CREATE EXTENSION pg_duckdb;","build":"pig build pkg pg_duckdb;  # build rpm / deb"},"comment":"Embeds DuckDB 2.0.1. Preload required. Conflicts with duckdb_fdw."}}
 ```
 
 **Print Extension Availability**
@@ -504,46 +504,46 @@ You can get extension package availability with `pig ext avail` subcommand:
 ```bash
 $ pig ext avail postgis
 
-✓ Availability for postgis: 80/80 avail
+✓ Availability for postgis: 78/80 avail
 
 postgis (postgis) - PostGIS geometry and geography spatial types and functions
-Latest: 3.6.4 | 80/80 avail, PG14, PG15, PG16, PG17, PG18
+Latest: 3.7.0 | 78/80 avail, PG15, PG16, PG17, PG18, PG19
 Details: https://pigsty.io/ext/e/postgis  (green = PIGSTY, blue = PGDG)
 
 ╭──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────╮
-│ OS \ PG      │      18      │      17      │      16      │      15      │      14      │
+│ OS \ PG      │      19      │      18      │      17      │      16      │      15      │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ el8.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ el8.x86_64   │     n/a      │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ el8.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ el8.aarch64  │     n/a      │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ el9.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ el9.x86_64   │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ el9.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ el9.aarch64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ el10.x86_64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ el10.x86_64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ el10.aarch64 │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ el10.aarch64 │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ d12.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ d12.x86_64   │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ d12.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ d12.aarch64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ d13.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ d13.x86_64   │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ d13.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ d13.aarch64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ u22.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ u22.x86_64   │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ u22.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ u22.aarch64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ u24.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ u24.x86_64   │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ u24.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ u24.aarch64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ u26.x86_64   │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ u26.x86_64   │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
-│ u26.aarch64  │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │    3.6.4     │
+│ u26.aarch64  │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │    3.7.0     │
 ╰──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────╯
 ```
 
