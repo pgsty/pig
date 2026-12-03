@@ -676,7 +676,10 @@ func TestConfigureForkPGVersions(t *testing.T) {
 		{"fork/halo", "mysql", 14, 0, 19}, {"fork/mysql", "mysql", 14, 19, 19}, {"mysql", "mysql", 14, 18, 0},
 		{"fork/oriole", "oriole", 18, 17, 17}, {"fork/oriole", "oriole", 18, 19, 0}, {"fork/pgedge", "pgedge", 18, 15, 15},
 		{"fork/mongo", "", 18, 15, 0}, {"fork/pgtde", "pgtde", 18, 19, 0}, {"fork/polar", "polar", 17, 20, 0},
+		{"fork/pgtde", "pgtde", 19, 0, 19}, {"pgtde", "pgtde", 19, 18, 18}, {"fork/pgtde", "pgtde", 19, 17, 0},
 		{"fork/pgsql", "", 18, 19, 19}, {"fork/custom", "", 16, 17, 0},
+		{"fork/mongo", "", 18, 0, 18}, {"fork/mongo", "", 18, 19, 19},
+		{"fat", "", 18, 15, 15}, {"fat", "", 18, 19, 0},
 	} {
 		t.Run(fmt.Sprintf("%s/%d", tc.mode, tc.requested), func(t *testing.T) {
 			content := fmt.Sprintf("all:\n  vars: {node_repo_modules: pgsql, pg_version: %d, pg_packages: [pg%d-main]}\n", tc.preset, tc.preset)
@@ -697,8 +700,12 @@ func TestConfigureForkPGVersions(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := string(result.Document.Bytes())
+			wantWarnings := []string(nil)
+			if tc.mode == "fork/mongo" && tc.want == 19 {
+				wantWarnings = []string{"Mongo on PostgreSQL 19 requires PG 19 DocumentDB packages on the deployment hosts; use 16–18 with the Pigsty v4.6.0 package set"}
+			}
 			if result.EffectivePGVersion != tc.want || strings.Count(got, fmt.Sprintf("pg_version: %d", tc.want)) != pins ||
-				!strings.Contains(got, fmt.Sprintf("[pg%d-main]", tc.want)) || len(result.Warnings) != 0 {
+				!strings.Contains(got, fmt.Sprintf("[pg%d-main]", tc.want)) || !slices.Equal(result.Warnings, wantWarnings) {
 				t.Fatalf("want PG %d at %d declarations, got:\n%s\nwarnings: %v", tc.want, pins, got, result.Warnings)
 			}
 		})
@@ -2210,5 +2217,93 @@ func TestConfigureOSPGWarningEL8PG19(t *testing.T) {
 	config.OSCode = "el8"
 	if got := configureOSPGWarning(19); got != "" {
 		t.Fatalf("darwin configureOSPGWarning(19) = %q, want empty", got)
+	}
+}
+
+func TestMutateTemplateClusterPinnedForkPGVersion(t *testing.T) {
+	clusterOnlyIvory := `all:
+  vars:
+    admin_ip: 10.10.10.10
+  children:
+    pg-ivory:
+      hosts:
+        10.10.10.10: { pg_seq: 1, pg_role: primary }
+      vars:
+        pg_cluster: pg-ivory
+        pg_mode: ivory
+        pg_version: 18
+`
+	if _, _, _, err := mutateTemplate(clusterOnlyIvory, mutationOptions{
+		Mode: "fork/ivory", PrimaryIP: defaultPrimaryIP, PGVersion: 18, CPUCount: 4, LocaleAvailable: true,
+	}); err != nil {
+		t.Fatalf("fork/ivory -v 18 with cluster-pinned pg_version failed: %v", err)
+	}
+	if _, _, _, err := mutateTemplate(clusterOnlyIvory, mutationOptions{
+		Mode: "fork/ivory", PrimaryIP: defaultPrimaryIP, PGVersion: 17, CPUCount: 4, LocaleAvailable: true,
+	}); err == nil || !strings.Contains(err.Error(), "supported majors: [18]") {
+		t.Fatalf("fork/ivory -v 17 err = %v, want supported majors [18]", err)
+	}
+
+	mixedPolar := `all:
+  vars:
+    admin_ip: 10.10.10.10
+    pg_version: 18
+  children:
+    pg-polar:
+      hosts:
+        10.10.10.10: { pg_seq: 1, pg_role: primary }
+      vars:
+        pg_cluster: pg-polar
+        pg_mode: polar
+        pg_version: 17
+`
+	if _, _, _, err := mutateTemplate(mixedPolar, mutationOptions{
+		Mode: "fork/polar", PrimaryIP: defaultPrimaryIP, PGVersion: 17, CPUCount: 4, LocaleAvailable: true,
+	}); err != nil {
+		t.Fatalf("fork/polar -v 17 failed: %v", err)
+	}
+	if _, _, _, err := mutateTemplate(mixedPolar, mutationOptions{
+		Mode: "fork/polar", PrimaryIP: defaultPrimaryIP, PGVersion: 18, CPUCount: 4, LocaleAvailable: true,
+	}); err == nil || !strings.Contains(err.Error(), "supported majors: [17]") {
+		t.Fatalf("fork/polar -v 18 err = %v, want supported majors [17]", err)
+	}
+}
+
+func TestConfigureInheritedKernelPins(t *testing.T) {
+	for _, declaration := range []string{
+		"  children:\n    db:\n      vars: {pg_version: 17}\n",
+		"  hosts:\n    db: {pg_version: 17}\n",
+		"  children:\n    db:\n      children:\n        replicas:\n          hosts:\n            db: {pg_version: 17}\n",
+	} {
+		content := "all:\n  vars: {admin_ip: 10.10.10.10, pg_mode: polar, pg_version: 18}\n" + declaration
+		doc, err := inventory.Parse("polar.yml", []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := preparePGTemplate(doc, "fork/polar", 17)
+		if err != nil || strings.Count(string(prepared.Document.Bytes()), "pg_version: 17") != 2 {
+			t.Fatalf("PG 17: prepared=%v err=%v", prepared, err)
+		}
+		if _, err := preparePGTemplate(doc, "fork/polar", 18); output.StatusCodeOf(err, 0) != output.CodeStyConfigureInvalidArgs {
+			t.Fatalf("PG 18 should not overwrite the inherited kernel pin: %v", err)
+		}
+	}
+}
+
+func TestConfigureFatKeepsOfflineRepoMajors(t *testing.T) {
+	content := "all:\n  vars:\n    pg_version: 18\n    repo_extra_packages: [pg18-full, pg17-full, pg16-full, pg15-full]\n  children:\n    db:\n      vars: {pg_extensions: [pg18-time, pg18-gis]}\n"
+	doc, err := inventory.Parse("fat.yml", []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := preparePGTemplate(doc, "fat", 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(prepared.Document.Bytes())
+	for _, part := range []string{"pg_version: 17", "[pg17-time, pg17-gis]", "[pg18-full, pg17-full, pg16-full, pg15-full]"} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("missing %s:\n%s", part, got)
+		}
 	}
 }

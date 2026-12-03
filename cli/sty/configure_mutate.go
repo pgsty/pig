@@ -267,6 +267,9 @@ func applyTemplateRegion(mutation *inventory.Mutation, globals *inventory.Mappin
 
 // Resolve the major and check the template before IP selection or external preflight.
 func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*templateMutationResult, error) {
+	if mode == "fat" && requested != 0 && (requested < 15 || requested > 18) {
+		return nil, commandFailedf(output.CodeStyConfigureInvalidArgs, "template fat does not support PostgreSQL %d (supported majors: 15 16 17 18)", requested)
+	}
 	mutation := doc.Mutate()
 	globals := mutation.AllVars()
 	templateVersion := configureTemplatePGVersion(globals, mode)
@@ -278,14 +281,17 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 			Warnings: []string{"Citus does not support PostgreSQL 19 or 20. Keeping the template's original PostgreSQL settings."},
 		}, nil
 	}
-	if err := validateKernelPGVersion(mode, kernel, requested, templateVersion); err != nil {
+	if err := validateKernelPGVersion(scopes, mode, kernel, requested, templateVersion); err != nil {
 		return nil, err
 	}
 	var warnings []string
+	if templateKernel(mode) == "mongo" && major == 19 {
+		warnings = append(warnings, "Mongo on PostgreSQL 19 requires PG 19 DocumentDB packages on the deployment hosts; use 16–18 with the Pigsty v4.6.0 package set")
+	}
 	if requested > 0 && major != requested {
 		warnings = append(warnings, fmt.Sprintf("pg_version %d ignored: %s template pins PostgreSQL %d", requested, mode, major))
 	} else if major != templateVersion {
-		if err := setGlobalPGMajor(mutation, scopes, templateVersion, major); err != nil {
+		if err := setGlobalPGMajor(mutation, scopes, mode, templateVersion, major); err != nil {
 			return nil, err
 		}
 	}
@@ -308,13 +314,16 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	return &templateMutationResult{Document: mutation.Document(), EffectivePGVersion: major, Warnings: warnings}, nil
 }
 
-func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, old, major int) error {
+func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old, major int) error {
 	globals := m.AllVars()
 	if err := globals.Set("pg_version", major, insertAfterExisting(globals, "node_repo_modules")...); err != nil {
 		return err
 	}
 	if old == 0 {
 		return nil
+	}
+	if mode == "fat" {
+		return rewriteFatInstancePackages(m, scopes, old, major)
 	}
 	var pinned []inventory.Path
 	for _, scope := range scopes {
@@ -326,6 +335,36 @@ func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, old, major int) e
 		inventory.WithLiteralTargets(inventory.LiteralScalars|inventory.LiteralComments),
 		inventory.WithoutLiteralPaths(pinned...), inventory.WithIdentifier("pg_package_alias"))
 	return err
+}
+
+// The fat repository caches every supported major. Only instance package
+// declarations follow the requested cluster major.
+func rewriteFatInstancePackages(m *inventory.Mutation, scopes []pgScope, old, major int) error {
+	from, to := fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major)
+	for _, scope := range scopes {
+		if scope.major != major {
+			continue
+		}
+		for _, key := range []string{"pg_extensions", "pg_packages"} {
+			value, ok := scope.vars.LookupKey(key)
+			if !ok {
+				continue
+			}
+			items := value.Sequence
+			if value.Scalar != nil {
+				items = []inventory.Value{*value}
+			}
+			for _, item := range items {
+				text := literalString(&item)
+				if strings.Contains(text, from) {
+					if err := m.Set(item.Path, strings.ReplaceAll(text, from, to)); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func configureTemplatePGVersion(globals *inventory.MappingEditor, mode string) int {
@@ -341,7 +380,7 @@ func configureTemplatePGVersion(globals *inventory.MappingEditor, mode string) i
 var forkTemplateMajors = map[string][]int{
 	"agens": {}, "ivory": {}, "pgtde": {}, "polar": {},
 	"mysql": {19}, "mssql": {18, 17},
-	"mongo": {16, 17, 18}, "oriole": {16, 17, 18}, "pgedge": {15, 16, 17, 18},
+	"mongo": {16, 17, 18, 19}, "oriole": {16, 17, 18}, "pgedge": {15, 16, 17, 18},
 }
 
 func templateKernel(mode string) string {
@@ -370,16 +409,46 @@ func resolveTemplatePGVersion(mode string, requested, templateVersion int) (int,
 	return templateVersion, ""
 }
 
-func validateKernelPGVersion(mode, kernel string, requested, templateVersion int) error {
+func validateKernelPGVersion(scopes []pgScope, mode, kernel string, requested, templateVersion int) error {
 	if kernel == "" || requested == 0 {
 		return nil
 	}
 	supported := forkTemplateMajors[kernel]
-	if len(supported) == 0 && templateVersion > 0 {
-		supported = []int{templateVersion}
+	if kernel == "pgtde" && templateVersion == 19 {
+		// Pigsty started selecting TDE packages by major with the PG19 template.
+		supported = []int{18, 19}
+	} else if len(supported) == 0 {
+		supported = declaredKernelMajors(scopes, kernel, templateVersion)
+		if kernel == "pgtde" {
+			supported = slices.DeleteFunc(supported, func(v int) bool { return v != 18 && v != 19 })
+		}
 	}
 	if !slices.Contains(supported, requested) {
 		return commandFailedf(output.CodeStyConfigureInvalidArgs, "kernel template %s does not support PostgreSQL %d (supported majors: %v)", mode, requested, supported)
+	}
+	return nil
+}
+
+func declaredKernelMajors(scopes []pgScope, kernel string, templateVersion int) []int {
+	var majors []int
+	// A cluster or host pin overrides the global default for a dedicated fork.
+	// Walk the same inherited scopes as the rewrite, reading the original pins.
+	for _, scope := range scopes {
+		if scope.kernel != kernel || scope.vars == nil || slices.Equal(scope.vars.Path, inventory.AllVars()) {
+			continue
+		}
+		if pin, ok := scope.vars.LookupKey("pg_version"); ok {
+			if v := inventoryPGMajor(pin); v > 0 && !slices.Contains(majors, v) {
+				majors = append(majors, v)
+			}
+		}
+	}
+	if len(majors) > 0 {
+		slices.Sort(majors)
+		return majors
+	}
+	if templateVersion > 0 {
+		return []int{templateVersion}
 	}
 	return nil
 }
