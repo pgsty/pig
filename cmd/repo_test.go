@@ -45,6 +45,15 @@ func TestRepoOfflinePackageFlagsUsePigstyDefault(t *testing.T) {
 	}
 }
 
+func TestRepoAdminIPFlags(t *testing.T) {
+	for _, command := range []*cobra.Command{repoAddCmd, repoSetCmd} {
+		flag := command.Flags().ShorthandLookup("I")
+		if flag == nil || flag.Name != "admin-ip" || flag.DefValue != "127.0.0.1" {
+			t.Fatalf("%s: unexpected -I flag: %v", command.CommandPath(), flag)
+		}
+	}
+}
+
 func TestRepoBootDistinguishesExplicitDefaultPath(t *testing.T) {
 	origRun, origPkg := repoBootWithResult, repoBootPkg
 	flag := repoBootCmd.Flags().Lookup("path")
@@ -144,6 +153,7 @@ func TestSiblingFlagStateIsIsolated(t *testing.T) {
 		values   []string
 	}{
 		{name: "repo region", flagName: "region", commands: []*cobra.Command{repoAddCmd, repoSetCmd}, values: []string{"cn", "us"}},
+		{name: "repo admin IP", flagName: "admin-ip", commands: []*cobra.Command{repoAddCmd, repoSetCmd}, values: []string{"192.0.2.1", "192.0.2.2"}},
 		{name: "repo mirror", flagName: "mirror", commands: []*cobra.Command{repoAddCmd, repoSetCmd, buildRepoCmd}, values: []string{"true", "false", "true"}},
 		{name: "repo update", flagName: "update", commands: []*cobra.Command{repoAddCmd, repoRmCmd}, values: []string{"true", "false"}},
 		{name: "build mirror", flagName: "mirror", commands: []*cobra.Command{buildSpecCmd, buildGetCmd, buildPkgCmd}, values: []string{"true", "false", "true"}},

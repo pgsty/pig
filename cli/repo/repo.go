@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"cmp"
 	_ "embed"
 	"fmt"
 	"pig/internal/config"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/sirupsen/logrus"
 )
+
+// DefaultAdminIP is the repository host used when --admin-ip is omitted.
+const DefaultAdminIP = "127.0.0.1"
 
 // Repository represents a package repository configuration
 type Repository struct {
@@ -155,9 +159,14 @@ func (r *Repository) Content(region ...string) string {
 	if len(region) > 0 {
 		regionStr = region[0]
 	}
+	return r.content(regionStr, DefaultAdminIP)
+}
+
+func (r *Repository) content(region, adminIP string) string {
 	if r.Distro == "" {
 		return ""
 	}
+	baseURL := strings.ReplaceAll(r.GetBaseURL(region), "${admin_ip}", cmp.Or(adminIP, DefaultAdminIP))
 	switch r.Distro {
 	case config.DistroEL:
 		logrus.Debugf("generate EL repo content for %s.%s", r.Name, r.Distro)
@@ -174,7 +183,6 @@ func (r *Repository) Content(region ...string) string {
 			rpmMeta += fmt.Sprintf("%s=%s\n", k, r.Meta[k])
 		}
 
-		baseURL := r.GetBaseURL(regionStr)
 		if target, ok := r.releaseverTarget(); ok {
 			logrus.Debugf("substituting $releasever with %s for repo %s", target, r.Name)
 			baseURL = strings.ReplaceAll(baseURL, "$releasever", target)
@@ -197,13 +205,12 @@ func (r *Repository) Content(region ...string) string {
 			debMeta += fmt.Sprintf("%s=%s ", k, r.Meta[k])
 		}
 		debMeta = strings.TrimSpace(debMeta)
-		repoURL := r.GetBaseURL(regionStr)
-		repoURL = strings.ReplaceAll(repoURL, "${distro_codename}", config.OSVersionCode)
-		repoURL = strings.ReplaceAll(repoURL, "${distro_name}", config.OSVendor)
+		baseURL = strings.ReplaceAll(baseURL, "${distro_codename}", config.OSVersionCode)
+		baseURL = strings.ReplaceAll(baseURL, "${distro_name}", config.OSVendor)
 		if debMeta != "" {
 			debMeta = "[" + debMeta + "] "
 		}
-		return fmt.Sprintf("# %s %s\ndeb %s%s", r.Name, r.Description, debMeta, repoURL)
+		return fmt.Sprintf("# %s %s\ndeb %s%s", r.Name, r.Description, debMeta, baseURL)
 	}
 	return ""
 }

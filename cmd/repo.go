@@ -9,13 +9,15 @@ import (
 )
 
 var (
-	repoAddRegion string
-	repoAddMirror bool
-	repoAddUpdate bool
-	repoAddRemove bool
-	repoSetRegion string
-	repoSetMirror bool
-	repoRmUpdate  bool
+	repoAddRegion  string
+	repoAddAdminIP string
+	repoAddMirror  bool
+	repoAddUpdate  bool
+	repoAddRemove  bool
+	repoSetRegion  string
+	repoSetAdminIP string
+	repoSetMirror  bool
+	repoRmUpdate   bool
 
 	repoCacheDir string
 	repoCachePkg string
@@ -104,6 +106,7 @@ var repoAddCmd = &cobra.Command{
   pig repo add all -u               # add above repo and update repo cache (or: --update)
   pig repo add all -r               # add all repo, remove old repos       (or: --remove)
   pig repo add pigsty --update      # add pigsty extension repo and update repo cache
+  pig repo add local -I 192.0.2.10  # use the Pigsty HTTP repository on this admin node
   pig repo add pgdg --update        # add pgdg official repo and update repo cache
   pig repo add pgsql node --remove  # add os + postgres repo, remove old repos
   pig repo add infra                # add observability, grafana & prometheus stack, pg bin utils
@@ -120,10 +123,11 @@ var repoAddCmd = &cobra.Command{
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result := repo.ConfigureRepos(args, repo.AddOptions{
-			Region: repoAddRegion,
-			Remove: repoAddRemove,
-			Update: repoAddUpdate,
-			Mirror: repoAddMirror,
+			Region:  repoAddRegion,
+			AdminIP: &repoAddAdminIP,
+			Remove:  repoAddRemove,
+			Update:  repoAddUpdate,
+			Mirror:  repoAddMirror,
 		})
 		return handleAuxResult(result)
 	},
@@ -148,10 +152,11 @@ var repoSetCmd = &cobra.Command{
 	`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result := repo.ConfigureRepos(args, repo.AddOptions{
-			Region: repoSetRegion,
-			Remove: true,
-			Update: true,
-			Mirror: repoSetMirror,
+			Region:  repoSetRegion,
+			AdminIP: &repoSetAdminIP,
+			Remove:  true,
+			Update:  true,
+			Mirror:  repoSetMirror,
 		})
 		return handleAuxResult(result)
 	},
@@ -292,10 +297,12 @@ var repoReloadCmd = &cobra.Command{
 
 func init() {
 	repoAddCmd.Flags().StringVar(&repoAddRegion, "region", "", "region code")
+	repoAddCmd.Flags().StringVarP(&repoAddAdminIP, "admin-ip", "I", repo.DefaultAdminIP, "IPv4 address for ${admin_ip} in repository URLs")
 	repoAddCmd.Flags().BoolVarP(&repoAddUpdate, "update", "u", false, "run apt update or dnf makecache")
 	repoAddCmd.Flags().BoolVarP(&repoAddRemove, "remove", "r", false, "remove existing repo")
 	repoAddCmd.Flags().BoolVarP(&repoAddMirror, "mirror", "m", false, "prefer China mirrors")
 	repoSetCmd.Flags().StringVar(&repoSetRegion, "region", "", "region code")
+	repoSetCmd.Flags().StringVarP(&repoSetAdminIP, "admin-ip", "I", repo.DefaultAdminIP, "IPv4 address for ${admin_ip} in repository URLs")
 	repoSetCmd.Flags().BoolVarP(&repoSetMirror, "mirror", "m", false, "prefer China mirrors")
 	repoRmCmd.Flags().BoolVarP(&repoRmUpdate, "update", "u", false, "run apt update or dnf makecache")
 

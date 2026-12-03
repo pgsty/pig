@@ -26,7 +26,7 @@ type aptSource struct {
 func (m *Manager) checkAPTTrust(modules []string, repositories []*Repository, replace bool) error {
 	requested := make(map[aptSourceKey]aptSource)
 	for _, r := range repositories {
-		sources, err := parseAPTList(r.Content(m.Region))
+		sources, err := parseAPTList(r.content(m.Region, m.adminIP))
 		if err != nil || len(sources) != 1 {
 			return fmt.Errorf("invalid APT definition for repository %q", r.Name)
 		}

@@ -111,6 +111,13 @@ func inheritCatalogKeys(repos []Repository) error {
 		r := &builtin[i]
 		bySource[identity{r.Name, r.BaseURL["default"]}] = r
 	}
+	// Cached EL catalogs used the local filesystem and an implicit gpgcheck=0.
+	// Match the exact old URL map under the same override rules as current entries.
+	const legacyLocalURL = "file:///www/pigsty"
+	bySource[identity{"pigsty-local", legacyLocalURL}] = &Repository{
+		BaseURL: map[string]string{"default": legacyLocalURL},
+		Meta:    map[string]string{"gpgcheck": "0"},
+	}
 	for i := range repos {
 		r := &repos[i]
 		if r.Key != "" || r.Meta["gpgkey"] != "" || r.Meta["signed-by"] != "" {

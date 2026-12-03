@@ -27,7 +27,7 @@ func (m *Manager) refreshCommands() [][]string {
 			continue
 		}
 		for region := range r.BaseURL {
-			byStanza[strings.TrimSpace(r.Content(region))] = r
+			byStanza[strings.TrimSpace(r.content(region, m.adminIP))] = r
 		}
 	}
 	ids := m.installedMetadataRepos(byStanza)

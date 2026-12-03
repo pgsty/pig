@@ -37,6 +37,7 @@ type Manager struct {
 	BackupDir      string
 	UpdateCmd      []string
 	DataSource     string
+	adminIP        string
 }
 
 // NewManager creates a new repo Manager

@@ -3,6 +3,7 @@ package repo
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"pig/internal/config"
@@ -90,7 +91,7 @@ func (m *Manager) getModuleContent(module string) string {
 			if repo, ok := m.Map[repoName]; ok {
 				if repo.Available(config.OSCode, config.OSArch) {
 					logrus.Debugf("repo %s is available for %s.%s: %v", repoName, config.OSCode, config.OSArch, repo)
-					moduleContent += repo.Content(m.Region) + "\n"
+					moduleContent += repo.content(m.Region, m.adminIP) + "\n"
 				} else {
 					logrus.Debugf("repo %s is not available for %s.%s: %v", repoName, config.OSCode, config.OSArch, repo)
 				}
@@ -137,11 +138,12 @@ func ExpandModuleArgs(args []string) ([]string, error) {
 }
 
 type AddOptions struct {
-	Region string
-	Remove bool
-	Update bool
-	Mirror bool
-	Quiet  bool
+	Region  string
+	AdminIP *string // nil selects DefaultAdminIP
+	Remove  bool
+	Update  bool
+	Mirror  bool
+	Quiet   bool
 }
 
 // ConfigureRepos is the shared entry point for CLI workflows that add or set
@@ -156,6 +158,13 @@ func ConfigureRepos(args []string, opts AddOptions) *output.Result {
 
 func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 	startTime := time.Now()
+	adminIP := DefaultAdminIP
+	if opts.AdminIP != nil {
+		adminIP = *opts.AdminIP
+		if addr, err := netip.ParseAddr(adminIP); err != nil || !addr.Is4() {
+			return output.Fail(output.CodeRepoInvalidArgs, "--admin-ip must be an IPv4 address")
+		}
+	}
 	modules, err := ExpandModuleArgs(modules)
 	if err != nil {
 		return output.Fail(output.CodeRepoInvalidArgs, err.Error())
@@ -220,6 +229,7 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 
 	// Resolve the repository route before moving active definitions. This keeps
 	// network detection outside the destructive replacement window.
+	manager.adminIP = adminIP
 	configureRepoRoute(manager, opts)
 	data.Region = manager.Region
 
