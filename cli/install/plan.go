@@ -1,7 +1,6 @@
 package install
 
 import (
-	"errors"
 	"fmt"
 	"pig/cli/ext"
 	"pig/internal/output"
@@ -18,7 +17,7 @@ func BuildInstallPlan(pgVer int, names []string, opts ext.PackagePlanOptions) (*
 		risk := "No compatible package manager available for current OS"
 		if len(names) == 0 {
 			risk = "No package names were provided"
-		} else if errors.Is(err, ErrInvalidPackageName) {
+		} else if output.StatusCodeOf(err, 0) != 0 {
 			risk = err.Error()
 		}
 		return &output.Plan{
@@ -33,38 +32,16 @@ func BuildInstallPlan(pgVer int, names []string, opts ext.PackagePlanOptions) (*
 		Command:  command,
 		Actions:  buildInstallActions(tx),
 		Affects:  buildInstallAffects(tx.resolved),
-		Expected: buildInstallExpected(tx.resolved),
-		Risks:    buildInstallRisks(tx.resolved, opts.NoTranslation),
+		Expected: "Packages installed: " + strings.Join(tx.resolved.Packages, ", "),
+		Risks:    installRisks(opts.NoTranslation),
 	}, nil
 }
 
 func buildInstallActions(tx *installTransaction) []output.Action {
-	resolved := tx.resolved
-	actions := []output.Action{}
-	step := 1
-
-	if len(resolved.Packages) > 0 {
-		actions = append(actions, output.Action{
-			Step:        step,
-			Description: fmt.Sprintf("Resolve package names: %s", strings.Join(describeResolvedPackages(resolved), ", ")),
-		})
-		step++
-
-		actions = append(actions, output.Action{
-			Step:        step,
-			Description: "Execute: sudo " + utils.ShellQuoteArgs(tx.install),
-		})
-		step++
+	return []output.Action{
+		{Step: 1, Description: "Resolve package names: " + strings.Join(describeResolvedPackages(tx.resolved), ", ")},
+		{Step: 2, Description: "Execute: sudo " + utils.ShellQuoteArgs(tx.install)},
 	}
-
-	if len(resolved.NoPackage) > 0 {
-		actions = append(actions, output.Action{
-			Step:        step,
-			Description: fmt.Sprintf("Skip (no package available): %s", strings.Join(resolved.NoPackage, ", ")),
-		})
-	}
-
-	return actions
 }
 
 func describeResolvedPackages(resolved *ext.PackageResolveResult) []string {
@@ -103,34 +80,9 @@ func buildInstallAffects(resolved *ext.PackageResolveResult) []output.Resource {
 	return affects
 }
 
-func buildInstallExpected(resolved *ext.PackageResolveResult) string {
-	if resolved == nil {
-		return "No packages to install"
-	}
-
-	parts := make([]string, 0, 2)
-	if len(resolved.Packages) > 0 {
-		parts = append(parts, fmt.Sprintf("Packages installed: %s", strings.Join(resolved.Packages, ", ")))
-	}
-	if len(resolved.NoPackage) > 0 {
-		parts = append(parts, fmt.Sprintf("Skipped (no package available): %s", strings.Join(resolved.NoPackage, ", ")))
-	}
-	if len(parts) == 0 {
-		return "No packages to install"
-	}
-	return strings.Join(parts, "; ")
-}
-
-func buildInstallRisks(resolved *ext.PackageResolveResult, noTranslation bool) []string {
-	risks := make([]string, 0, 2)
+func installRisks(noTranslation bool) []string {
 	if noTranslation {
-		risks = append(risks, "Package translation is disabled; package names are used as-is")
+		return []string{"Package translation is disabled; package names are used as-is"}
 	}
-	if resolved != nil && len(resolved.NoPackage) > 0 {
-		risks = append(risks, fmt.Sprintf("No package available for: %s", strings.Join(resolved.NoPackage, ", ")))
-	}
-	if len(risks) == 0 {
-		return nil
-	}
-	return risks
+	return nil
 }

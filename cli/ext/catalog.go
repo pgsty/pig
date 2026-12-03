@@ -297,7 +297,7 @@ var commonAliases = map[string]string{
 	"vtraces":             "victoria-traces",
 }
 
-func buildDistroAliasMap(distroAliases, pkgMapTmpl map[string]string) map[string]string {
+func buildDistroAliasMap(osCode string, distroAliases, pkgMapTmpl map[string]string) map[string]string {
 	pkgMap := make(map[string]string, len(commonAliases)+len(distroAliases)+len(pkgMapTmpl)*(len(pgver.KnownMajors())+1))
 	for k, v := range commonAliases {
 		pkgMap[k] = v
@@ -309,10 +309,9 @@ func buildDistroAliasMap(distroAliases, pkgMapTmpl map[string]string) map[string
 		pkgMap[k] = v
 	}
 	for _, ver := range pgver.KnownMajors() {
-		verStr := fmt.Sprintf("%d", ver)
 		pgPrefix := fmt.Sprintf("pg%d", ver)
 		for k, v := range pkgMapTmpl {
-			pkgMap[strings.Replace(k, "pgsql", pgPrefix, 1)] = strings.ReplaceAll(v, "$v", verStr)
+			pkgMap[strings.Replace(k, "pgsql", pgPrefix, 1)] = platformPackagePattern(v, osCode, ver)
 		}
 	}
 	return pkgMap
@@ -324,20 +323,20 @@ func platformAliases(distroCode string) map[string]string {
 	if distroCode == "" {
 		distroCode = config.OSType
 	}
-	switch distroCode {
-	case "el", "rpm", "el7", "el8", "el9", "el10":
-		aliases = buildDistroAliasMap(elAliasMap, elPgAliasTemplates)
-	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
-		aliases = buildDistroAliasMap(debAliasMap, debPgAliasTemplates)
-	default:
-		aliases = map[string]string{}
-	}
-
 	osCode := distroCode
 	switch distroCode {
 	case "el", config.DistroEL, config.DistroDEB:
 		osCode = config.OSCode
 	}
+	switch distroCode {
+	case "el", "rpm", "el7", "el8", "el9", "el10":
+		aliases = buildDistroAliasMap(osCode, elAliasMap, elPgAliasTemplates)
+	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
+		aliases = buildDistroAliasMap(osCode, debAliasMap, debPgAliasTemplates)
+	default:
+		aliases = map[string]string{}
+	}
+
 	if openHaloAvailableOn(osCode) {
 		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
 			aliases[alias] = OpenHaloPackage

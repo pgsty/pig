@@ -176,17 +176,31 @@ func TestBuildInstallPlanNoPackageAvailable(t *testing.T) {
 	defer cleanup()
 
 	plan, err := BuildInstallPlan(17, []string{"no_pkg"}, ext.PackagePlanOptions{})
-	if err != nil || plan == nil {
-		t.Fatalf("BuildInstallPlan returned plan=%v err=%v", plan, err)
+	if output.StatusCodeOf(err, 0) != output.CodeExtensionNoPackage || len(plan.Actions)+len(plan.Affects) != 0 || !containsInstallRisk(plan.Risks, "no_pkg") {
+		t.Fatalf("unavailable package: plan=%+v err=%v", plan, err)
 	}
-	if !containsInstallAction(plan.Actions, "Skip (no package available)") {
-		t.Fatalf("expected skip action, got: %#v", plan.Actions)
-	}
-	if !strings.Contains(plan.Expected, "Skipped (no package available): no_pkg") {
-		t.Fatalf("unexpected Expected: %q", plan.Expected)
-	}
-	if !containsInstallRisk(plan.Risks, "No package available for: no_pkg") {
-		t.Fatalf("expected no-package risk, got: %v", plan.Risks)
+}
+
+func TestInstallRejectsUnavailableTargetsBeforeNativeCommands(t *testing.T) {
+	for _, tc := range []struct{ distro, version, code string }{{config.DistroEL, "8", "el8"}, {config.DistroDEB, "11", "d11"}} {
+		t.Run(tc.code, func(t *testing.T) {
+			t.Cleanup(withInstallPlanTestEnv(t, tc.distro, tc.version, &ext.ExtensionCatalog{}))
+			oldCode, oldRun := config.OSCode, runPackageInstall
+			t.Cleanup(func() { config.OSCode, runPackageInstall = oldCode, oldRun })
+			config.OSCode = tc.code
+			var calls [][]string
+			runPackageInstall = func(args []string) error { calls = append(calls, args); return nil }
+			for _, names := range [][]string{{"pg19-server"}, {"htop", "pg19-server", "pg19-gis"}} {
+				plan, err := BuildInstallPlan(19, names, ext.PackagePlanOptions{})
+				runErr := InstallPackagesWithOptions(19, names, PackageOptions{LocalOnly: true})
+				if output.StatusCodeOf(err, 0) != output.CodeExtensionNoPackage || runErr == nil || err.Error() != runErr.Error() || !strings.Contains(err.Error(), "pg19-server") || len(plan.Actions)+len(calls) != 0 {
+					t.Fatalf("names=%v plan=%+v err=%v runErr=%v calls=%v", names, plan, err, runErr, calls)
+				}
+			}
+			if err := InstallPackages(19, []string{"pg18-server", "htop"}, true, false); err != nil || len(calls) != 1 || !slices.Contains(calls[0], "htop") {
+				t.Fatalf("supported PG 18 alias: %v, calls=%v", err, calls)
+			}
+		})
 	}
 }
 

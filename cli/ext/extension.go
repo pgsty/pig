@@ -163,29 +163,20 @@ func (e *Extension) PackageName(pgVer int) string {
 		}
 		return ""
 	}
-	verStr := strconv.Itoa(pgVer)
-	if pgVer == 0 {
-		verStr = "$v"
-	}
+	var pattern string
 	switch config.OSType {
 	case config.DistroEL:
-		if e.RpmPkg != "" {
-			return strings.Replace(e.RpmPkg, "$v", verStr, 1)
-		}
-		if e.Contrib {
-			return "postgresql" + verStr + "-contrib"
+		pattern = e.RpmPkg
+		if pattern == "" && e.Contrib {
+			pattern = "postgresql$v-contrib"
 		}
 	case config.DistroDEB:
-		if e.DebPkg != "" {
-			return strings.Replace(e.DebPkg, "$v", verStr, 1)
+		pattern = e.DebPkg
+		if pattern == "" && e.Contrib {
+			pattern = "postgresql-$v"
 		}
-		if e.Contrib {
-			return "postgresql-" + verStr
-		}
-	case config.DistroMAC:
-		return ""
 	}
-	return ""
+	return platformPackagePattern(pattern, config.OSCode, pgVer)
 }
 
 // RepoName returns the repository name of the extension according to the OS type

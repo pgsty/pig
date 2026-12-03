@@ -34,11 +34,14 @@ type categoryAliasSpec struct {
 // registered static aliases can authorize removal of a protected bundle.
 func (a *packageAliases) lookup(pgVer int, alias string) (string, packageSource) {
 	if pattern, ok := a.static[alias]; ok {
-		return strings.TrimSpace(pattern), packageExplicitAlias
+		return platformPackagePattern(strings.TrimSpace(pattern), config.OSCode, pgVer), packageExplicitAlias
 	}
 	spec, ok := parseCategoryAlias(alias, pgVer)
 	if !ok {
 		return "", packageRaw
+	}
+	if !pgver.SupportsOS(config.OSCode, spec.targetPG) {
+		return "", packageCategoryAlias
 	}
 	if pattern, ok := a.categories[spec]; ok {
 		return pattern, packageCategoryAlias

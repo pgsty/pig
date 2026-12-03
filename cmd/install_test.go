@@ -11,6 +11,7 @@ import (
 
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/output"
 )
 
 func TestInstallPlanFlagExists(t *testing.T) {
@@ -173,5 +174,29 @@ func TestInstallExecutionOpenHaloAndProbeErrorsExitCode2(t *testing.T) {
 				t.Fatalf("%s output = %q (%v)", tc.name, raw, jerr)
 			}
 		})
+	}
+}
+
+func TestInstallUnavailableRequestHasSameStructuredFailure(t *testing.T) {
+	oldPlan, oldRaw, oldVersion, oldPath := installPlan, installNoTranslation, installPgVer, installPgConfig
+	oldOS, oldCode, oldFormat, oldDir, oldCatalog := config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog
+	t.Cleanup(func() {
+		installPlan, installNoTranslation, installPgVer, installPgConfig = oldPlan, oldRaw, oldVersion, oldPath
+		config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog = oldOS, oldCode, oldFormat, oldDir, oldCatalog
+	})
+	t.Setenv("PATH", t.TempDir())
+	config.ConfigDir, config.OutputFormat = t.TempDir(), config.OUTPUT_JSON
+	installNoTranslation, installPgVer, installPgConfig = false, 19, ""
+	for _, osTarget := range []struct{ distro, code string }{{config.DistroEL, "el8"}, {config.DistroDEB, "d11"}} {
+		config.OSType, config.OSCode = osTarget.distro, osTarget.code
+		for _, plan := range []bool{true, false} {
+			installPlan = plan
+			var err error
+			raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, []string{"pg19-server", "htop"}) })
+			var result output.Result
+			if jsonErr := json.Unmarshal([]byte(raw), &result); jsonErr != nil || err == nil || result.Success || result.Code != output.CodeExtensionNoPackage || result.ExitCode() == 0 || !strings.Contains(result.Message+result.Detail, "pg19-server") {
+				t.Fatalf("%s plan=%v err=%v output=%s", osTarget.code, plan, err, raw)
+			}
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/pgver"
 	"strconv"
 	"strings"
 )
@@ -78,8 +79,18 @@ func ValidateInstallResolution(resolved *PackageResolveResult, apt bool) error {
 	if resolved == nil {
 		return nil
 	}
+	if len(resolved.NoPackage) > 0 {
+		return unavailableInstallPackages(resolved.NoPackage)
+	}
 	return ValidateInstallPackageNames(resolved.Packages, apt)
 }
+
+type unavailableInstallPackages []string
+
+func (names unavailableInstallPackages) Error() string {
+	return "no package available for: " + strings.Join(names, ", ")
+}
+func (unavailableInstallPackages) StatusCode() int { return output.CodeExtensionNoPackage }
 
 // ValidateRemovePackageNames validates package operands for removal operations.
 // When apt is true, it rejects trailing '+' (which apt-get remove interprets as
@@ -143,6 +154,17 @@ type packageResolveOptions struct {
 	EnableTranslation bool
 	FallbackToRaw     bool
 	ParseVersion      bool
+}
+
+// A versioned alias with no package on this OS stays recognized as unavailable.
+func platformPackagePattern(pattern, osCode string, major int) string {
+	if major == 0 || !strings.Contains(pattern, "$v") {
+		return pattern
+	}
+	if !pgver.SupportsOS(osCode, major) {
+		return ""
+	}
+	return strings.ReplaceAll(pattern, "$v", strconv.Itoa(major))
 }
 
 // ProcessPkgName expands package patterns and replaces $v with target PostgreSQL version.

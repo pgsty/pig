@@ -175,7 +175,7 @@ func TestLocalInstallWithoutPackagesSkipsRefresh(t *testing.T) {
 		return nil, nil
 	}
 	err := InstallPackagesWithOptions(17, []string{"no_pkg"}, PackageOptions{LocalOnly: true})
-	if err == nil || err.Error() != "no packages to be installed" {
+	if err == nil || err.Error() != "no package available for: no_pkg" {
 		t.Fatalf("empty transaction error = %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package ext
 import (
 	"fmt"
 	"pig/internal/pgver"
+	"slices"
 	"strings"
 	"testing"
 
@@ -498,6 +499,25 @@ func TestPlatformAliasesIncludesPgTDEAlias(t *testing.T) {
 			aliases := platformAliases(config.OSType)
 			if got := aliases["pgtde"]; got != tt.want {
 				t.Fatalf("pgtde alias = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestVersionedPackageAliasesRespectPlatformLimits(t *testing.T) {
+	for _, tc := range []struct{ osType, osCode string }{{config.DistroEL, "el8"}, {config.DistroDEB, "d11"}} {
+		t.Run(tc.osCode, func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, tc.osType, "", tc.osCode, "amd64", loadEmbeddedCatalogForTest(t)))
+			for _, alias := range []string{"pg19", "pg19-server", "pgsql-server", "postgresql", "pg19-gis", "postgis", "pgvector"} {
+				got := ResolveInstallPackages(19, []string{alias}, false)
+				if len(got.Packages) != 0 || !slices.Equal(got.NoPackage, []string{alias}) {
+					t.Errorf("%s should be unavailable, got %+v", alias, got)
+				}
+			}
+			for _, alias := range []string{"pg18-server", "pgsql-common"} {
+				if got := ResolveInstallPackages(19, []string{alias}, false); len(got.Packages) == 0 {
+					t.Errorf("%s should resolve independently of -v 19: %+v", alias, got)
+				}
 			}
 		})
 	}

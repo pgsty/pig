@@ -4,7 +4,6 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package cmd
 
 import (
-	"errors"
 	"pig/cli/ext"
 	"pig/cli/install"
 	"pig/internal/config"
@@ -73,7 +72,7 @@ Examples:
 		// Plan mode: show plan without executing install.
 		if installPlan {
 			plan, err := install.BuildInstallPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
-			if err != nil && errors.Is(err, install.ErrInvalidPackageName) {
+			if err != nil && output.StatusCodeOf(err, 0) != 0 {
 				return handleExtProbeError(err)
 			}
 			return handlePlanOutput(plan)
@@ -91,7 +90,7 @@ Examples:
 			}
 			return nil
 		})
-		if !config.IsStructuredOutput() && errors.Is(err, install.ErrInvalidPackageName) {
+		if !config.IsStructuredOutput() && output.StatusCodeOf(err, 0) != 0 {
 			return handleExtProbeError(err)
 		}
 		return err
