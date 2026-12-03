@@ -47,6 +47,16 @@ func (o PackagePlanOptions) Command(prefix string, names []string) string {
 	return utils.ShellQuoteArgs(append(args, names...))
 }
 
+func invalidPackagePlan(command string, err error) *output.Plan {
+	return &output.Plan{
+		Command:  command,
+		Actions:  []output.Action{},
+		Affects:  []output.Resource{},
+		Expected: "error: " + err.Error(),
+		Risks:    []string{err.Error()},
+	}
+}
+
 // ============================================================================
 // BuildAddPlan
 // ============================================================================
@@ -55,6 +65,9 @@ func (o PackagePlanOptions) Command(prefix string, names []string) string {
 // an error if resolved packages violate package-manager operand boundaries.
 func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Plan, error) {
 	command := opts.Command("pig ext add", names)
+	if err := ValidatePackageNames(names); err != nil {
+		return invalidPackagePlan(command, err), err
+	}
 	if Catalog == nil {
 		return &output.Plan{
 			Command:  command,
@@ -78,13 +91,7 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.P
 
 	resolution := ResolveExtensionPackages(pgVer, names, true)
 	if err := validateResolvedOperationPackages(pkgOpInstall, resolution); err != nil {
-		return &output.Plan{
-			Command:  command,
-			Actions:  []output.Action{},
-			Affects:  []output.Resource{},
-			Expected: fmt.Sprintf("error: %v", err),
-			Risks:    []string{err.Error()},
-		}, err
+		return invalidPackagePlan(command, err), err
 	}
 	resolved := resolution.resolved
 	actions := buildPackageActions(resolution, pkgOpInstall, opts.Yes)
@@ -232,13 +239,7 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	pgVer = packageMajor(pgVer, names)
 	opts.Target = MajorProbeOptions{Version: pgVer}
 	if err := ValidateRemovalOperands(names); err != nil {
-		return &output.Plan{
-			Command:  opts.Command("pig ext rm", names),
-			Actions:  []output.Action{},
-			Affects:  []output.Resource{},
-			Expected: fmt.Sprintf("error: %v", err),
-			Risks:    []string{err.Error()},
-		}, err
+		return invalidPackagePlan(opts.Command("pig ext rm", names), err), err
 	}
 	if Catalog == nil {
 		return &output.Plan{
@@ -261,13 +262,7 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 
 	resolution := ResolveExtensionPackages(pgVer, names, false)
 	if err := validateResolvedOperationPackages(pkgOpRemove, resolution); err != nil {
-		return &output.Plan{
-			Command:  opts.Command("pig ext rm", names),
-			Actions:  []output.Action{},
-			Affects:  []output.Resource{},
-			Expected: fmt.Sprintf("error: %v", err),
-			Risks:    []string{err.Error()},
-		}, err
+		return invalidPackagePlan(opts.Command("pig ext rm", names), err), err
 	}
 	blocked := checkRemovalSafety(pgVer, resolution)
 	replayMajor, replayRisks := removalReplayTarget(pgVer, names, resolution, blocked)

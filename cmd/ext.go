@@ -129,7 +129,7 @@ var extAddCmd = &cobra.Command{
 	Short:       "install postgres extension",
 	Aliases:     []string{"a", "install", "ins"},
 	Annotations: ancsAnn("pig ext add", "action", "stable", "restricted", true, "low", "none", "root", 10000),
-	Args:        cobra.MinimumNArgs(1),
+	Args:        cobra.MatchAll(cobra.MinimumNArgs(1), extOperandArgs(ext.ValidatePackageNames)),
 	Example: `
 Description:
   pig ext add     pg_duckdb                  # install one extension
@@ -173,7 +173,7 @@ var extRmCmd = &cobra.Command{
 	Short:       "remove postgres extension",
 	Aliases:     []string{"r", "remove"},
 	Annotations: ancsAnn("pig ext rm", "action", "stable", "restricted", false, "medium", "recommended", "root", 10000),
-	Args:        cobra.MinimumNArgs(1),
+	Args:        cobra.MatchAll(cobra.MinimumNArgs(1), extOperandArgs(ext.ValidateRemovalOperands)),
 	Long: `Remove operating-system packages selected by extension names or explicit aliases.
 
 PostgreSQL server packages, shared contrib bundles, and replacement kernels are
@@ -200,9 +200,6 @@ the plan does not predict all package-manager dependency removals.`,
   pig ext rm orioledb-server -v 17 --plan     # preview explicit OrioleDB kernel removal
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := ext.ValidateRemovalOperands(args); err != nil {
-			return handleExtProbeError(err)
-		}
 		target := extTarget()
 		pgVer, err := target.ProbePackageVersion(args)
 		if err != nil {
@@ -234,7 +231,7 @@ var extUpdateCmd = &cobra.Command{
 	Short:       "update installed extensions for current pg version",
 	Aliases:     []string{"u", "upd"},
 	Annotations: ancsAnn("pig ext update", "action", "stable", "restricted", true, "low", "none", "root", 10000),
-	Args:        cobra.ArbitraryArgs,
+	Args:        extOperandArgs(ext.ValidateUpdateOperands),
 	Example: `
 Description:
   pig ext update                     # no-op (safety), requires explicit targets
@@ -248,10 +245,6 @@ Description:
 		if len(args) == 0 {
 			result := extUpdateExec(extPgVer, args, extYes)
 			return handleAuxResult(result)
-		}
-
-		if err := ext.ValidateUpdateOperands(args); err != nil {
-			return handleExtProbeError(err)
 		}
 
 		pgVer, err := extUpdateProbeVersionExec(extTarget(), args)
@@ -360,6 +353,19 @@ var extAvailCmd = &cobra.Command{
 
 func extTarget() ext.MajorProbeOptions {
 	return ext.MajorProbeOptions{Version: extPgVer, PGConfig: extPgConfig, CodedErrors: true}
+}
+
+func extOperandArgs(validate func([]string) error) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := validate(args); err != nil {
+			if formatErr := initOutputFormat(); formatErr != nil {
+				return formatErr
+			}
+			applyStructuredOutputSilence(cmd)
+			return handleExtProbeError(err)
+		}
+		return nil
+	}
 }
 
 func init() {

@@ -12,8 +12,7 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// ValidateUpdateOperands rejects unsupported version specifiers (name=version)
-// before probing or resolution so update never diverges from OpenHalo target checks.
+// ValidateUpdateOperands checks extension names and rejects version specifiers before update.
 func ValidateUpdateOperands(names []string) error {
 	for _, raw := range names {
 		trimmed := strings.TrimSpace(raw)
@@ -21,7 +20,7 @@ func ValidateUpdateOperands(names []string) error {
 			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: extension update does not support '=version' specifiers", ErrInvalidPackageName, trimmed)}
 		}
 	}
-	return nil
+	return ValidatePackageNames(names)
 }
 
 // UpgradeExtensions updates extensions and returns a structured Result

@@ -210,6 +210,24 @@ func TestExtRmSafetyBlocked(t *testing.T) {
 	}
 }
 
+func TestExtPackageCommandsRejectOptionLikeNames(t *testing.T) {
+	bin := newExtRmSafetyFakeBin(t)
+	for _, args := range [][]string{
+		{"add", "-y", "--", "--dry-run", "postgis"},
+		{"add", "--plan", "--", "postgis", "--dry-run"},
+		{"rm", "-y", "-v", "18", "--", "--dry-run", "postgis"},
+		{"rm", "--plan", "--", "postgis", " --dry-run"},
+		{"update", "-m", "-p", "/missing/pg_config", "--", "postgis", "--dry-run"},
+	} {
+		stdout, stderr, exit := runExtRmSafetyCommand(t, bin, config.DistroDEB, append([]string{"-o", "json", "ext"}, args...)...)
+		var result output.Result
+		decodeExtRmSafetyOutput(t, "json", stdout, &result)
+		if exit != 2 || result.Code != output.CodeExtensionInvalidArgs || result.Success || stderr != "" {
+			t.Errorf("%v: exit=%d stdout=%s stderr=%s", args, exit, stdout, stderr)
+		}
+	}
+}
+
 func TestExtRmSafetyProtectedOperands(t *testing.T) {
 	bin := newExtRmSafetyFakeBin(t)
 	for _, distro := range []string{config.DistroDEB, config.DistroEL} {

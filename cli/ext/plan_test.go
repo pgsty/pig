@@ -1,6 +1,7 @@
 package ext
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -398,6 +399,27 @@ func TestBuildAddPlan_EmptyNames(t *testing.T) {
 	}
 	if len(plan.Actions) != 0 {
 		t.Fatalf("expected no actions for empty names, got %d", len(plan.Actions))
+	}
+}
+
+func TestExtensionOperationsRejectOptionLikeNamesBeforeCatalogLookup(t *testing.T) {
+	original := Catalog
+	Catalog = nil
+	t.Cleanup(func() { Catalog = original })
+	names := []string{"postgis", "--dry-run"}
+	for _, run := range []func(int, []string, bool) *output.Result{AddExtensions, RmExtensions, UpgradeExtensions} {
+		if result := run(18, names, true); result.Code != output.CodeExtensionInvalidArgs {
+			t.Errorf("expected an operand error before catalog lookup, got %+v", result)
+		}
+	}
+	for _, build := range []func(int, []string, PackagePlanOptions) (*output.Plan, error){BuildAddPlan, BuildRmPlan} {
+		plan, err := build(18, names, PackagePlanOptions{})
+		if !errors.Is(err, ErrInvalidPackageName) || plan == nil || len(plan.Actions) != 0 {
+			t.Fatalf("expected a rejected plan with zero actions, got %+v, %v", plan, err)
+		}
+		if !strings.HasSuffix(plan.Command, " -- postgis --dry-run") {
+			t.Errorf("rejected plan lost the operand boundary: %q", plan.Command)
+		}
 	}
 }
 
@@ -829,13 +851,13 @@ func TestPackagePlansPreserveTargetAndOperands(t *testing.T) {
 	cleanup := setupPlanParityCatalog()
 	defer cleanup()
 	opts := PackagePlanOptions{Target: MajorProbeOptions{PGConfig: "dir with space/pg_config"}, Yes: true}
-	names := []string{"alpha", "-fixture", "two words"}
+	names := []string{"alpha", "fixture-ext", "two words"}
 	add, err := BuildAddPlan(17, names, opts)
-	if want := "pig ext add -p 'dir with space/pg_config' -y -- alpha -fixture 'two words'"; err != nil || add.Command != want {
+	if want := "pig ext add -p 'dir with space/pg_config' -y alpha fixture-ext 'two words'"; err != nil || add.Command != want {
 		t.Errorf("add command = %q, %v, want %q", add.Command, err, want)
 	}
 	rm, err := BuildRmPlan(17, names, opts)
-	if want := "pig ext rm -v 17 -y -- alpha -fixture 'two words'"; err != nil || rm.Command != want {
+	if want := "pig ext rm -v 17 -y alpha fixture-ext 'two words'"; err != nil || rm.Command != want {
 		t.Errorf("remove command = %q, %v, want %q", rm.Command, err, want)
 	}
 	rm, err = BuildRmPlan(18, []string{"openhalo"}, PackagePlanOptions{})

@@ -13,6 +13,9 @@ import (
 // AddExtensions installs extensions and returns a structured Result
 // This function is used for YAML/JSON output modes
 func AddExtensions(pgVer int, names []string, yes bool) *output.Result {
+	if err := ValidatePackageNames(names); err != nil {
+		return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+	}
 	prep, result := prepareExtensionPkgOp(preparePkgOpOptions{
 		Operation:             pkgOpInstall,
 		PgVersion:             pgVer,

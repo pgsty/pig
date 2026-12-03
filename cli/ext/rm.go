@@ -11,8 +11,7 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// ValidateRemovalOperands rejects unsupported version specifiers (name=version)
-// before probing or resolution so removal never diverges from OpenHalo target checks.
+// ValidateRemovalOperands checks extension names and rejects version specifiers before removal.
 func ValidateRemovalOperands(names []string) error {
 	for _, raw := range names {
 		trimmed := strings.TrimSpace(raw)
@@ -20,7 +19,7 @@ func ValidateRemovalOperands(names []string) error {
 			return &invalidPackageNameError{msg: fmt.Sprintf("%s %q: extension removal does not support '=version' specifiers", ErrInvalidPackageName, trimmed)}
 		}
 	}
-	return nil
+	return ValidatePackageNames(names)
 }
 
 // RmExtensions removes extensions and returns a structured Result
