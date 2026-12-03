@@ -286,7 +286,7 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	}
 	var warnings []string
 	if templateKernel(mode) == "mongo" && major == 19 {
-		warnings = append(warnings, "Mongo on PostgreSQL 19 requires PG 19 DocumentDB packages on the deployment hosts; use 16–18 with the Pigsty v4.6.0 package set")
+		warnings = append(warnings, "Mongo on PostgreSQL 19 requires PG 19 DocumentDB packages on the deployment hosts. Use PostgreSQL 16–18 if those packages are unavailable.")
 	}
 	if requested > 0 && major != requested {
 		warnings = append(warnings, fmt.Sprintf("pg_version %d ignored: %s template pins PostgreSQL %d", requested, mode, major))

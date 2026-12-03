@@ -3,23 +3,23 @@
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
 [![Version: v1.11.0](https://img.shields.io/badge/version-v1.11.0-slategray?style=flat)](https://github.com/pgsty/pig/releases/tag/v1.11.0)
-[![Pigsty: v4.6.0](https://img.shields.io/badge/Pigsty-v4.6.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
+[![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Extensions: 632](https://img.shields.io/badge/extensions-632-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/pgsty/pig)
 
 [**pig**](https://pig.pgsty.com/intro/) is an open-source PostgreSQL and extension package manager for [mainstream](https://pigsty.io/ext/os/) (EL/Debian/Ubuntu) Linux.
 
-Install PostgreSQL 15–19 and explore a catalog of [632 packaged entries](https://pigsty.io/ext/list) on `amd64` or `arm64` hosts through the native OS package manager.
+Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's catalog lists [632 extensions](https://pigsty.io/ext/list).
 
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of 2,818 catalogued PostgreSQL extensions.
 
 ## Current catalog snapshot
 
-The bundled catalog contains **632 packaged entries**. The entries map to **525** distinct package names when PostgreSQL contrib modules are included, and the package view used for availability reports covers **462** non-contrib package families. The full PGEXT.CLOUD directory contains **2,818** ecosystem entries, including packaged, source-only, and provider-specific extensions.
+The bundled extension catalog contains **632 entries**, including packaged SQL utilities. The entries map to **525** distinct package names when PostgreSQL contrib modules are included, and the package view used for availability reports covers **462** non-contrib package families. The full PGEXT.CLOUD directory contains **2,818** ecosystem entries, including packaged, source-only, and provider-specific extensions.
 
-The count follows the catalog directory-entry contract: it measures coverage, while package names, platform availability, PostgreSQL-major support, and database enablement remain separate properties. Run `pig ext reload` to use a newer catalog in place of the bundled **632-entry** snapshot.
+Use `pig ext avail` to check package availability for your platform and PostgreSQL major. Run `pig ext reload` to use a newer catalog in place of the bundled **632-entry** snapshot.
 
 [![PostgreSQL Extension Ecosystem](https://pigsty.io/img/pigsty/ecosystem.jpg)](https://medium.com/@fengruohang/postgres-is-eating-the-database-world-157c204dcfc4)
 

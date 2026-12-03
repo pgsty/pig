@@ -5,7 +5,7 @@
 #==============================================================#
 VERSION=v1.11.0
 PIG_VERSION:=$(patsubst v%,%,$(VERSION))
-PIGSTY_VERSION:=4.6.0
+PIGSTY_VERSION:=4.7.0
 GORELEASER_VERSION:=v2.20.3
 GORELEASER:=go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
 DOCS_DIR?=../pig.pgsty.com

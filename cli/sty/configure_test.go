@@ -702,7 +702,7 @@ func TestConfigureForkPGVersions(t *testing.T) {
 			got := string(result.Document.Bytes())
 			wantWarnings := []string(nil)
 			if tc.mode == "fork/mongo" && tc.want == 19 {
-				wantWarnings = []string{"Mongo on PostgreSQL 19 requires PG 19 DocumentDB packages on the deployment hosts; use 16–18 with the Pigsty v4.6.0 package set"}
+				wantWarnings = []string{"Mongo on PostgreSQL 19 requires PG 19 DocumentDB packages on the deployment hosts. Use PostgreSQL 16–18 if those packages are unavailable."}
 			}
 			if result.EffectivePGVersion != tc.want || strings.Count(got, fmt.Sprintf("pg_version: %d", tc.want)) != pins ||
 				!strings.Contains(got, fmt.Sprintf("[pg%d-main]", tc.want)) || !slices.Equal(result.Warnings, wantWarnings) {

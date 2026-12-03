@@ -53,8 +53,8 @@ func TestReleaseMetadataVersionsAgree(t *testing.T) {
 	wantExtCount := strconv.Itoa(len(ec.Extensions))
 	for _, check := range []struct{ name, got string }{
 		{"README extensions badge", find("README extensions badge", readme, `badge/extensions-(\d+)-`)},
-		{"README lead packaged entries", find("README lead packaged entries", readme, `\[(\d+) packaged entries\]`)},
-		{"README snapshot packaged entries", find("README snapshot packaged entries", readme, `\*\*(\d+) packaged entries\*\*`)},
+		{"README cataloged extensions", find("README cataloged extensions", readme, `\[(\d+) extensions\]`)},
+		{"README snapshot entries", find("README snapshot entries", readme, `\*\*(\d+) entries\*\*`)},
 		{"README release entry metric", find("README release entry metric", readme, `(\d+)-entry`)},
 		{"README catalog entries link", find("README catalog entries link", readme, `\[full list of (\d+) catalog entries\]`)},
 	} {
