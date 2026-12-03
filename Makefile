@@ -9,6 +9,8 @@ PIGSTY_VERSION:=4.7.0
 GORELEASER_VERSION:=v2.20.3
 GORELEASER:=go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
 DOCS_DIR?=../pig.pgsty.com
+REPO_DIR?=../repo
+REPO_CATALOG?=cli/repo/assets/repo.yml
 
 # Build Variables
 BRANCH=$(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -94,6 +96,14 @@ release-new: gr-release
 u: upload
 upload: release-guard
 	bin/upload.sh $(VERSION)
+
+# Catalog downloaded by pig repo reload.
+repo-copy:
+	cp -p "$(REPO_CATALOG)" "$(REPO_DIR)/ext/data/repo.yml"
+repo-upload: repo-copy
+	rclone copyto --checksum "$(REPO_DIR)/ext/data/repo.yml" cos:/repo-1304744452/ext/data/repo.yml
+	rclone copyto --checksum "$(REPO_DIR)/ext/data/repo.yml" cf:/repo/ext/data/repo.yml
+
 tag:
 	@printf '%s\n' "$(VERSION)" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "invalid release version: $(VERSION)" >&2; exit 2; }
 	@test -z "$$(git status --porcelain)" || { echo "tag requires a clean worktree" >&2; exit 1; }
@@ -139,4 +149,4 @@ dc: docs-check
 
 .PHONY: run build clean rel release release-linux build-linux-amd64 build-linux-arm64 linux-amd64 linux-arm64 \
  gr-install gr-snapshot gr-build gr-local gr-release gr-prod-release gr-check release-new \
- upload tag docs-guard docs-serve docs-build docs-check d db dc r b c arm amd 2m 2c 2a 2j
+ upload repo-copy repo-upload tag docs-guard docs-serve docs-build docs-check d db dc r b c arm amd 2m 2c 2a 2j
