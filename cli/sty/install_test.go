@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"pig/cli/license"
@@ -512,17 +513,19 @@ func createCustomTarball(t *testing.T, filePath string, content []byte) []byte {
 		t.Fatalf("failed to write root dir header: %v", err)
 	}
 
-	hdr := &tar.Header{
-		Name:     filePath,
-		Mode:     0644,
-		Size:     int64(len(content)),
-		Typeflag: tar.TypeReg,
-	}
-	if err := tw.WriteHeader(hdr); err != nil {
-		t.Fatalf("failed to write custom file header %s: %v", filePath, err)
-	}
-	if _, err := tw.Write(content); err != nil {
-		t.Fatalf("failed to write custom file content %s: %v", filePath, err)
+	if filePath != "" {
+		hdr := &tar.Header{
+			Name:     filePath,
+			Mode:     0644,
+			Size:     int64(len(content)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("failed to write custom file header %s: %v", filePath, err)
+		}
+		if _, err := tw.Write(content); err != nil {
+			t.Fatalf("failed to write custom file content %s: %v", filePath, err)
+		}
 	}
 
 	if err := tw.Close(); err != nil {
@@ -582,4 +585,56 @@ func createSymlinkTarball(t *testing.T, linkPath, linkTarget string, files map[s
 		t.Fatalf("failed to close gzip writer: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func TestStyInitRequiresOverlayContent(t *testing.T) {
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = &versionListTransport{}
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	for _, tc := range []struct {
+		name, entry       string
+		existing, success bool
+	}{
+		{"bare root", "", false, false},
+		{"root over installation", "", true, false},
+		{"only filtered PKI", "pigsty/files/pki/ca.key", false, false},
+		{"only protected inventory", "pigsty/pigsty.yml", true, true},
+		{"first inventory", "pigsty/pigsty.yml", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "pigsty")
+			inventoryPath := filepath.Join(target, "pigsty.yml")
+			if tc.existing {
+				if err := os.Mkdir(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(inventoryPath, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			downloads := t.TempDir()
+			archive := filepath.Join(downloads, "pigsty-v4.6.0.tgz")
+			if err := os.WriteFile(archive, createCustomTarball(t, tc.entry, []byte("archive")), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := Init(InitOptions{Version: "v4.6.0", DownloadDir: downloads, TargetPath: target, Force: tc.existing, AcceptEULA: true})
+			if (err == nil) != tc.success {
+				t.Fatalf("install=%v want success=%v", err, tc.success)
+			}
+			if !tc.success && !tc.existing {
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Fatalf("target created: %v", err)
+				}
+				return
+			}
+			want := "archive"
+			if tc.existing {
+				want = "original"
+			}
+			body, err := os.ReadFile(inventoryPath)
+			if err != nil || string(body) != want {
+				t.Fatalf("inventory=%q err=%v", body, err)
+			}
+		})
+	}
 }

@@ -7,8 +7,10 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -104,45 +106,10 @@ func ExtractTarGzOverlay(r io.Reader, dst string, skip func(relPath string) bool
 		return fmt.Errorf("failed to resolve destination path: %w", err)
 	}
 	limited := &io.LimitedReader{R: gz, N: maxStream + 1}
-	tr := tar.NewReader(limited)
-	entries := 0
-	var total int64
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			_ = gz.Close()
-			return fmt.Errorf("failed to read tar entry: %w", err)
-		}
-		if header == nil || header.Typeflag == tar.TypeXGlobalHeader {
-			continue
-		}
-		entries++
-		if entries > maxEntries {
-			_ = gz.Close()
-			return fmt.Errorf("archive has more than %d entries", maxEntries)
-		}
-		relPath, target, err := resolveOverlayTargetPath(dstAbs, header.Name)
-		if err != nil {
-			_ = gz.Close()
-			return err
-		}
-		if relPath == "" {
-			continue
-		}
-		if skip != nil && skip(relPath) {
-			continue
-		}
-		if err := rejectSymlinkParents(dstAbs, target); err != nil {
-			_ = gz.Close()
-			return err
-		}
-		if err := extractOverlayEntry(header, target, dstAbs, tr, &total); err != nil {
-			_ = gz.Close()
-			return fmt.Errorf("failed to extract %s: %w", target, err)
-		}
+	directories, err := extractOverlayEntries(tar.NewReader(limited), dstAbs, skip)
+	if err != nil {
+		_ = gz.Close()
+		return err
 	}
 	if _, err := io.Copy(io.Discard, limited); err != nil {
 		_ = gz.Close()
@@ -155,7 +122,57 @@ func ExtractTarGzOverlay(r io.Reader, dst string, skip func(relPath string) bool
 	if err := gz.Close(); err != nil {
 		return fmt.Errorf("failed to validate gzip trailer: %w", err)
 	}
-	return nil
+	return directories.restoreModes()
+}
+
+func extractOverlayEntries(tr *tar.Reader, dstAbs string, skip func(string) bool) (overlayDirectories, error) {
+	entries := 0
+	hasContent := false
+	directories := make(overlayDirectories)
+	var total int64
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read tar entry: %w", err)
+		}
+		if header == nil || header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		entries++
+		if entries > maxEntries {
+			return nil, fmt.Errorf("archive has more than %d entries", maxEntries)
+		}
+		relPath, target, err := resolveOverlayTargetPath(dstAbs, header.Name)
+		if err != nil {
+			return nil, err
+		}
+		if relPath == "" {
+			continue
+		}
+		if skip != nil && skip(relPath) {
+			// A protected-only upgrade can retain an existing payload. Skipping
+			// an absent path cannot turn an empty first install into a success.
+			if !hasContent && rejectSymlinkParents(dstAbs, target) == nil {
+				_, err := os.Lstat(target)
+				hasContent = err == nil
+			}
+			continue
+		}
+		if err := rejectSymlinkParents(dstAbs, target); err != nil {
+			return nil, err
+		}
+		if err := extractOverlayEntry(header, target, dstAbs, tr, &total, directories); err != nil {
+			return nil, fmt.Errorf("failed to extract %s: %w", target, err)
+		}
+		hasContent = true
+	}
+	if !hasContent {
+		return nil, fmt.Errorf("archive has no content beneath its top-level directory")
+	}
+	return directories, nil
 }
 
 func resolveOverlayTargetPath(dstAbs, archivePath string) (string, string, error) {
@@ -181,16 +198,65 @@ func resolveOverlayTargetPath(dstAbs, archivePath string) (string, string, error
 	return relPath, targetAbs, nil
 }
 
-func extractOverlayEntry(header *tar.Header, target, dstAbs string, reader *tar.Reader, total *int64) error {
+// Track implicit parents too: a tar directory header may follow its children.
+// ModeDir marks a new directory without an explicit archive mode.
+type overlayDirectories map[string]os.FileMode
+
+func (dirs overlayDirectories) ensure(root, path string, mode os.FileMode) error {
+	if path == root {
+		return os.MkdirAll(root, 0o755)
+	}
+	if _, created := dirs[path]; created {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("archive directory conflicts with existing path: %s", path)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	if err := dirs.ensure(root, filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.Mkdir(path, mode); err != nil {
+		return err
+	}
+	dirs[path] = os.ModeDir
+	return nil
+}
+
+func (dirs overlayDirectories) restoreModes() error {
+	// Descendants sort after their parents regardless of tar entry order.
+	for _, path := range slices.Backward(slices.Sorted(maps.Keys(dirs))) {
+		if mode := dirs[path]; mode != os.ModeDir {
+			if err := os.Chmod(path, mode); err != nil {
+				return fmt.Errorf("restore directory mode for %s: %w", path, err)
+			}
+		}
+	}
+	return nil
+}
+
+func extractOverlayEntry(header *tar.Header, target, dstAbs string, reader *tar.Reader, total *int64, dirs overlayDirectories) error {
 	switch header.Typeflag {
 	case tar.TypeDir:
-		return os.MkdirAll(target, os.FileMode(header.Mode))
+		if err := dirs.ensure(dstAbs, target, os.FileMode(header.Mode).Perm()|0o700); err != nil {
+			return err
+		}
+		if _, created := dirs[target]; created {
+			dirs[target] = os.FileMode(header.Mode).Perm()
+		}
+		return nil
 	case tar.TypeReg, 0:
 		if header.Size < 0 || header.Size > maxFile || *total > maxTotal-header.Size {
 			return fmt.Errorf("archive entry is too large: %s", header.Name)
 		}
 		*total += header.Size
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := dirs.ensure(dstAbs, filepath.Dir(target), 0o755); err != nil {
 			return fmt.Errorf("failed to create parent directory: %w", err)
 		}
 		if err := ensureOverlayRegularTarget(target); err != nil {
@@ -212,7 +278,7 @@ func extractOverlayEntry(header *tar.Header, target, dstAbs string, reader *tar.
 			return fmt.Errorf("failed to close file: %w", err)
 		}
 	case tar.TypeSymlink:
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := dirs.ensure(dstAbs, filepath.Dir(target), 0o755); err != nil {
 			return fmt.Errorf("failed to create parent directory for symlink: %w", err)
 		}
 		if err := validateOverlaySymlink(dstAbs, target, header.Linkname); err != nil {

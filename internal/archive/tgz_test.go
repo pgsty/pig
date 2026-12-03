@@ -334,6 +334,18 @@ func TestExtractTarGzOverlayStripsRootAndSkipsProtected(t *testing.T) {
 }
 
 func TestExtractTarGzOverlayGuards(t *testing.T) {
+	t.Run("empty archive rejected", func(t *testing.T) {
+		pkg := makeTarGzEntries(t)
+		f, err := os.Open(pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := ExtractTarGzOverlay(f, t.TempDir(), nil); err == nil {
+			t.Fatal("expected error for empty overlay archive")
+		}
+	})
+
 	t.Run("hardlink rejected", func(t *testing.T) {
 		pkg := makeTarGzEntries(t,
 			tarGzEntry{header: &tar.Header{Name: "pigsty/a.txt", Mode: 0o644, Size: 2, Typeflag: tar.TypeReg}, body: []byte("ok")},
@@ -346,6 +358,41 @@ func TestExtractTarGzOverlayGuards(t *testing.T) {
 		defer f.Close()
 		if err := ExtractTarGzOverlay(f, t.TempDir(), nil); err == nil {
 			t.Fatal("expected error for hardlink in overlay archive")
+		}
+	})
+
+	t.Run("readonly dir still allows child extraction", func(t *testing.T) {
+		pkg := makeTarGzEntries(t,
+			tarGzEntry{header: &tar.Header{Name: "pigsty/rodir/", Mode: 0o555, Typeflag: tar.TypeDir}},
+			tarGzEntry{header: &tar.Header{Name: "pigsty/rodir/nested/child.txt", Mode: 0o644, Size: 2, Typeflag: tar.TypeReg}, body: []byte("ok")},
+			tarGzEntry{header: &tar.Header{Name: "pigsty/rodir/nested/", Mode: 0o511, Typeflag: tar.TypeDir}},
+			tarGzEntry{header: &tar.Header{Name: "pigsty/keep/", Mode: 0o777, Typeflag: tar.TypeDir}},
+		)
+		f, err := os.Open(pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		dst := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dst, "keep"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			for _, dir := range []string{"rodir", "rodir/nested"} {
+				_ = os.Chmod(filepath.Join(dst, dir), 0700)
+			}
+		})
+		if err := ExtractTarGzOverlay(f, dst, nil); err != nil {
+			t.Fatalf("ExtractTarGzOverlay failed on 0555 dir: %v", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dst, "rodir", "nested", "child.txt")); err != nil || string(got) != "ok" {
+			t.Fatalf("child.txt = %q, err=%v", got, err)
+		}
+		for dir, mode := range map[string]os.FileMode{"rodir": 0555, "rodir/nested": 0511, "keep": 0700} {
+			info, err := os.Stat(filepath.Join(dst, dir))
+			if err != nil || info.Mode().Perm() != mode {
+				t.Fatalf("%s: %v %v, want %04o", dir, info, err, mode)
+			}
 		}
 	})
 }
