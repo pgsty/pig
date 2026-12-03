@@ -334,14 +334,18 @@ func TestOpenHaloPackagesResolveOnlyForThePG19Kernel(t *testing.T) {
 	} {
 		t.Run(platform.osCode, func(t *testing.T) {
 			t.Cleanup(withResolveAliasTestEnv(t, platform.osType, "", platform.osCode, "amd64", loadEmbeddedCatalogForTest(t)))
-			for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19", "aux_mysql", "OpenHalo-19", "AUX_MYSQL"} {
+			for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19", "openhalodb-19", "aux_mysql", "OpenHalo-19", "AUX_MYSQL"} {
 				result := ResolveInstallPackages(18, []string{alias}, false)
+				extResult := ResolveExtensionPackages(19, []string{alias}, false)
 				if platform.available {
 					if len(result.Packages) != 1 || result.Packages[0] != "openhalodb-19" {
-						t.Errorf("%s resolved to %v", alias, result.Packages)
+						t.Errorf("%s install resolved to %v", alias, result.Packages)
 					}
-				} else if len(result.Packages) != 0 {
-					t.Errorf("%s resolved on an unsupported OS: %v", alias, result.Packages)
+					if len(extResult.Packages) != 1 || extResult.Packages[0] != "openhalodb-19" {
+						t.Errorf("%s ext resolved to %v", alias, extResult.Packages)
+					}
+				} else if len(result.Packages) != 0 || len(extResult.Packages) != 0 {
+					t.Errorf("%s resolved on an unsupported OS: install=%v ext=%v", alias, result.Packages, extResult.Packages)
 				}
 			}
 			for _, name := range []string{"openhalo14", "openhalo-18", "openhalodb-14", "openhalodb-18"} {

@@ -315,6 +315,9 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 
 func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {
 	if a.catalog != nil {
+		if baseName == OpenHaloPackage {
+			return OpenHaloPackage, baseName, nil, packageRaw, ""
+		}
 		if baseName == "aux_mysql" {
 			return OpenHaloPackage, baseName, a.catalog.ExtNameMap[baseName], packageExtension, ""
 		}

@@ -303,6 +303,11 @@ func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 		t.Run("confirmation_is_not_authorization", func(t *testing.T) {
 			removalSafetyBlocked(t, 18, []string{"pg_trgm"}, false, "pg_trgm")
 		})
+		for _, names := range [][]string{{OpenHaloPackage}, {"openhalo-19", OpenHaloPackage}, {"vector", OpenHaloPackage}} {
+			for _, yes := range []bool{false, true} {
+				removalSafetyBlocked(t, 19, names, yes, names[len(names)-1])
+			}
+		}
 		t.Run("openhalo_alias_with_bundled_extension", func(t *testing.T) {
 			removalSafetyBlocked(t, 19, []string{"openhalo-19", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
 		})
