@@ -68,6 +68,14 @@ func SupportsOS(osCode string, ver int) bool {
 	}
 }
 
+// DefaultPGTDEMajor selects the preferred kernel recipe on the target OS.
+func DefaultPGTDEMajor(osCode string) int {
+	if SupportsOS(osCode, 19) {
+		return 19
+	}
+	return 18
+}
+
 // IsInstallableForOS reports whether ver is installable and supported on osCode.
 func IsInstallableForOS(osCode string, ver int) bool {
 	return IsInstallable(ver) && SupportsOS(osCode, ver)

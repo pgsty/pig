@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/pgver"
 	"pig/internal/utils"
 	"strings"
 	"time"
@@ -22,13 +21,11 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 		return output.Fail(output.CodeExtensionInvalidArgs, "no extension names provided")
 	}
 
-	if err := ValidateOpenHaloPackages(names, 0); err != nil {
-		return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
-	}
-
-	if pgVer == 0 {
-		logrus.Debugf("no PostgreSQL version specified, set target version to the default major version: %d", pgver.DefaultMajor)
-		pgVer = pgver.DefaultMajor
+	pgVer = packageMajor(pgVer, names)
+	for _, name := range names {
+		if err := validateKernelPackage(name, pgVer, 0); err != nil {
+			return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+		}
 	}
 
 	if importPath == "" {

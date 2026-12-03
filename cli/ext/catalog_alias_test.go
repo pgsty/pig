@@ -491,8 +491,8 @@ func TestPlatformAliasesIncludesPgTDEAlias(t *testing.T) {
 		osCode string
 		want   string
 	}{
-		{name: "el", osType: config.DistroEL, osCode: "el9", want: "pgtde-18,pgtde-18-contrib"},
-		{name: "deb", osType: config.DistroDEB, osCode: "u24", want: "pgtde-18 pgtde-18-contrib"},
+		{name: "el", osType: config.DistroEL, osCode: "el9", want: "pgtde-$v,pgtde-$v-contrib"},
+		{name: "deb", osType: config.DistroDEB, osCode: "u24", want: "pgtde-$v pgtde-$v-contrib"},
 	}
 
 	for _, tt := range tests {
@@ -503,6 +503,42 @@ func TestPlatformAliasesIncludesPgTDEAlias(t *testing.T) {
 			aliases := platformAliases(config.OSType)
 			if got := aliases["pgtde"]; got != tt.want {
 				t.Fatalf("pgtde alias = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPGTDEPackageTargets(t *testing.T) {
+	for _, tc := range []struct {
+		osType, osCode string
+		major, want    int // zero want means the requested major is unavailable
+	}{
+		{config.DistroEL, "el9", 0, 19}, {config.DistroDEB, "u24", 0, 19},
+		{config.DistroEL, "el9", 18, 18}, {config.DistroDEB, "u24", 19, 19},
+		{config.DistroEL, "el8", 18, 18}, {config.DistroEL, "el8", 0, 18},
+		{config.DistroEL, "el8", 19, 0}, {config.DistroDEB, "u24", 17, 0},
+		{config.DistroEL, "el9", 20, 0}, {config.DistroDEB, "d11", 18, 0}, {config.DistroDEB, "d11", 19, 0},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.osCode, tc.major), func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, tc.osType, "", tc.osCode, "amd64", loadEmbeddedCatalogForTest(t)))
+			for _, name := range []string{"pgtde", "pg_tde"} {
+				names := []string{name}
+				install := ResolveInstallPackages(tc.major, names, false)
+				add := ResolveExtensionPackages(tc.major, names, true)
+				if tc.want == 0 {
+					if len(install.Packages)+len(add.Packages) != 0 || !slices.Equal(install.NoPackage, names) || !slices.Equal(add.NoPackage, names) {
+						t.Fatalf("%s unexpectedly resolved: install=%+v add=%+v", name, install, add)
+					}
+					continue
+				}
+				kernel := fmt.Sprintf("pgtde-%d", tc.want)
+				want := []string{kernel}
+				if name == "pgtde" {
+					want = append(want, kernel+"-contrib")
+				}
+				if !slices.Equal(install.Packages, want) || !slices.Equal(add.Packages, want) {
+					t.Errorf("%s: install=%v add=%v want=%v", name, install.Packages, add.Packages, want)
+				}
 			}
 		})
 	}
@@ -735,4 +771,44 @@ func TestPlatformAliasesEl9Arm64UsesNoarchPatroniAliases(t *testing.T) {
 	if got := aliases["pgsql-common"]; got != "patroni.noarch patroni-etcd.noarch pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager" {
 		t.Fatalf("unexpected pgsql-common alias for el9 arm64: %q", got)
 	}
+}
+
+func TestPGTDEMixedPackageOperations(t *testing.T) {
+	removalSafetyPlatforms(t, func(t *testing.T) {
+		for _, major := range []int{18, 19, 0} {
+			target := major
+			if target == 0 {
+				target = 19
+			}
+			names := []string{"pgtde", "vector"}
+			kernel := fmt.Sprintf("pgtde-%d", target)
+			want := []string{kernel, kernel + "-contrib", Catalog.ExtNameMap["vector"].PackageName(target)}
+			imports, failed, bad := resolveImportPackages(newPackageAliases(Catalog), target, names)
+			if !slices.Equal(imports, want) || len(failed) > 0 || bad != "" {
+				t.Fatalf("import: %v %v %s", imports, failed, bad)
+			}
+			plan, err := BuildAddPlan(major, names, PackagePlanOptions{Yes: true})
+			if err != nil || len(plan.Affects) != len(want) {
+				t.Fatalf("add plan: %v %v", plan, err)
+			}
+			for i, r := range plan.Affects {
+				if r.Name != want[i] {
+					t.Fatalf("plan target=%v want=%v", plan.Affects, want)
+				}
+			}
+			for _, op := range []pkgOp{pkgOpInstall, pkgOpUpdate} {
+				calls := removalSafetyRecorder(t)
+				var ok bool
+				if op == pkgOpInstall {
+					ok = AddExtensions(major, names, true).Success
+				} else {
+					ok = UpgradeExtensions(major, names, true).Success
+				}
+				if !ok {
+					t.Fatalf("operation %d failed", op)
+				}
+				removalSafetyCalls(t, calls, buildPackageManagerCommand(op, true, want))
+			}
+		}
+	})
 }

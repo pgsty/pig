@@ -215,7 +215,8 @@ func TestRemovalSafetyEmbeddedForkExtensions(t *testing.T) {
 			{"babelfishpg_tsql", "babelfish-17", "babelfish", 17},
 			{"aux_mysql", "openhalodb-19", "openhalo", 19},
 			{"orioledb", "orioledb-16", "orioledb-server", 16},
-			{"pg_tde", "pgtde-18", "pgtde", 18},
+			{"pg_tde", "pgtde-18", "pgtde -v 18", 18},
+			{"pg_tde", "pgtde-19", "pgtde -v 19", 19},
 		} {
 			t.Run(test.name, func(t *testing.T) {
 				removalSafetyBlocked(t, test.major, []string{test.name}, true, test.name, test.pkg, test.alias)
@@ -238,7 +239,9 @@ func TestRemovalSafetyExplicitAliases(t *testing.T) {
 			{"openhalo openhalodb openhalo-19 openhalo19", 18},
 			{"agensgraph agens", 18},
 			{"polardb polar", 15},
-			{"pgtde percona-core percona-main cloudberry greenplum", 17},
+			{"pgtde", 18},
+			{"pgtde", 19},
+			{"percona-core percona-main cloudberry greenplum", 17},
 		} {
 			for _, alias := range strings.Fields(aliases.names) {
 				if alias == "greenplum" && config.OSType == config.DistroDEB {
@@ -310,6 +313,11 @@ func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 		}
 		t.Run("openhalo_alias_with_bundled_extension", func(t *testing.T) {
 			removalSafetyBlocked(t, 19, []string{"openhalo-19", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
+		})
+		t.Run("pgtde_group_does_not_authorize_extension", func(t *testing.T) {
+			for _, names := range [][]string{{"pgtde", "pg_tde"}, {"pg_tde", "pgtde"}} {
+				removalSafetyBlocked(t, 19, names, true, "pg_tde", "pgtde-19")
+			}
 		})
 		t.Run("blocked_mixed_major_plan", func(t *testing.T) {
 			plan := removalSafetyBlocked(t, 18, []string{"openhalo", "pg_trgm"}, false, "pg_trgm")

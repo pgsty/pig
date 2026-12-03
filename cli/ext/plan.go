@@ -8,7 +8,6 @@ package ext
 import (
 	"fmt"
 	"pig/internal/output"
-	"pig/internal/pgver"
 	"pig/internal/utils"
 	"slices"
 	"sort"
@@ -75,9 +74,7 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.P
 		}, nil
 	}
 
-	if pgVer == 0 {
-		pgVer = pgver.DefaultMajor
-	}
+	pgVer = packageMajor(pgVer, names)
 
 	resolution := ResolveExtensionPackages(pgVer, names, true)
 	if err := validateResolvedOperationPackages(pkgOpInstall, resolution); err != nil {
@@ -232,9 +229,7 @@ func buildAddRisks(resolved []resolvedExt, notFound, noPackage []string) []strin
 // BuildRmPlan constructs a structured execution plan for ext rm.
 // It shows what will happen without actually executing the removal.
 func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Plan, error) {
-	if pgVer == 0 {
-		pgVer = pgver.DefaultMajor
-	}
+	pgVer = packageMajor(pgVer, names)
 	opts.Target = MajorProbeOptions{Version: pgVer}
 	if err := ValidateRemovalOperands(names); err != nil {
 		return &output.Plan{

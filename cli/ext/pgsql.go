@@ -487,10 +487,11 @@ func ProbePostgresMajorVersion(opts MajorProbeOptions) (int, error) {
 	return 0, nil
 }
 
-// ProbePackageVersion probes the target PostgreSQL major version and validates
-// fixed-kernel package constraints (such as OpenHalo) when an explicit version
-// or pg_config path was requested.
+// ProbePackageVersion resolves the target major and checks kernel package constraints.
 func (opts MajorProbeOptions) ProbePackageVersion(names []string) (int, error) {
+	if opts.DefaultVersion == 0 {
+		opts.DefaultVersion = packageMajor(0, names)
+	}
 	major, err := ProbePostgresMajorVersion(opts)
 	if err != nil {
 		return 0, err
@@ -499,5 +500,10 @@ func (opts MajorProbeOptions) ProbePackageVersion(names []string) (int, error) {
 	if opts.Version != 0 || opts.PGConfig != "" {
 		selected = major
 	}
-	return major, ValidateOpenHaloPackages(names, selected)
+	for _, name := range names {
+		if err := validateKernelPackage(name, major, selected); err != nil {
+			return major, err
+		}
+	}
+	return major, nil
 }

@@ -6,6 +6,7 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -156,6 +157,38 @@ type packageResolveOptions struct {
 	ParseVersion      bool
 }
 
+func isPGTDEPackage(raw string) bool {
+	name, _, _ := strings.Cut(raw, "=")
+	return name == "pgtde" || name == "pg_tde"
+}
+
+// Apply a fallback only when neither a flag nor an active installation selected a major.
+func packageMajor(major int, names []string) int {
+	if major != 0 {
+		return major
+	}
+	if slices.ContainsFunc(names, isPGTDEPackage) {
+		return pgver.DefaultPGTDEMajor(config.OSCode)
+	}
+	return pgver.DefaultMajor
+}
+
+func validateKernelPackage(name string, major, explicitPG int) error {
+	if !isPGTDEPackage(name) {
+		return validateOpenHaloPackage(name, explicitPG)
+	}
+	if major != 18 && major != 19 {
+		return fmt.Errorf("pgtde supports PostgreSQL 18 and 19, got %d", major)
+	}
+	if !validOSCodes[config.OSCode] || (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) {
+		return fmt.Errorf("no PGTDE packages for %s", config.OSCode)
+	}
+	if !pgver.SupportsOS(config.OSCode, major) {
+		return fmt.Errorf("pgtde-%d is unavailable on %s, use -v 18", major, config.OSCode)
+	}
+	return nil
+}
+
 // A versioned alias with no package on this OS stays recognized as unavailable.
 func platformPackagePattern(pattern, osCode string, major int) string {
 	if major == 0 || !strings.Contains(pattern, "$v") {
@@ -219,8 +252,9 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 
 	var aliases packageAliases
 	if opts.EnableTranslation {
+		pgVer = packageMajor(pgVer, names)
 		for _, raw := range names {
-			if err := validateOpenHaloPackage(raw, 0); err != nil {
+			if err := validateKernelPackage(raw, pgVer, 0); err != nil {
 				res.NoPackage = append(res.NoPackage, raw)
 				res.unresolved = append(res.unresolved, raw)
 			}

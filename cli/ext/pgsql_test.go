@@ -82,3 +82,41 @@ func TestLatestInstallPrefersStableOverBetaAndLegacy(t *testing.T) {
 		t.Fatalf("expected nil for empty install map, got %+v", got)
 	}
 }
+
+func TestPGTDEExplicitActiveAndFallbackVersions(t *testing.T) {
+	oldSearch, oldType, oldCode := PostgresElSearchPath, config.OSType, config.OSCode
+	oldActive, oldPG, oldInstalls, oldPaths, oldInited := Active, Postgres, Installs, PathMap, Inited
+	t.Cleanup(func() {
+		PostgresElSearchPath, config.OSType, config.OSCode = oldSearch, oldType, oldCode
+		Active, Postgres, Installs, PathMap, Inited = oldActive, oldPG, oldInstalls, oldPaths, oldInited
+	})
+	root := t.TempDir()
+	PostgresElSearchPath = nil
+	config.OSType, config.OSCode = config.DistroEL, "el9"
+	t.Setenv("PATH", root)
+	probe := func(opts MajorProbeOptions, names []string, want int) {
+		t.Helper()
+		got, err := opts.ProbePackageVersion(names)
+		if err != nil || got != want {
+			t.Fatalf("%+v %v => %d, %v want %d", opts, names, got, err, want)
+		}
+	}
+	names := []string{"pgtde", "vector"}
+	probe(MajorProbeOptions{}, names, 19)
+	probe(MajorProbeOptions{}, []string{"vector"}, 18)
+	if err := os.Mkdir(filepath.Join(root, "extension"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "pg_config")
+	body := "#!/bin/sh\nprintf 'VERSION = PostgreSQL 18.7\\nPKGLIBDIR = %s\\nSHAREDIR = %s\\n' \"$PATH\" \"$PATH\"\n"
+	if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	probe(MajorProbeOptions{}, names, 18)
+	probe(MajorProbeOptions{PGConfig: path}, names, 18)
+	probe(MajorProbeOptions{Version: 19}, names, 19)
+	config.OSCode = "el8"
+	if _, err := (MajorProbeOptions{Version: 19}).ProbePackageVersion(names); err == nil {
+		t.Fatal("explicit PG 19 was downgraded on EL 8")
+	}
+}

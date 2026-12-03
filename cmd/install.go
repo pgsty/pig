@@ -8,7 +8,6 @@ import (
 	"pig/cli/install"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/pgver"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -60,7 +59,7 @@ Examples:
 		if err := ext.ReloadCatalog(); err != nil {
 			return err
 		}
-		target := ext.MajorProbeOptions{Version: installPgVer, PGConfig: installPgConfig, DefaultVersion: pgver.DefaultMajor, CodedErrors: true}
+		target := ext.MajorProbeOptions{Version: installPgVer, PGConfig: installPgConfig, CodedErrors: true}
 		var pgVer int
 		if !installNoTranslation {
 			probed, err := target.ProbePackageVersion(args)

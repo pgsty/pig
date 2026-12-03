@@ -37,8 +37,8 @@ var protectedRemovalRules = []protectedRemovalRule{
 	{"openhalodb-$v", "", ""}, // Other kernel majors stay protected if a cached catalog references them.
 	{"polardb-$v", "polardb polar", "polardb -v $v"},
 	{"agensgraph-$v", "agensgraph agens", "agensgraph -v $v"},
-	{"pgtde-$v", "pgtde", "pgtde (PG 18 only)"},
-	{"pgtde-$v-contrib", "pgtde", "pgtde (PG 18 only)"},
+	{"pgtde-$v", "pgtde", "pgtde -v $v"},
+	{"pgtde-$v-contrib", "pgtde", "pgtde -v $v"},
 	{"percona-postgresql$v", "percona-core percona-main", "percona-core (PG 18 only)"},
 	{"percona-postgresql$v-server", "percona-core percona-main", "percona-core (PG 18 only)"},
 	{"percona-postgresql$v-contrib", "percona-core percona-main", "percona-core (PG 18 only)"},
@@ -122,7 +122,7 @@ func removalAliasTarget(alias string, pgVer int) (string, int) {
 	switch alias {
 	case "openhalo", "openhalodb", "openhalo-19", "openhalo19":
 		return alias, openHaloMajor
-	case "pgtde", "percona-core", "percona-main", "ivorysql5", "ivorysql-5":
+	case "percona-core", "percona-main", "ivorysql5", "ivorysql-5":
 		return alias, 18 // These existing aliases explicitly pin PG 18.
 	default:
 		return alias, pgVer

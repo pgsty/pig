@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"pig/cli/ext"
 	"pig/internal/config"
-	"pig/internal/pgver"
 	"pig/internal/utils"
 	"slices"
 	"strings"
@@ -105,9 +104,6 @@ func prepareInstall(pgVer int, names []string, opts PackageOptions) (*installTra
 			return nil, fmt.Errorf("macOS brew installation is not supported yet")
 		}
 		return nil, fmt.Errorf("unsupported OS type: %s", config.OSType)
-	}
-	if pgVer == 0 {
-		pgVer = pgver.DefaultMajor
 	}
 	tx := &installTransaction{resolved: ext.ResolveInstallPackages(pgVer, names, opts.NoTranslation)}
 	if err := ext.ValidateInstallResolution(tx.resolved, manager == "apt-get" || config.OSType == config.DistroDEB); err != nil {
