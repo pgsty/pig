@@ -337,10 +337,14 @@ func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old,
 	return err
 }
 
+// Pigsty accepts comma- or whitespace-separated package aliases in each scalar.
+var pgPackagePrefix = regexp.MustCompile(`(^|[,[:space:]\p{Z}\x{85}])pg[0-9]+-`)
+
 // The fat repository caches every supported major. Only instance package
 // declarations follow the requested cluster major.
 func rewriteFatInstancePackages(m *inventory.Mutation, scopes []pgScope, old, major int) error {
 	from, to := fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major)
+	replacePrefix := func(match string) string { return strings.Replace(match, from, to, 1) }
 	for _, scope := range scopes {
 		if scope.major != major {
 			continue
@@ -356,8 +360,8 @@ func rewriteFatInstancePackages(m *inventory.Mutation, scopes []pgScope, old, ma
 			}
 			for _, item := range items {
 				text := literalString(&item)
-				if strings.Contains(text, from) {
-					if err := m.Set(item.Path, strings.ReplaceAll(text, from, to)); err != nil {
+				if updated := pgPackagePrefix.ReplaceAllStringFunc(text, replacePrefix); updated != text {
+					if err := m.Set(item.Path, updated); err != nil {
 						return err
 					}
 				}

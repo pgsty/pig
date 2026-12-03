@@ -2291,7 +2291,15 @@ func TestConfigureInheritedKernelPins(t *testing.T) {
 }
 
 func TestConfigureFatKeepsOfflineRepoMajors(t *testing.T) {
-	content := "all:\n  vars:\n    pg_version: 18\n    repo_extra_packages: [pg18-full, pg17-full, pg16-full, pg15-full]\n  children:\n    db:\n      vars: {pg_extensions: [pg18-time, pg18-gis]}\n"
+	content := `all:
+  vars:
+    pg_version: 18
+    repo_extra_packages: [pg18-full, pg17-full, pg16-full, pg15-full]
+    pg_packages: 'vendor-pg18-addon,pg18-main  pg18-client'
+  children:
+    db:
+      vars: {pg_extensions: [pg18-time, pg18-gis, my_pg18-addon]}
+`
 	doc, err := inventory.Parse("fat.yml", []byte(content))
 	if err != nil {
 		t.Fatal(err)
@@ -2301,7 +2309,7 @@ func TestConfigureFatKeepsOfflineRepoMajors(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(prepared.Document.Bytes())
-	for _, part := range []string{"pg_version: 17", "[pg17-time, pg17-gis]", "[pg18-full, pg17-full, pg16-full, pg15-full]"} {
+	for _, part := range []string{"pg_version: 17", "[pg17-time, pg17-gis, my_pg18-addon]", "vendor-pg18-addon,pg17-main  pg17-client", "[pg18-full, pg17-full, pg16-full, pg15-full]"} {
 		if !strings.Contains(got, part) {
 			t.Fatalf("missing %s:\n%s", part, got)
 		}
