@@ -772,12 +772,21 @@ func runClone(cmd *cobra.Command, opts *postgres.CloneOptions) error {
 // Connection Commands
 // ============================================================================
 
+func pgConnectionArgError(cmd *cobra.Command, err error) error {
+	if err == nil {
+		return nil
+	}
+	return preRunParamError(output.MODULE_PG, cmd, "invalid "+cmd.Name()+" parameters", err.Error())
+}
+
 var pgPsqlCmd = &cobra.Command{
 	Use:         "psql [dbname]",
 	Short:       "Connect to PostgreSQL database via psql",
 	Aliases:     []string{"sql", "connect"},
 	Annotations: ancsAnn("pig postgres psql", "action", "volatile", "safe", false, "medium", "none", "dbsu", 0),
-	Args:        cobra.MaximumNArgs(1),
+	Args: cobra.MatchAll(cobra.MaximumNArgs(1), func(cmd *cobra.Command, args []string) error {
+		return pgConnectionArgError(cmd, postgres.ValidateConnectionIdentifiers("", firstArg(args)))
+	}),
 	Example: `  pig pg psql                    # connect to postgres database
   pig pg psql mydb               # connect to specific database
   pig pg psql mydb -c "SELECT 1" # run single command
@@ -800,7 +809,6 @@ var pgPsqlCmd = &cobra.Command{
 		}
 		return runLegacyStructured(output.MODULE_PG, "pig postgres psql", args, map[string]interface{}{
 			"database": dbname,
-			"command":  pgPsqlCommand,
 			"file":     pgPsqlFile,
 		}, func() error {
 			return postgres.Psql(pgConfig, dbname, opts)
@@ -813,7 +821,9 @@ var pgPsCmd = &cobra.Command{
 	Short:       "Show PostgreSQL connections",
 	Aliases:     []string{"activity", "act"},
 	Annotations: ancsAnn("pig postgres ps", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
-	Args:        cobra.NoArgs,
+	Args: cobra.MatchAll(cobra.ExactArgs(0), func(cmd *cobra.Command, _ []string) error {
+		return pgConnectionArgError(cmd, postgres.ValidateConnectionIdentifiers(pgPsUser, pgPsDatabase))
+	}),
 	Example: `  pig pg ps                      # show client connections
   pig pg ps -a                   # show all connections
   pig pg ps -u admin             # filter by user
@@ -839,7 +849,9 @@ var pgKillCmd = &cobra.Command{
 	Short:       "Kill PostgreSQL connections (dry-run by default)",
 	Aliases:     []string{"k"},
 	Annotations: ancsAnn("pig postgres kill", "action", "volatile", "unsafe", false, "high", "recommended", "dbsu", 1000),
-	Args:        cobra.NoArgs,
+	Args: cobra.MatchAll(cobra.ExactArgs(0), func(cmd *cobra.Command, _ []string) error {
+		return pgConnectionArgError(cmd, postgres.ValidateKillOptions(pgKillOptions(cmd)))
+	}),
 	Example: `  pig pg kill                    # show what would be killed (dry-run)
   pig pg kill -x                 # actually kill connections
   pig pg kill --pid 12345 -x     # kill specific PID
@@ -849,28 +861,7 @@ var pgKillCmd = &cobra.Command{
   pig pg kill --cancel -x        # cancel queries instead of terminate
   pig pg kill --watch 5 -x       # repeat every 5 seconds`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		opts := &postgres.KillOptions{
-			Execute: pgKillExecute,
-			Pid:     pgKillPid,
-			PidSet:  cmd.Flags().Changed("pid"),
-			User:    pgKillUser,
-			Db:      pgKillDb,
-			State:   pgKillState,
-			Query:   pgKillQuery,
-			All:     pgKillAll,
-			Cancel:  pgKillCancel,
-			Watch:   pgKillWatch,
-		}
-		if err := postgres.ValidateKillOptions(opts); err != nil {
-			return structuredParamError(
-				output.MODULE_PG,
-				"pig postgres kill",
-				"invalid kill parameters",
-				err.Error(),
-				args,
-				pgKillParams(true),
-			)
-		}
+		opts := pgKillOptions(cmd)
 		if pgKillPlan {
 			return handlePlanOutput(postgres.BuildKillPlan(pgConfig, opts))
 		}
@@ -884,7 +875,17 @@ var pgKillCmd = &cobra.Command{
 				map[string]interface{}{"watch": pgKillWatch},
 			)
 		}
-		return runLegacyStructured(output.MODULE_PG, "pig postgres kill", args, pgKillParams(false), func() error {
+		return runLegacyStructured(output.MODULE_PG, "pig postgres kill", args, map[string]interface{}{
+			"execute":  opts.Execute,
+			"pid":      opts.Pid,
+			"user":     opts.User,
+			"database": opts.Db,
+			"state":    opts.State,
+			"query":    opts.Query,
+			"all":      opts.All,
+			"cancel":   opts.Cancel,
+			"watch":    opts.Watch,
+		}, func() error {
 			return postgres.Kill(pgConfig, opts)
 		})
 	},
@@ -1722,22 +1723,19 @@ func registerPgTuneCommands() {
 	pgCmd.AddCommand(pgTuneCmd)
 }
 
-func pgKillParams(includePlan bool) map[string]interface{} {
-	params := map[string]interface{}{
-		"execute":  pgKillExecute,
-		"pid":      pgKillPid,
-		"user":     pgKillUser,
-		"database": pgKillDb,
-		"state":    pgKillState,
-		"query":    pgKillQuery,
-		"all":      pgKillAll,
-		"cancel":   pgKillCancel,
-		"watch":    pgKillWatch,
+func pgKillOptions(cmd *cobra.Command) *postgres.KillOptions {
+	return &postgres.KillOptions{
+		Execute: pgKillExecute,
+		Pid:     pgKillPid,
+		PidSet:  cmd.Flags().Changed("pid"),
+		User:    pgKillUser,
+		Db:      pgKillDb,
+		State:   pgKillState,
+		Query:   pgKillQuery,
+		All:     pgKillAll,
+		Cancel:  pgKillCancel,
+		Watch:   pgKillWatch,
 	}
-	if includePlan {
-		params["plan"] = pgKillPlan
-	}
-	return params
 }
 
 func runPgLogSnapshot(cmdLabel, legacyCmd, file string, args []string, params map[string]interface{}) error {

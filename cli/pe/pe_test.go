@@ -41,10 +41,23 @@ func TestIPv6ExporterRequests(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 	for _, host := range []string{"::1", "[::1]"} {
-		endpoint := (&Options{Host: host, Port: listener.Addr().(*net.TCPAddr).Port}).URL("/metrics")
-		body, err := fetchBody(endpoint)
+		opts := &Options{Host: host, Port: listener.Addr().(*net.TCPAddr).Port}
+		body, err := opts.fetchBody("/metrics", false)
 		if err != nil || string(body) != "pg_up 1" {
-			t.Errorf("%s: %q, %v", endpoint, body, err)
+			t.Errorf("%s: %q, %v", host, body, err)
+		}
+	}
+}
+
+func TestExporterHostValidation(t *testing.T) {
+	for _, host := range []string{"", "pg-meta", "pg.example.", "127.0.0.1", "::1", "[::1]", "fe80::1%en0", "[fe80::1%en0]"} {
+		if err := (&Options{Host: host}).ValidateHost(); err != nil {
+			t.Errorf("valid host %q: %v", host, err)
+		}
+	}
+	for _, host := range []string{"user:private@host", "host/path", "host?query", "host#fragment", "password=private", "host:9630", "[fe80::1%en0@host]"} {
+		if err := (&Options{Host: host}).ValidateHost(); err == nil || strings.Contains(err.Error(), host) {
+			t.Errorf("expected a value-free error for %q, got %v", host, err)
 		}
 	}
 }

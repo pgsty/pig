@@ -6,6 +6,7 @@ PostgreSQL connection management: ps, kill
 package postgres
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,22 +28,28 @@ type PsOptions struct {
 	Database string // filter by database
 }
 
+// ValidateConnectionIdentifiers checks the optional session filters and psql database name.
+func ValidateConnectionIdentifiers(user, database string) error {
+	if !utils.ValidateIdentifier(user) {
+		return errors.New("invalid username")
+	}
+	if !utils.ValidateIdentifier(database) {
+		return errors.New("invalid database name")
+	}
+	return nil
+}
+
 // Ps shows PostgreSQL connections
 func Ps(cfg *Config, opts *PsOptions) error {
+	if opts != nil {
+		if err := ValidateConnectionIdentifiers(opts.User, opts.Database); err != nil {
+			return err
+		}
+	}
 	dbsu := GetDbSU(cfg)
 	pg, err := GetPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
-	}
-
-	// Validate identifiers to prevent SQL injection
-	if opts != nil {
-		if !utils.ValidateIdentifier(opts.User) {
-			return fmt.Errorf("invalid username: %s", opts.User)
-		}
-		if !utils.ValidateIdentifier(opts.Database) {
-			return fmt.Errorf("invalid database name: %s", opts.Database)
-		}
 	}
 
 	// Build SQL query
@@ -101,19 +108,16 @@ func validateKillOptions(opts *KillOptions) error {
 		return fmt.Errorf("invalid watch interval: %d (must be >= 0)", opts.Watch)
 	}
 
-	if !utils.ValidateIdentifier(opts.User) {
-		return fmt.Errorf("invalid username: %s", opts.User)
-	}
-	if !utils.ValidateIdentifier(opts.Db) {
-		return fmt.Errorf("invalid database name: %s", opts.Db)
+	if err := ValidateConnectionIdentifiers(opts.User, opts.Db); err != nil {
+		return err
 	}
 	// State can contain spaces (e.g., "idle in transaction"), validate against known values.
 	if !utils.ValidateConnectionState(opts.State) {
-		return fmt.Errorf("invalid state: %s (valid: active, idle, idle in transaction)", opts.State)
+		return errors.New("invalid session state (examples: active, idle, idle in transaction)")
 	}
 	// Query pattern: allow alphanumeric, spaces, and wildcards; escape SQL special chars.
 	if !utils.ValidateSQLLikePattern(opts.Query) {
-		return fmt.Errorf("invalid query pattern: %s (use alphanumeric characters, spaces, and wildcards)", opts.Query)
+		return errors.New("invalid query pattern (use alphanumeric characters, spaces, and wildcards)")
 	}
 	return nil
 }
@@ -239,7 +243,9 @@ func Psql(cfg *Config, dbname string, opts *PsqlOptions) error {
 		return err
 	}
 
-	utils.PrintHint(cmdArgs)
+	if opts == nil || opts.Command == "" {
+		utils.PrintHint(cmdArgs)
+	}
 	if !config.IsStructuredOutput() && os.Getenv("PIG_NON_INTERACTIVE") == "" {
 		return utils.DBSUCommandPassthrough(dbsu, cmdArgs)
 	}
@@ -268,8 +274,8 @@ func buildPsqlArgs(psqlPath string, cfg *Config, dbname string, opts *PsqlOption
 	if dbname == "" {
 		dbname = "postgres"
 	}
-	if !utils.ValidateIdentifier(dbname) {
-		return nil, fmt.Errorf("invalid database name: %s", dbname)
+	if err := ValidateConnectionIdentifiers("", dbname); err != nil {
+		return nil, err
 	}
 
 	cmdArgs, err := appendDataDirConnArgs([]string{psqlPath}, cfg)

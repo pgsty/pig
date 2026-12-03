@@ -5,6 +5,7 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package pe
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"pig/internal/utils"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -27,22 +29,37 @@ type Options struct {
 	Port int
 }
 
+var hostNameChars = regexp.MustCompile(`^[\pL\pM\pN_.-]+$`)
+
+// ValidateHost accepts a bare host or IP literal. Report the field without copying its value.
+func (opts *Options) ValidateHost() error {
+	if opts == nil || opts.Host == "" || hostNameChars.MatchString(opts.Host) {
+		return nil
+	}
+	addr, err := netip.ParseAddr(unbracketHost(opts.Host))
+	if err == nil && addr.Is6() && (addr.Zone() == "" || hostNameChars.MatchString(addr.Zone())) {
+		return nil
+	}
+	return errors.New("--host must be a hostname or IP address")
+}
+
+func unbracketHost(host string) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return host[1 : len(host)-1]
+	}
+	return host
+}
+
 // URL builds the target endpoint URL with defaults applied.
 func (opts *Options) URL(path string) string {
 	host := DefaultHost
 	port := DefaultPort
 	if opts != nil {
 		if opts.Host != "" {
-			host = opts.Host
+			host = unbracketHost(opts.Host)
 		}
 		if opts.Port != 0 {
 			port = opts.Port
-		}
-	}
-	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		literal := host[1 : len(host)-1]
-		if addr, err := netip.ParseAddr(literal); err == nil && addr.Is6() {
-			host = literal
 		}
 	}
 	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port)), Path: path}
@@ -51,9 +68,7 @@ func (opts *Options) URL(path string) string {
 
 // GetMetrics fetches /metrics and prints pg_-prefixed exposition lines.
 func GetMetrics(opts *Options) error {
-	url := opts.URL("/metrics")
-	utils.PrintHint([]string{"curl", url})
-	body, err := fetchBody(url)
+	body, err := opts.fetchBody("/metrics", true)
 	if err != nil {
 		return fmt.Errorf("failed to fetch metrics: %w", err)
 	}
@@ -65,7 +80,7 @@ func GetMetrics(opts *Options) error {
 
 // ListMetrics fetches /metrics and prints unique # HELP pg_ metric definitions.
 func ListMetrics(opts *Options) error {
-	body, err := fetchBody(opts.URL("/metrics"))
+	body, err := opts.fetchBody("/metrics", false)
 	if err != nil {
 		return fmt.Errorf("failed to fetch metrics: %w", err)
 	}
@@ -77,9 +92,7 @@ func ListMetrics(opts *Options) error {
 
 // Reload requests pg_exporter configuration reload via /reload.
 func Reload(opts *Options) error {
-	url := opts.URL("/reload")
-	utils.PrintHint([]string{"curl", url})
-	body, err := fetchBody(url)
+	body, err := opts.fetchBody("/reload", true)
 	if err != nil {
 		return fmt.Errorf("failed to reload: %w", err)
 	}
@@ -89,7 +102,7 @@ func Reload(opts *Options) error {
 
 // Stat fetches exporter statistics from /stat.
 func Stat(opts *Options) error {
-	body, err := fetchBody(opts.URL("/stat"))
+	body, err := opts.fetchBody("/stat", false)
 	if err != nil {
 		return fmt.Errorf("failed to get stats: %w", err)
 	}
@@ -126,8 +139,15 @@ func FilterMetricHelp(body string) []string {
 	return out
 }
 
-func fetchBody(url string) ([]byte, error) {
-	resp, err := utils.DefaultClient().Get(url)
+func (opts *Options) fetchBody(path string, hint bool) ([]byte, error) {
+	if err := opts.ValidateHost(); err != nil {
+		return nil, err
+	}
+	endpoint := opts.URL(path)
+	if hint {
+		utils.PrintHint([]string{"curl", endpoint})
+	}
+	resp, err := utils.DefaultClient().Get(endpoint)
 	if err != nil {
 		return nil, err
 	}

@@ -48,8 +48,11 @@ func newExporterSubcommand(use, short, typ, parallel string, idempotent bool, ri
 		Use:         use,
 		Short:       short,
 		Annotations: ancsAnn(command, typ, "volatile", parallel, idempotent, risk, "none", "current", cost),
-		Args:        cobra.NoArgs,
+		Args:        cobra.ExactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.ValidateHost(); err != nil {
+				return structuredParamError(output.MODULE_PE, command, "invalid exporter host", err.Error(), nil, nil)
+			}
 			params := map[string]interface{}{
 				"host": opts.Host,
 				"port": opts.Port,
