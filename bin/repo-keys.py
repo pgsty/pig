@@ -20,7 +20,8 @@ def verify(key, data, home):
     if not ARMOR.fullmatch(data):
         raise ValueError("expected ASCII-armored public key blocks")
     output = subprocess.run(
-        ["gpg", "--no-options", "--batch", "--homedir", home, "--with-colons", "--show-keys"],
+        ["gpg", "--no-options", "--batch", "--homedir", home, "--with-colons",
+         "--list-options", "show-unusable-subkeys", "--show-keys"],
         input=data, capture_output=True, check=True,
     ).stdout.decode().splitlines()
     fingerprints = []
@@ -29,15 +30,25 @@ def verify(key, data, home):
         fields = line.split(":")
         if fields[0] in ("sec", "ssb"):
             raise ValueError("contains secret key material")
-        if fields[0] != "pub":
+        if fields[0] == "pub":
+            if fields[1] in ("r", "e") or not output[i + 1].startswith("fpr:"):
+                raise ValueError("revoked, expired or unidentified primary key")
+            fingerprints.append(output[i + 1].split(":")[9])
+            # GnuPG's upper-case S counts usable signing keys across this certificate.
+            if "S" not in fields[11]:
+                raise ValueError(f"no usable signing key on certificate {fingerprints[-1]}")
+            label = key["id"]
+        elif fields[0] == "sub" and "s" in fields[11]:
+            label = f"{key['id']} signing subkey {fields[4]}"
+            if fields[1] in ("r", "e"):
+                print(f"{label} is {'revoked' if fields[1] == 'r' else 'expired'}")
+                continue
+        else:
             continue
-        if fields[1] in ("r", "e") or not output[i + 1].startswith("fpr:"):
-            raise ValueError("revoked, expired or unidentified primary key")
-        fingerprints.append(output[i + 1].split(":")[9])
         if fields[6]:
             expires = datetime.fromtimestamp(int(fields[6]), timezone.utc)
             if expires - now < timedelta(days=45):
-                print(f"{key['id']} expires {expires.date()}")
+                print(f"{label} expires {expires.date()}")
     if not fingerprints or sorted(fingerprints) != sorted(key["fingerprints"]):
         raise ValueError(f"unexpected primary fingerprints {fingerprints}")
 
