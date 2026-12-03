@@ -4,11 +4,26 @@ import (
 	"os"
 	"path/filepath"
 	"pig/internal/config"
+	"pig/internal/output"
 	"pig/internal/utils"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestImportPGTDEPreflightCodes(t *testing.T) {
+	t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "", "d11", "arm64", loadEmbeddedCatalogForTest(t)))
+	dir := filepath.Join(t.TempDir(), "import")
+	for _, tc := range []struct{ major, code int }{{17, output.CodeExtensionInvalidArgs}, {18, output.CodeExtensionNoPackage}, {19, output.CodeExtensionNoPackage}} {
+		res := ImportExtensionsResult(tc.major, []string{" pg_tde "}, dir)
+		if res.Success || res.Code != tc.code {
+			t.Errorf("PG %d: %+v, want code %d", tc.major, res, tc.code)
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("preflight created an import directory: %v", err)
+	}
+}
 
 func TestParseAptDependsOutput(t *testing.T) {
 	input := `

@@ -24,7 +24,7 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	pgVer = packageMajor(pgVer, names)
 	for _, name := range names {
 		if err := validateKernelPackage(name, pgVer, 0); err != nil {
-			return output.Fail(output.CodeExtensionInvalidArgs, err.Error())
+			return output.Fail(output.StatusCodeOf(err, output.CodeExtensionInvalidArgs), err.Error())
 		}
 	}
 
@@ -99,7 +99,8 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 }
 
 func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (pkgNames, failed []string, emptyBad string) {
-	for _, name := range names {
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
 		if target, _ := OpenHaloTarget(name); target != "" {
 			pkgNames = append(pkgNames, target)
 			continue
@@ -108,12 +109,12 @@ func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (p
 		if !ok {
 			if pgPkg, source := aliases.lookup(pgVer, name); source != packageRaw {
 				if pgPkg == "" {
-					failed = append(failed, name)
+					failed = append(failed, raw)
 					continue
 				}
 				expanded := ProcessPkgName(pgPkg, pgVer)
 				if len(expanded) == 0 {
-					return nil, nil, name
+					return nil, nil, raw
 				}
 				pkgNames = append(pkgNames, expanded...)
 				continue
@@ -122,19 +123,19 @@ func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (p
 		}
 		if !ok {
 			logrus.Debugf("cannot find '%s' in extension name or alias", name)
-			failed = append(failed, name)
+			failed = append(failed, raw)
 			continue
 		}
 		pkgName := ext.PackageName(pgVer)
 		if pkgName == "" {
 			logrus.Warnf("no package found for extension %s", ext.Name)
-			failed = append(failed, name)
+			failed = append(failed, raw)
 			continue
 		}
 		logrus.Debugf("translate extension %s to package name: %s", ext.Name, pkgName)
 		expanded := ProcessPkgName(pkgName, pgVer)
 		if len(expanded) == 0 {
-			return nil, nil, name
+			return nil, nil, raw
 		}
 		pkgNames = append(pkgNames, expanded...)
 	}

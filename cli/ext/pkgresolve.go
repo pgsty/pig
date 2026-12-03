@@ -159,6 +159,7 @@ type packageResolveOptions struct {
 
 func isPGTDEPackage(raw string) bool {
 	name, _, _ := strings.Cut(raw, "=")
+	name = strings.TrimSpace(name)
 	return name == "pgtde" || name == "pg_tde"
 }
 
@@ -180,11 +181,12 @@ func validateKernelPackage(name string, major, explicitPG int) error {
 	if major != 18 && major != 19 {
 		return fmt.Errorf("pgtde supports PostgreSQL 18 and 19, got %d", major)
 	}
+	target := fmt.Sprintf("pgtde-%d", major)
 	if !validOSCodes[config.OSCode] || (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) {
-		return fmt.Errorf("no PGTDE packages for %s", config.OSCode)
+		return fmt.Errorf("%w on %s", unavailableInstallPackages{target}, config.OSCode)
 	}
 	if !pgver.SupportsOS(config.OSCode, major) {
-		return fmt.Errorf("pgtde-%d is unavailable on %s, use -v 18", major, config.OSCode)
+		return fmt.Errorf("%w on %s, use -v 18", unavailableInstallPackages{target}, config.OSCode)
 	}
 	return nil
 }
@@ -270,7 +272,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 	for _, raw := range names {
 		name, version := splitNameVersion(raw, opts.ParseVersion)
 		if target, _ := OpenHaloTarget(name); opts.EnableTranslation && target != "" {
-			name = strings.ToLower(strings.TrimSpace(name))
+			name = strings.ToLower(name)
 		}
 		pkgPattern, owner, ext, source, reason := aliases.resolvePackagePattern(pgVer, raw, name, opts)
 		request := packageRequest{input: raw, source: source}
@@ -336,15 +338,12 @@ func expandRequestPackages(enableTranslation bool, pkgPattern, version string, p
 }
 
 func splitNameVersion(raw string, parse bool) (name string, version string) {
-	name = raw
-	if !parse {
-		return name, ""
+	if parse {
+		if name, version, ok := strings.Cut(raw, "="); ok && !strings.Contains(version, "=") {
+			return strings.TrimSpace(name), strings.TrimSpace(version)
+		}
 	}
-	parts := strings.Split(raw, "=")
-	if len(parts) == 2 {
-		return parts[0], strings.TrimSpace(parts[1])
-	}
-	return raw, ""
+	return strings.TrimSpace(raw), ""
 }
 
 func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {

@@ -184,19 +184,32 @@ func TestInstallUnavailableRequestHasSameStructuredFailure(t *testing.T) {
 		installPlan, installNoTranslation, installPgVer, installPgConfig = oldPlan, oldRaw, oldVersion, oldPath
 		config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog = oldOS, oldCode, oldFormat, oldDir, oldCatalog
 	})
-	t.Setenv("PATH", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	call := filepath.Join(bin, "called")
+	t.Setenv("PIG_TEST_PACKAGE_CALL", call)
+	for _, manager := range []string{"dnf", "apt-get", "sudo"} {
+		if err := os.WriteFile(filepath.Join(bin, manager), []byte("#!/bin/sh\n: > \"$PIG_TEST_PACKAGE_CALL\"\nexit 42\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	config.ConfigDir, config.OutputFormat = t.TempDir(), config.OUTPUT_JSON
 	installNoTranslation, installPgVer, installPgConfig = false, 19, ""
 	for _, osTarget := range []struct{ distro, code string }{{config.DistroEL, "el8"}, {config.DistroDEB, "d11"}} {
 		config.OSType, config.OSCode = osTarget.distro, osTarget.code
 		for _, plan := range []bool{true, false} {
 			installPlan = plan
-			var err error
-			raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, []string{"pg19-server", "htop"}) })
-			var result output.Result
-			if jsonErr := json.Unmarshal([]byte(raw), &result); jsonErr != nil || err == nil || result.Success || result.Code != output.CodeExtensionNoPackage || result.ExitCode() == 0 || !strings.Contains(result.Message+result.Detail, "pg19-server") {
-				t.Fatalf("%s plan=%v err=%v output=%s", osTarget.code, plan, err, raw)
+			for _, name := range []string{"pg19-server", "pgtde", "openhalo"} {
+				var err error
+				raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, []string{name, "htop"}) })
+				var result output.Result
+				if jsonErr := json.Unmarshal([]byte(raw), &result); jsonErr != nil || err == nil || result.Success || result.Code != output.CodeExtensionNoPackage || result.ExitCode() != 6 || !strings.Contains(strings.ToLower(result.Message+result.Detail), name) {
+					t.Errorf("%s %s plan=%v err=%v output=%s", osTarget.code, name, plan, err, raw)
+				}
 			}
 		}
+	}
+	if _, err := os.Stat(call); !os.IsNotExist(err) {
+		t.Fatalf("unexpected native package call: %v", err)
 	}
 }

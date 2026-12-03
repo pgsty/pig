@@ -53,7 +53,7 @@ func validateOpenHaloPackage(name string, explicitPG int) error {
 		return fmt.Errorf("%s requires PostgreSQL %d, got %d", base, openHaloMajor, explicitPG)
 	}
 	if (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) || !openHaloAvailableOn(config.OSCode) {
-		return fmt.Errorf("%s is unavailable on %s", target, config.OSCode)
+		return fmt.Errorf("%w on %s", unavailableInstallPackages{target}, config.OSCode)
 	}
 	return nil
 }

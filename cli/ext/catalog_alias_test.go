@@ -544,6 +544,33 @@ func TestPGTDEPackageTargets(t *testing.T) {
 	}
 }
 
+func TestPaddedPGTDEOperands(t *testing.T) {
+	t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "", "d12", "arm64", loadEmbeddedCatalogForTest(t)))
+	names := []string{" pg_tde ", "\tpgtde "}
+	group := []string{"pgtde-19", "pgtde-19-contrib"}
+	if got := ResolveInstallPackages(0, names, false); !slices.Equal(got.Packages, group) {
+		t.Errorf("default install = %v, want %v", got.Packages, group)
+	}
+	if got := ResolveExtensionPackages(0, []string{" pgtde = 19.0 "}, true); !slices.Equal(got.Packages, []string{"pgtde-19=19.0*", "pgtde-19-contrib=19.0*"}) {
+		t.Errorf("pinned add = %v", got.Packages)
+	}
+	if got, failed, bad := resolveImportPackages(newPackageAliases(Catalog), 19, names[1:]); !slices.Equal(got, group) || len(failed) != 0 || bad != "" {
+		t.Errorf("import = %v, %v, %q", got, failed, bad)
+	}
+	for _, operands := range [][]string{names, {names[1], names[0]}} {
+		failed := checkRemovalSafety(19, ResolveExtensionPackages(19, operands, false))
+		if len(failed) != 1 || failed[0].Name != names[0] || failed[0].Package != group[0] {
+			t.Errorf("removal protection for %q = %+v", operands, failed)
+		}
+	}
+	if got := ResolveInstallPackages(17, names[:1], false); !slices.Equal(got.NoPackage, names[:1]) || len(got.Packages) > 0 {
+		t.Errorf("unsupported PG17 resolved to %+v", got)
+	}
+	if got := ResolveInstallPackages(17, names[:1], true); !slices.Equal(got.Packages, []string{"pg_tde"}) {
+		t.Errorf("untranslated operand = %v", got.Packages)
+	}
+}
+
 func TestVersionedPackageAliasesRespectPlatformLimits(t *testing.T) {
 	for _, tc := range []struct{ osType, osCode string }{{config.DistroEL, "el8"}, {config.DistroDEB, "d11"}} {
 		t.Run(tc.osCode, func(t *testing.T) {
