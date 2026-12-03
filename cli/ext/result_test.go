@@ -1137,6 +1137,37 @@ func TestExtensionInfoMutatedLiveSnapshotDoesNotFallBackToOriginalRow(t *testing
 	if !strings.Contains(got, "CUSTOM_MUTATED_DESCRIPTION") {
 		t.Fatalf("mutated live ExtensionInfoData.Text() dropped custom description:\n%s", got)
 	}
+	if err := cat.Load(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(info.Text(), info.Description) {
+		t.Fatal("same-version catalog reload replaced the edited description")
+	}
+}
+
+func TestExtensionInfoEditsLeaveCatalogIntact(t *testing.T) {
+	row := &Extension{Name: "fixture", Pkg: "fixture", Requires: []string{"base"}, SeeAlso: []string{"other"}, Schemas: []string{"public"},
+		RpmRepo: "PIGSTY", RpmDeps: []string{"rpm-lib"}, DebRepo: "PIGSTY", DebDeps: []string{"deb-lib"}}
+	cat := makeTestCatalog(row)
+	cat.Dependency = map[string][]string{row.Name: {"consumer"}}
+	withExtResultEnv(t, cat, nil, "", "", "", "")
+	info := row.ToInfoData()
+	for _, values := range [][]string{info.Requires, info.SeeAlso, info.Schemas, info.RequiredBy, info.RpmPackage.Deps, info.DebPackage.Deps} {
+		values[0] = "edited"
+	}
+	if row.Requires[0] != "base" || row.SeeAlso[0] != "other" || row.Schemas[0] != "public" || row.DependsOn()[0] != "consumer" || row.RpmDeps[0] != "rpm-lib" || row.DebDeps[0] != "deb-lib" {
+		t.Error("editing a result modified the catalog")
+	}
+	info = row.ToInfoData()
+	info.Operations = nil
+	if strings.Contains(info.Text(), "pig ext add") {
+		t.Error("removing collected operations brought back the catalog install command")
+	}
+	info = row.ToInfoData()
+	info.RequiredBy = []string{"edited"}
+	if info.matchingCatalogEntry() != nil {
+		t.Error("an edited reverse dependency was overwritten by the catalog")
+	}
 }
 
 func TestUpgradeExtensionsRejectsVersionSpecifier(t *testing.T) {

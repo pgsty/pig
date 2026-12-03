@@ -5,6 +5,7 @@ package ext
 
 import (
 	"fmt"
+	"slices"
 )
 
 /********************
@@ -69,15 +70,17 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 			Relocatable: e.Relocatable,
 			Trusted:     e.Trusted,
 		},
-		Requires:   e.Requires,
-		RequiredBy: requiredBy,
-		SeeAlso:    e.SeeAlso,
+		Requires:   slices.Clone(e.Requires),
+		RequiredBy: slices.Clone(requiredBy),
+		SeeAlso:    slices.Clone(e.SeeAlso),
 		PgVer:      filterActivePGVersionStrings(e.PgVer),
-		Schemas:    e.Schemas,
+		Schemas:    slices.Clone(e.Schemas),
 		Comment:    e.Comment,
 		RpmPackage: catalogPackageInfo(e.RpmPkg, e.RpmRepo, e.RpmVer, e.RpmPg, e.RpmDeps),
 		DebPackage: catalogPackageInfo(e.DebPkg, e.DebRepo, e.DebVer, e.DebPg, e.DebDeps),
-		catalogRow: e,
+
+		catalogRow:        e,
+		catalogRequiredBy: requiredBy,
 	}
 
 	// Operations
@@ -114,6 +117,6 @@ func catalogPackageInfo(name, repository, version string, majors, deps []string)
 		Repository: repository,
 		Version:    version,
 		PgVer:      filterActivePGVersionStrings(majors),
-		Deps:       deps,
+		Deps:       slices.Clone(deps),
 	}
 }

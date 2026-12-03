@@ -61,9 +61,11 @@ type ExtensionInfoData struct {
 	DebPackage  *PackageInfo         `json:"deb_package,omitempty" yaml:"deb_package,omitempty"`
 	Operations  *ExtensionOperations `json:"operations" yaml:"operations"`
 	Comment     string               `json:"comment,omitempty" yaml:"comment,omitempty"`
-	catalogRow  *Extension
-	lookupByPkg bool
-	lookupKey   string
+
+	catalogRow        *Extension
+	catalogRequiredBy []string
+	lookupByPkg       bool
+	lookupKey         string
 }
 
 type extensionInfoDataAlias ExtensionInfoData

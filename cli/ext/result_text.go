@@ -163,11 +163,13 @@ func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
 	if Catalog == nil {
 		return nil
 	}
-	if d.catalogRow != nil && catalogContainsRow(Catalog, d.catalogRow) {
-		if d.matchesCatalogSnapshot(d.catalogRow) {
+	if d.catalogRow != nil {
+		if !d.matchesCatalogSnapshot(d.catalogRow) || !slices.Equal(d.RequiredBy, d.catalogRequiredBy) {
+			return nil
+		}
+		if catalogContainsRow(Catalog, d.catalogRow) {
 			return d.catalogRow
 		}
-		return nil
 	}
 	if d.lookupKey != "" {
 		var reloaded *Extension
@@ -264,7 +266,7 @@ func (d *ExtensionInfoData) catalogEntryScore(entry *Extension) int {
 
 func (d *ExtensionInfoData) operationsEqual(entry *Extension) bool {
 	if d.Operations == nil || entry == nil {
-		return d.Operations == nil
+		return false
 	}
 	wantConfig := ""
 	if entry.NeedLoad {
