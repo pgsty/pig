@@ -90,7 +90,10 @@ func isPathWithinBase(basePath, targetPath string) bool {
 func (m *Manager) getModuleContent(module string) (string, error) {
 	var moduleContent string
 	for _, name := range m.Module[module] {
-		repo := m.Map[name]
+		repo, err := m.lookupRepository(name)
+		if err != nil {
+			return "", err
+		}
 		if repo == nil {
 			continue
 		}
@@ -102,7 +105,11 @@ func (m *Manager) getModuleContent(module string) (string, error) {
 			return "", repo.signingKeyErr
 		}
 		logrus.Debugf("repo %s is available for %s.%s: %v", name, config.OSCode, config.OSArch, repo)
-		moduleContent += repo.content(m.Region, m.adminIP) + "\n"
+		content, ok := m.aptSources[name]
+		if !ok {
+			content = repo.content(m.Region, m.adminIP)
+		}
+		moduleContent += content + "\n"
 	}
 	return moduleContent, nil
 }

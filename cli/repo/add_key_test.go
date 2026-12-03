@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,10 +24,10 @@ func setupAddKeyTest(t *testing.T, osType, code, arch string) *Manager {
 	t.Helper()
 	isolateSigningKeys(t)
 	origType, origCode, origArch, origDir := config.OSType, config.OSCode, config.OSArch, config.ConfigDir
-	origManager, origRun, origImport := newAddRepoManager, runAddRepoCommand, importRPMKeys
+	origManager, origRun, origAccess := newAddRepoManager, runAddRepoCommand, checkAPTKeyAccess
 	t.Cleanup(func() {
 		config.OSType, config.OSCode, config.OSArch, config.ConfigDir = origType, origCode, origArch, origDir
-		newAddRepoManager, runAddRepoCommand, importRPMKeys = origManager, origRun, origImport
+		newAddRepoManager, runAddRepoCommand, checkAPTKeyAccess = origManager, origRun, origAccess
 	})
 	config.OSType, config.OSCode, config.OSArch, config.ConfigDir = osType, code, arch, t.TempDir()
 	for _, id := range []string{"debian", "ubuntu"} {
@@ -51,7 +50,7 @@ func setupAddKeyTest(t *testing.T, osType, code, arch string) *Manager {
 	m.BackupDir = filepath.Join(m.RepoDir, "backup")
 	newAddRepoManager = func(...string) (*Manager, error) { return m, nil }
 	runAddRepoCommand = func([]string) error { t.Fatal("unexpected backup or update"); return nil }
-	importRPMKeys = func([]string) error { t.Fatal("unexpected global RPM import"); return nil }
+	checkAPTKeyAccess = func(string) error { return nil } // The fixture tree is owned by the test user.
 	return m
 }
 
@@ -146,12 +145,6 @@ func TestNativeKeyReferences(t *testing.T) {
 		if err := m.LoadData([]byte(catalog)); err != nil {
 			t.Fatal(err)
 		}
-		var imported []string
-		importRPMKeys = func(args []string) error {
-			imported = args
-			_, err := os.Stat(key)
-			return err
-		}
 		opts := AddOptions{Region: "default"}
 		if result := ConfigureRepos([]string{"private"}, opts); result.Success {
 			t.Fatal("accepted absent key")
@@ -160,8 +153,8 @@ func TestNativeKeyReferences(t *testing.T) {
 		if result := ConfigureRepos([]string{"private"}, opts); !result.Success {
 			t.Fatal(result)
 		}
-		if typ == config.DistroEL && !slices.Equal(imported, []string{"rpm", "--import", "--", key}) {
-			t.Fatalf("import: %v", imported)
+		if typ == config.DistroEL && m.Map["private"].Meta["gpgkey"] != "file://"+key {
+			t.Fatalf("expected native local file reference, got %q", m.Map["private"].Meta["gpgkey"])
 		}
 		assertRollbackFixture(t, key, "administrator key")
 	}

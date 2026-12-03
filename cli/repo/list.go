@@ -74,6 +74,11 @@ func GetRepoInfo(args []string) *output.Result {
 	}
 
 	repoList, matchedModule := expandRepoInfoTargets(rm, args)
+	for _, name := range repoList {
+		if _, err := rm.lookupRepository(name); err != nil {
+			return output.Fail(output.CodeRepoManagerError, err.Error())
+		}
+	}
 	repos, notFound := lookupRepoDetails(rm, repoList)
 
 	if len(repos) == 0 {

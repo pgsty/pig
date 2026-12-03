@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -23,7 +24,7 @@ func (m *Manager) refreshCommands() [][]string {
 	}
 	byStanza := make(map[string]*Repository)
 	for _, r := range m.Map {
-		if !isSafeModuleName(r.Name) || r.Meta["repo_gpgcheck"] != "1" || r.Meta["enabled"] != "1" || len(r.signingKeys) == 0 {
+		if r == nil || r.signingKeyErr != nil || !isSafeModuleName(r.Name) || r.Meta["repo_gpgcheck"] != "1" || r.Meta["enabled"] != "1" || len(r.signingKeys) == 0 {
 			continue
 		}
 		for region := range r.BaseURL {
@@ -42,6 +43,25 @@ func (m *Manager) refreshCommands() [][]string {
 	return [][]string{append(args, "makecache"), m.UpdateCmd}
 }
 
+var rpmSection = regexp.MustCompile(`(?m)^[ \t]*\[([^]\r\n]+)\]`)
+
+func rpmRepoSections(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	data, err := os.ReadFile(path)
+	if !os.IsPermission(err) {
+		return data, err
+	}
+	// Only the IDs of private stanzas leave the privileged process. An ID
+	// alone can disqualify an import but cannot match a full generated stanza.
+	return utils.SudoCommandOutput([]string{"sed", "-n", `s/^[[:space:]]*\(\[[^]]*\]\).*$/\1/p`, path})
+}
+
 func (m *Manager) installedMetadataRepos(byStanza map[string]*Repository) []string {
 	if len(byStanza) == 0 {
 		return nil
@@ -53,17 +73,17 @@ func (m *Manager) installedMetadataRepos(byStanza map[string]*Repository) []stri
 	seen := make(map[string]int)
 	var ids []string
 	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
+		data, err := rpmRepoSections(path)
+		if os.IsNotExist(err) { // No repository IDs behind a dangling symlink.
+			continue
 		}
-		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil
 		}
+		for _, header := range rpmSection.FindAllSubmatch(data, -1) {
+			seen[string(header[1])]++
+		}
 		for _, section := range strings.Split("\n"+string(data), "\n[")[1:] {
-			id, _, _ := strings.Cut(section, "]")
-			seen[id]++
 			r := byStanza[strings.TrimSpace("["+section)]
 			if r != nil && installedBundledKeys(r) {
 				ids = append(ids, r.Name)

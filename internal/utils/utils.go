@@ -114,6 +114,15 @@ func SudoCommandInDir(args []string, dir string) error {
 	return runCommand(resolveSudoArgs(args, true), dir, nil)
 }
 
+// SudoCommandOutput captures stdout without forwarding subprocess output to the user.
+func SudoCommandOutput(args []string) ([]byte, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("no command specified")
+	}
+	args = resolveSudoArgs(args, false)
+	return exec.Command(args[0], args[1:]...).Output()
+}
+
 // QuietSudoCommand runs a command quietly with sudo if the current user is not root.
 func QuietSudoCommand(args []string) error {
 	if len(args) == 0 {

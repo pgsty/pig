@@ -3,6 +3,7 @@ package repo
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +17,7 @@ var aptTrustOptions = []string{"trusted", "signed-by", "allow-insecure", "allow-
 
 // Deb822 Enabled accepts false keywords and portable spellings of numeric zero.
 var aptDisabled = regexp.MustCompile(`(?i)^(no|false|off|without|disable|[+-]?(0x)?0+)$`)
+var aptEnabled = regexp.MustCompile(`(?i)^(yes|true|on|with|enable|\+?(0[bx])?0*1)$`)
 
 type aptSourceKey struct{ uri, suite string }
 
@@ -28,7 +30,9 @@ type aptSource struct {
 // APT merges entries by URI and suite. Files being written in this operation
 // take the new policy together. Any retained definition must agree with it.
 func (m *Manager) checkAPTTrust(modules []string, repositories []*Repository, replace bool) error {
+	m.aptSources = nil
 	requested := make(map[aptSourceKey]aptSource)
+	selected := make(map[string]aptSourceKey)
 	for _, r := range repositories {
 		sources, err := parseAPTList(r.content(m.Region, m.adminIP))
 		if err != nil || len(sources) != 1 {
@@ -40,6 +44,7 @@ func (m *Manager) checkAPTTrust(modules []string, repositories []*Repository, re
 			return fmt.Errorf("conflicting APT trust options for selected repositories %q and %q", prior.path, r.Name)
 		}
 		requested[source.key] = source
+		selected[r.Name] = source.key
 	}
 	if replace || len(requested) == 0 {
 		return nil
@@ -54,14 +59,67 @@ func (m *Manager) checkAPTTrust(modules []string, repositories []*Repository, re
 	if err != nil {
 		return err
 	}
+	retained := make(map[aptSourceKey]aptSource)
 	for _, source := range existing {
-		want, ok := requested[source.key]
-		if !ok || targets[source.path] || maps.Equal(want.trust, source.trust) {
+		if _, ok := requested[source.key]; !ok || targets[source.path] {
 			continue
 		}
-		return fmt.Errorf("APT trust conflict for repository %q in %s: update the overlapping modules together, reconcile this source, or use pig repo set to replace existing definitions", want.path, source.path)
+		if prior, ok := retained[source.key]; ok && !maps.Equal(prior.trust, source.trust) {
+			return fmt.Errorf("APT trust conflict between retained sources %s and %s", prior.path, source.path)
+		}
+		retained[source.key] = source
 	}
+	rendered := make(map[string]string)
+	for _, r := range repositories {
+		key := selected[r.Name]
+		source, ok := retained[key]
+		if !ok || maps.Equal(requested[key].trust, source.trust) {
+			continue
+		}
+		content, ok := m.matchArchiveKey(r, source.trust, requested[key].trust)
+		if !ok {
+			return fmt.Errorf("APT trust conflict for repository %q in %s: update the overlapping modules together, reconcile this source, or use pig repo set to replace existing definitions", r.Name, source.path)
+		}
+		rendered[r.Name] = content
+	}
+	m.aptSources = rendered
 	return nil
+}
+
+// APT compares Signed-By paths literally. Match the spelling used by a
+// retained distribution archive, including its legacy system-wide keyring.
+func (m *Manager) matchArchiveKey(r *Repository, retained, requested map[string]string) (string, bool) {
+	if len(r.signingKeys) != 1 || r.signingKeys[0].System == "" || len(requested) != 1 || requested["signed-by"] == "" {
+		return "", false
+	}
+	defaults, err := catalogKeyDefaults()
+	builtin := defaults[catalogSource{r.Name, r.BaseURL["default"]}]
+	if err != nil || builtin == nil || builtin.Key != r.Key || builtin.GetBaseURL(m.Region) != r.GetBaseURL(m.Region) {
+		return "", false
+	}
+	meta := maps.Clone(r.Meta)
+	if len(retained) == 0 {
+		delete(meta, "signed-by")
+	} else {
+		path := retained["signed-by"]
+		if len(retained) != 1 || !sameArchiveKey(requested["signed-by"], path) {
+			return "", false
+		}
+		meta["signed-by"] = path
+	}
+	rendered := *r
+	rendered.Meta = meta
+	return rendered.content(m.Region, m.adminIP), true
+}
+
+func sameArchiveKey(want, path string) bool {
+	base := strings.TrimSuffix(want, filepath.Ext(want))
+	if path != base+".pgp" && path != base+".gpg" {
+		return false
+	}
+	a, errA := os.Stat(want)
+	b, errB := os.Stat(path)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 func aptTrustPolicy(options map[string]string) map[string]string {
@@ -76,10 +134,10 @@ func aptTrustPolicy(options map[string]string) map[string]string {
 			slices.Sort(values)
 			value = strings.Join(values, ",")
 		} else if option != "signed-by" {
-			switch strings.ToLower(value) {
-			case "yes", "true", "1", "on":
+			switch {
+			case aptEnabled.MatchString(value):
 				value = "yes"
-			case "no", "false", "0", "off":
+			case aptDisabled.MatchString(value):
 				value = "no"
 			}
 		}
@@ -146,9 +204,8 @@ func aptKey(uri, suite string) aptSourceKey {
 func parseAPTList(content string) ([]aptSource, error) {
 	var sources []aptSource
 	for i, line := range strings.Split(content, "\n") {
-		line, _, _ = strings.Cut(line, "#")
 		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
 			continue
 		}
 		if fields[0] != "deb" && fields[0] != "deb-src" {
@@ -157,19 +214,13 @@ func parseAPTList(content string) ([]aptSource, error) {
 		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0]))
 		options := make(map[string]string)
 		if strings.HasPrefix(rest, "[") {
-			end := strings.IndexByte(rest, ']')
-			if end < 0 {
-				return nil, fmt.Errorf("unclosed source options at line %d", i+1)
+			var err error
+			options, rest, err = parseAPTOptions(rest[1:])
+			if err != nil {
+				return nil, fmt.Errorf("%w at line %d", err, i+1)
 			}
-			for _, field := range strings.Fields(rest[1:end]) {
-				key, value, ok := strings.Cut(field, "=")
-				if !ok {
-					return nil, fmt.Errorf("invalid source option at line %d", i+1)
-				}
-				options[strings.ToLower(key)] = value
-			}
-			rest = rest[end+1:]
 		}
+		rest, _, _ = strings.Cut(rest, "#")
 		fields = strings.Fields(rest)
 		if len(fields) < 2 {
 			return nil, fmt.Errorf("missing source URI or suite at line %d", i+1)
@@ -177,6 +228,40 @@ func parseAPTList(content string) ([]aptSource, error) {
 		sources = append(sources, aptSource{key: aptKey(fields[0], fields[1]), trust: aptTrustPolicy(options)})
 	}
 	return sources, nil
+}
+
+func parseAPTOptions(rest string) (map[string]string, string, error) {
+	options := make(map[string]string)
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if strings.HasPrefix(rest, "]") {
+			return options, rest[1:], nil
+		}
+		quoted := false
+		end := strings.IndexFunc(rest, func(c rune) bool {
+			if c == '"' {
+				quoted = !quoted
+			}
+			return !quoted && (c == ' ' || c == '\t' || c == ']')
+		})
+		if end < 0 {
+			return nil, "", fmt.Errorf("unclosed source options")
+		}
+		key, value, ok := strings.Cut(aptOptionWord(rest[:end]), "=")
+		if !ok || key == "" || value == "" {
+			return nil, "", fmt.Errorf("invalid source option")
+		}
+		options[strings.ToLower(key)] = value
+		rest = rest[end:]
+	}
+}
+
+func aptOptionWord(s string) string {
+	s = strings.ReplaceAll(s, `"`, "")
+	if unescaped, err := url.PathUnescape(s); err == nil {
+		return unescaped
+	}
+	return s
 }
 
 func parseAPTStanzas(content string) ([]aptSource, error) {

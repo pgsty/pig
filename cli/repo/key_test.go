@@ -147,6 +147,71 @@ func TestCatalogSigningCoverage(t *testing.T) {
 	}
 }
 
+func TestExplicitAndInheritedVerificationPolicy(t *testing.T) {
+	for _, tc := range []struct{ distro, code, release, name, key, source, bypass string }{
+		{config.DistroDEB, "d12", "12", "pgdg", "pgdg-apt", "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg main", "trusted: 'yes'"},
+		{config.DistroDEB, "d12", "12", "pgdg", "pgdg-apt", "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg main", "allow-insecure: 'true'"},
+		{config.DistroDEB, "d12", "12", "pgdg", "pgdg-apt", "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg main", `trusted: '"yes"'`},
+		{config.DistroEL, "el9", "9", "grafana", "grafana", "https://rpm.grafana.com", "gpgcheck: 'off'"},
+	} {
+		m := setupAddKeyTest(t, tc.distro, tc.code, "aarch64")
+		row := "- {name: " + tc.name + ", module: sample, releases: [" + tc.release + "], arch: [aarch64], baseurl: {default: '" + tc.source + "'}, meta: {" + tc.bypass + "}"
+		if err := m.LoadData([]byte(row + "}")); err != nil {
+			t.Fatal(err)
+		}
+		if r := m.Map[tc.name]; r.Key != "" || r.Meta["signed-by"] != "" || r.Meta["gpgkey"] != "" {
+			t.Fatalf("inherited a key for explicit native opt-out: %v", r)
+		}
+		if err := m.LoadData([]byte(row + ", key: " + tc.key + "}")); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.prepareRepoTrust([]string{"sample"}, true); err == nil || !strings.Contains(err.Error(), tc.name) {
+			t.Fatalf("ambiguous signing policy: %v", err)
+		}
+	}
+}
+
+func TestDuplicateNamesOnlyBlockSelectedRepositories(t *testing.T) {
+	m := setupAPTTrustTest(t, "d12")
+	const catalog = `- {name: internal, module: teamA, releases: [12], arch: [aarch64], key: pgdg-apt, baseurl: {default: 'https://a.example/repo stable main'}}
+- {name: internal, module: teamB, releases: [12], arch: [aarch64], key: percona, baseurl: {default: 'https://b.example/repo stable main'}}
+- {name: private, module: ok, releases: [12], arch: [aarch64], baseurl: {default: 'https://ok.example/repo stable main'}}
+- {name: private, module: other, releases: [12], arch: [x86_64], baseurl: {default: 'https://other.example/repo stable main'}}`
+	writeRollbackFixture(t, filepath.Join(config.ConfigDir, "repo.yml"), catalog)
+	m = freshAPTManager(t, m)
+	if result := ConfigureRepos([]string{"ok"}, AddOptions{Region: "default"}); !result.Success {
+		t.Fatal(result)
+	}
+	for _, module := range []string{"teamA", "teamB"} {
+		if result := ConfigureRepos([]string{module}, AddOptions{Remove: true, Region: "default"}); result.Success || !strings.Contains(result.Message, "duplicate repository name") {
+			t.Fatal(result)
+		}
+		if err := m.AddModule(module); err == nil {
+			t.Fatal("direct module writer accepted ambiguous name")
+		}
+		if result := GetRepoInfo([]string{module}); result.Success || !strings.Contains(result.Message, "duplicate repository name") {
+			t.Fatal(result)
+		}
+	}
+}
+
+func TestMetadataOnlyNativeRPMKeyList(t *testing.T) {
+	m := setupAddKeyTest(t, config.DistroEL, "el9", "aarch64")
+	first := filepath.Join(t.TempDir(), "private.asc")
+	second := filepath.Join(t.TempDir(), "second.asc")
+	writeRollbackFixture(t, first, "key one")
+	writeRollbackFixture(t, second, "key two")
+	r := &Repository{Distro: m.OsType, Meta: map[string]string{
+		"gpgcheck": "0", "repo_gpgcheck": "1", "gpgkey": first + ", file://" + second + " https://private.example/key.asc",
+	}}
+	if err := r.prepareNativeKeys(); err != nil {
+		t.Fatal(err)
+	}
+	if want := "file://" + first + " file://" + second + " https://private.example/key.asc"; r.Meta["gpgkey"] != want {
+		t.Fatalf("key references = %s, want %s", r.Meta["gpgkey"], want)
+	}
+}
+
 func TestExplicitLegacyPigstyPath(t *testing.T) {
 	m := setupAddKeyTest(t, config.DistroDEB, "u24", "arm64")
 	path := legacyPigstyKeyPath(m.OsType)

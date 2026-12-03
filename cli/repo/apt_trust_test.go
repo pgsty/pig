@@ -90,6 +90,7 @@ func TestAPTTrustRetainedSource(t *testing.T) {
 		{"enabled", "custom.sources", "Enabled: yes\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra\nSuites: generic\nComponents: main\nTrusted: yes"},
 		{"inline key", "custom.sources", "Types: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nSigned-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n inline-key-data\n -----END PGP PUBLIC KEY BLOCK-----"},
 		{"allow insecure", "custom.list", "deb [signed-by=KEY allow-insecure=yes] https://repo.pigsty.io/apt/infra/ generic main"},
+		{"quoted bypass", "custom.list", `deb [arch="arm64 amd64" signed-by="KEY" trusted="yes"] https://repo.pigsty.io/apt/infra/ generic main`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := setupAPTTrustTest(t, "d12")
@@ -134,6 +135,7 @@ func TestAPTTrustMigratesSelectedOverlapsTogether(t *testing.T) {
 func TestAPTTrustUnrelatedAndDisabledSources(t *testing.T) {
 	m := setupAPTTrustTest(t, "d12")
 	fixtures := map[string]string{
+		"quoted.list":    `deb [arch="amd64 arm64" comment="spaced # value"] https://unrelated.example/apt stable main` + "\n",
 		"old.list.save":  "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ generic main\n",
 		"different.list": "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ another main\n",
 	}
@@ -148,6 +150,64 @@ func TestAPTTrustUnrelatedAndDisabledSources(t *testing.T) {
 	}
 	for name, body := range fixtures {
 		assertRollbackFixture(t, filepath.Join(m.RepoDir, name), body)
+	}
+}
+
+func TestAPTTrustDistributionArchive(t *testing.T) {
+	m := setupAPTTrustTest(t, "d12")
+	root := filepath.Dir(m.RepoDir)
+	source := filepath.Join(root, "sources.list")
+	r := m.Map["base"]
+	gpg := r.Meta["signed-by"]
+	pgp := strings.TrimSuffix(gpg, ".gpg") + ".pgp"
+	if err := os.Rename(gpg, pgp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pgp, gpg); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ options, want string }{
+		{"", ""}, {"[signed-by=" + gpg + "] ", gpg}, {"[signed-by=" + pgp + "] ", pgp},
+	} {
+		m = freshAPTManager(t, m)
+		entry := "deb " + tc.options + "http://deb.debian.org/debian bookworm main\n"
+		writeRollbackFixture(t, source, entry)
+		result := ConfigureRepos([]string{"node"}, AddOptions{Region: "default"})
+		if !result.Success {
+			t.Fatal(result)
+		}
+		content, err := os.ReadFile(m.getModulePath("node"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := parseAPTList(string(content))
+		if err != nil || len(parsed) < 2 || parsed[0].trust["signed-by"] != tc.want || parsed[1].trust["signed-by"] != pgp {
+			t.Fatalf("unexpected archive policy: %s, %v", content, err)
+		}
+		assertRollbackFixture(t, source, entry)
+	}
+	for _, options := range []string{"trusted=yes", "allow-insecure=yes", "signed-by=/etc/vendor.asc", "signed-by=" + gpg + " trusted=yes"} {
+		writeRollbackFixture(t, source, "deb ["+options+"] http://deb.debian.org/debian bookworm main\n")
+		if result := ConfigureRepos([]string{"node"}, AddOptions{Region: "default"}); result.Success {
+			t.Fatalf("accepted conflicting distribution policy %q", options)
+		}
+	}
+	m.Map["base"].BaseURL["china"] = "https://private.example/debian bookworm main"
+	writeRollbackFixture(t, source, "deb https://private.example/debian bookworm main\n")
+	if result := ConfigureRepos([]string{"node"}, AddOptions{Region: "china"}); result.Success {
+		t.Fatal("adopted global trust for a custom mirror")
+	}
+	if err := os.Remove(gpg); err != nil {
+		t.Fatal(err)
+	}
+	writeRollbackFixture(t, gpg, "independent archive keyring")
+	m = freshAPTManager(t, m)
+	if got := m.Map["base"].Meta["signed-by"]; got != gpg {
+		t.Fatalf("selected unrelated keyring %s instead of %s", got, gpg)
+	}
+	writeRollbackFixture(t, source, "deb [signed-by="+pgp+"] http://deb.debian.org/debian bookworm main\n")
+	if result := ConfigureRepos([]string{"node"}, AddOptions{Region: "default"}); result.Success {
+		t.Fatal("accepted distinct distribution keyrings with similar filenames")
 	}
 }
 

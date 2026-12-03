@@ -38,6 +38,7 @@ type Manager struct {
 	UpdateCmd      []string
 	DataSource     string
 	adminIP        string
+	aptSources     map[string]string // Per-operation rendering for overlapping distribution archives.
 }
 
 // NewManager creates a new repo Manager
@@ -138,12 +139,15 @@ func (m *Manager) LoadData(data []byte) error {
 		m.Data = append(m.Data, repo)
 		m.applyRepositoryDefaults(repo)
 
-		// It's user's responsibility to ensure the repo name is unique for all the combinations of os, arch
 		available := repo.Available(m.OsDistroCode, m.OsArch)
 		if available {
 			repo.signingKeyErr = m.bindSigningKeys(repo, keys)
 			m.List = append(m.List, repo)
-			m.Map[repo.Name] = repo
+			if _, exists := m.Map[repo.Name]; exists {
+				m.Map[repo.Name] = nil // Ambiguous on this host. Other modules still work.
+			} else {
+				m.Map[repo.Name] = repo
+			}
 		}
 		if repo.Module != "" && (available || !isLinuxDistro) {
 			if _, exists := m.Module[repo.Module]; !exists {
@@ -177,6 +181,14 @@ func (m *Manager) applyRepositoryDefaults(repo *Repository) {
 	default:
 		logrus.Debugf("found unsupported distro in repo %s: %v", repo.Name, repo)
 	}
+}
+
+func (m *Manager) lookupRepository(name string) (*Repository, error) {
+	r, found := m.Map[name]
+	if found && r == nil {
+		return nil, fmt.Errorf("duplicate repository name %q for %s/%s", name, m.OsDistroCode, m.OsArch)
+	}
+	return r, nil
 }
 
 func mergeRepoMeta(defaults, overrides map[string]string) map[string]string {

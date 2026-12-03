@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"pig/internal/config"
 	"pig/internal/utils"
@@ -40,10 +43,7 @@ var readSigningKeys = sync.OnceValues(func() ([]signingKey, error) {
 	return keys, err
 })
 
-var (
-	keyRoot       = "/"
-	importRPMKeys = utils.SudoCommand
-)
+var keyRoot = "/"
 
 func (key signingKey) matches(group, arch string, major int) bool {
 	name := key.Group
@@ -56,7 +56,15 @@ func (key signingKey) matches(group, arch string, major int) bool {
 
 func (key signingKey) path(distro string) string {
 	if key.System != "" {
-		return filepath.Join(keyRoot, key.System)
+		path := filepath.Join(keyRoot, key.System)
+		if key.ID == "debian" {
+			// New debian-archive-keyring packages install .pgp; older ones use .gpg.
+			pgp := strings.TrimSuffix(path, ".gpg") + ".pgp"
+			if _, err := os.Stat(path); sameArchiveKey(path, pgp) || os.IsNotExist(err) && utils.IsRegularFileNoFollow(pgp) {
+				return pgp
+			}
+		}
+		return path
 	}
 	dir := "/etc/apt/keyrings/pig"
 	if distro == config.DistroEL {
@@ -71,6 +79,9 @@ func (m *Manager) bindSigningKeys(r *Repository, keys []signingKey) error {
 	}
 	if r.Meta["gpgkey"] != "" || r.Meta["signed-by"] != "" {
 		return fmt.Errorf("repository %q declares both key and a native signing-key reference", r.Name)
+	}
+	if option := disabledVerification(r.Distro, r.Meta); option != "" {
+		return fmt.Errorf("repository %q declares key %q with %s; choose a signing key or an explicit unsigned policy", r.Name, r.Key, option)
 	}
 	arch, _ := config.RPMArch(m.OsArch)
 	major := GetMajorVersionFromCode(m.OsDistroCode)
@@ -97,35 +108,67 @@ func (m *Manager) bindSigningKeys(r *Repository, keys []signingKey) error {
 	return nil
 }
 
-// Match an older catalog by repository name and canonical upstream, never by
-// module or mirror. Only inherit the trust contract. Native overrides are owned
-// by the administrator, including private repositories using the same name.
-func inheritCatalogKeys(repos []Repository) error {
+func disabledVerification(distro string, meta map[string]string) string {
+	if distro == config.DistroDEB {
+		for _, option := range []string{"trusted", "allow-insecure", "allow-weak", "allow-downgrade-to-insecure"} {
+			if aptEnabled.MatchString(strings.TrimSpace(aptOptionWord(meta[option]))) {
+				return option + "=" + meta[option]
+			}
+		}
+	} else if distro == config.DistroEL {
+		switch strings.ToLower(strings.TrimSpace(meta["gpgcheck"])) {
+		case "0", "no", "false", "off":
+			switch strings.ToLower(strings.TrimSpace(meta["repo_gpgcheck"])) {
+			case "1", "yes", "true", "on":
+				return ""
+			default:
+				return "package and metadata verification disabled"
+			}
+		}
+	}
+	return ""
+}
+
+type catalogSource struct{ name, url string }
+
+var catalogKeyDefaults = sync.OnceValues(func() (map[catalogSource]*Repository, error) {
 	var builtin []Repository
 	if err := yaml.Unmarshal(embedRepoData, &builtin); err != nil {
-		return err
+		return nil, err
 	}
-	type identity struct{ name, url string }
-	bySource := make(map[identity]*Repository, len(builtin))
+	bySource := make(map[catalogSource]*Repository, len(builtin))
 	for i := range builtin {
 		r := &builtin[i]
-		bySource[identity{r.Name, r.BaseURL["default"]}] = r
+		bySource[catalogSource{r.Name, r.BaseURL["default"]}] = r
 	}
 	// Cached EL catalogs used the local filesystem and an implicit gpgcheck=0.
 	// Match the exact old URL map under the same override rules as current entries.
 	const legacyLocalURL = "file:///www/pigsty"
-	bySource[identity{"pigsty-local", legacyLocalURL}] = &Repository{
+	bySource[catalogSource{"pigsty-local", legacyLocalURL}] = &Repository{
 		BaseURL: map[string]string{"default": legacyLocalURL},
 		Meta:    map[string]string{"gpgcheck": "0"},
+	}
+	return bySource, nil
+})
+
+// Match an older catalog by repository name and canonical upstream. Only
+// inherit the trust contract; the administrator owns native overrides.
+func inheritCatalogKeys(repos []Repository) error {
+	bySource, err := catalogKeyDefaults()
+	if err != nil {
+		return err
 	}
 	for i := range repos {
 		r := &repos[i]
 		if r.Key != "" || r.Meta["gpgkey"] != "" || r.Meta["signed-by"] != "" {
 			continue
 		}
-		b := bySource[identity{r.Name, r.BaseURL["default"]}]
+		b := bySource[catalogSource{r.Name, r.BaseURL["default"]}]
 		if b == nil || (b.Key == "" && !maps.Equal(r.BaseURL, b.BaseURL)) {
 			continue
+		}
+		if b.Key != "" && disabledVerification(r.InferOS(), r.Meta) != "" {
+			continue // An explicit native opt-out in a keyless catalog belongs to its owner.
 		}
 		r.Key = b.Key
 		if r.Meta == nil {
@@ -140,23 +183,29 @@ func inheritCatalogKeys(repos []Repository) error {
 	return nil
 }
 
-func (m *Manager) selectedRepositories(modules []string) []*Repository {
+func (m *Manager) selectedRepositories(modules []string) ([]*Repository, error) {
 	var result []*Repository
 	for _, module := range modules {
 		for _, name := range m.Module[module] {
-			r := m.Map[name]
+			r, err := m.lookupRepository(name)
+			if err != nil {
+				return nil, err
+			}
 			if r != nil && r.Available(m.OsDistroCode, m.OsArch) && !slices.Contains(result, r) {
 				result = append(result, r)
 			}
 		}
 	}
-	return result
+	return result, nil
 }
 
 // Validate the APT source set before installing keys. Prepare every required
 // key before changing definitions, including before a replacement backup.
 func (m *Manager) prepareRepoTrust(modules []string, replace bool) error {
-	repositories := m.selectedRepositories(modules)
+	repositories, err := m.selectedRepositories(modules)
+	if err != nil {
+		return err
+	}
 	for _, r := range repositories {
 		if r.signingKeyErr != nil {
 			return r.signingKeyErr
@@ -192,6 +241,11 @@ func (r *Repository) prepareKeys(prepared map[string]bool) error {
 		} else if err := installBundledKey(key.ID, path); err != nil {
 			return err
 		}
+		if r.Distro == config.DistroDEB {
+			if err := checkAPTKeyAccess(path); err != nil {
+				return err
+			}
+		}
 		prepared[path] = true
 	}
 	return nil
@@ -207,14 +261,13 @@ func installBundledKey(id, path string) error {
 	if err == nil && !info.IsDir() {
 		return fmt.Errorf("signing key directory %q is not a directory", dir)
 	}
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("inspect signing key directory: %w", err)
-	}
-	if os.IsNotExist(err) {
-		// install -d creates traversable parents even with a private umask.
-		// APT reads these public files as the sandboxed _apt user.
-		if err := utils.SudoCommand([]string{"install", "-d", "-m", "0755", dir}); err != nil {
-			return fmt.Errorf("create signing key directory: %w", err)
+	if err != nil {
+		if !os.IsPermission(err) && !os.IsNotExist(err) {
+			return fmt.Errorf("inspect signing key directory: %w", err)
+		}
+		// Check with the privileges used for installation if the parent is private.
+		if err := utils.QuietSudoCommand([]string{"sh", "-c", `[ ! -L "$1" ] && { [ -d "$1" ] || install -d -m 0755 -- "$1"; }`, "pig-keydir", dir}); err != nil {
+			return fmt.Errorf("inspect or create signing key directory %q: %w", dir, err)
 		}
 	}
 	// PutFileMode compares the bytes and mode, rejects symlinks and replaces
@@ -230,6 +283,9 @@ func checkKeyFile(path string) error {
 		return fmt.Errorf("signing key must name an absolute file")
 	}
 	info, err := os.Stat(path)
+	if os.IsPermission(err) && utils.QuietSudoCommand([]string{"sh", "-c", `[ -f "$1" ] && [ -s "$1" ]`, "pig-key", path}) == nil {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("required signing key %q: %w", path, err)
 	}
@@ -239,21 +295,30 @@ func checkKeyFile(path string) error {
 	return nil
 }
 
+var aptSandboxUser = sync.OnceValues(func() (string, error) {
+	out, err := exec.Command("apt-config", "dump", "--format", "%v", "APT::Sandbox::User").Output()
+	return strings.TrimSpace(string(out)), err
+})
+
+var checkAPTKeyAccess = func(path string) error {
+	user, err := aptSandboxUser()
+	if err != nil {
+		return fmt.Errorf("read APT sandbox configuration: %w", err)
+	}
+	if user != "" && user != "root" {
+		if err := utils.QuietSudoCommand([]string{"runuser", "-u", user, "--", "test", "-r", path}); err != nil {
+			return fmt.Errorf("APT user %q must be able to read signing key %q and traverse its parent directories: %w", user, path, err)
+		}
+	}
+	return nil
+}
+
 func (r *Repository) prepareNativeKeys() error {
 	if r.Distro == config.DistroEL {
 		if r.Meta["signed-by"] != "" {
 			return fmt.Errorf("use gpgkey on RPM repositories")
 		}
-		if keys := strings.Fields(r.Meta["gpgkey"]); len(keys) > 0 {
-			for _, ref := range keys {
-				if err := r.prepareLegacyPigstyKey(strings.TrimPrefix(ref, "file://")); err != nil {
-					return err
-				}
-			}
-			// Preserve explicit RPM key import during configuration.
-			return importRPMKeys(append([]string{"rpm", "--import", "--"}, keys...))
-		}
-		return nil
+		return r.prepareRPMKeyReferences()
 	}
 	if r.Meta["gpgkey"] != "" {
 		return fmt.Errorf("use signed-by on APT repositories")
@@ -266,7 +331,48 @@ func (r *Repository) prepareNativeKeys() error {
 			if err := checkKeyFile(path); err != nil {
 				return err
 			}
+			if err := checkAPTKeyAccess(path); err != nil {
+				return err
+			}
 		}
+	}
+	return nil
+}
+
+// Let DNF/Yum import keys into the appropriate package or metadata keyring.
+func (r *Repository) prepareRPMKeyReferences() error {
+	refs := strings.FieldsFunc(r.Meta["gpgkey"], func(c rune) bool { return c == ',' || unicode.IsSpace(c) })
+	for i, ref := range refs {
+		if filepath.IsAbs(ref) || !strings.Contains(ref, ":") && !strings.HasPrefix(ref, "$") {
+			path, err := filepath.Abs(ref)
+			if err != nil {
+				return fmt.Errorf("resolve local RPM signing key: %w", err)
+			}
+			if strings.Contains(path, "$") {
+				refs[i] = "file://" + path
+				continue
+			}
+			refs[i] = (&url.URL{Scheme: "file", Path: path}).String()
+		}
+		if !strings.HasPrefix(refs[i], "file:") {
+			continue // Remote and variable-dependent references are resolved by the package manager.
+		}
+		u, err := url.Parse(refs[i])
+		if err != nil {
+			return fmt.Errorf("invalid local RPM signing key URL")
+		}
+		if (u.Host != "" && u.Host != "localhost") || strings.Contains(u.Path, "$") {
+			continue
+		}
+		if err := r.prepareLegacyPigstyKey(u.Path); err != nil {
+			return err
+		}
+		if err := checkKeyFile(u.Path); err != nil {
+			return err
+		}
+	}
+	if len(refs) > 0 {
+		r.Meta["gpgkey"] = strings.Join(refs, " ")
 	}
 	return nil
 }
