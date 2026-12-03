@@ -67,6 +67,13 @@ func TestNewManagerKeepsYumForEL7Maintenance(t *testing.T) {
 	}
 }
 
+func TestNewManagerUsesNativeAPTUpdate(t *testing.T) {
+	m := setupAddKeyTest(t, config.DistroDEB, "d13", "aarch64")
+	if want := []string{"apt-get", "update"}; !slices.Equal(m.UpdateCmd, want) {
+		t.Fatalf("APT update command = %v, want %v", m.UpdateCmd, want)
+	}
+}
+
 func TestELRepoModuleHotfixesAreOptIn(t *testing.T) {
 	withELConfig(t, 9, "9", "9.6")
 	m := newELManager("9")

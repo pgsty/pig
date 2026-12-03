@@ -322,10 +322,8 @@ func TestEmbeddedEL7CatalogMatchesSelectedPigstyRepositories(t *testing.T) {
 		}
 	}
 
-	// PIG-specific differences from Pigsty's Ansible vars are intentional:
-	// local is a file repo, and nginx/docker remain independently selectable modules.
-	if got := el7["pigsty-local"].BaseURL["default"]; got != "file:///www/pigsty" {
-		t.Errorf("PIG local EL7 repo = %q, want file:///www/pigsty", got)
+	if got := el7["pigsty-local"].BaseURL["default"]; got != "http://${admin_ip}/pigsty" {
+		t.Errorf("PIG local EL7 repo = %q, want http://${admin_ip}/pigsty", got)
 	}
 	for _, name := range []string{"base", "updates", "extras", "centos-sclo", "centos-sclo-rh"} {
 		if !strings.HasPrefix(el7[name].BaseURL["default"], "https://archive.kernel.org/centos-vault/7.9.2009/") {

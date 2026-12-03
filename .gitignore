@@ -20,6 +20,7 @@ coverage.out
 public/
 bin/*
 !bin/upload.sh
+!bin/repo-keys.py
 
 _bmad
 _bmad-output

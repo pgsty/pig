@@ -64,6 +64,7 @@ type RepoDetail struct {
 	Releases    []int             `json:"releases" yaml:"releases"`
 	Arch        []string          `json:"arch" yaml:"arch"`
 	BaseURL     map[string]string `json:"baseurl" yaml:"baseurl"`
+	Key         string            `json:"key,omitempty" yaml:"key,omitempty"`
 	Meta        map[string]string `json:"meta,omitempty" yaml:"meta,omitempty"`
 	Minor       bool              `json:"minor,omitempty" yaml:"minor,omitempty"`
 	Available   bool              `json:"available" yaml:"available"`
@@ -247,6 +248,10 @@ func (r *Repository) ToDetail() *RepoDetail {
 	if r == nil {
 		return nil
 	}
+	content := ""
+	if r.Key == "" || len(r.signingKeys) != 0 {
+		content = r.Content("default")
+	}
 	return &RepoDetail{
 		Name:        r.Name,
 		Description: r.Description,
@@ -257,6 +262,7 @@ func (r *Repository) ToDetail() *RepoDetail {
 		Meta:        r.Meta,
 		Minor:       r.Minor,
 		Available:   r.AvailableInCurrentOS(),
-		Content:     r.Content("default"),
+		Key:         r.Key,
+		Content:     content,
 	}
 }

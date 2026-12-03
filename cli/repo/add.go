@@ -3,6 +3,7 @@ package repo
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"pig/internal/config"
@@ -31,7 +32,10 @@ func (m *Manager) AddModule(module string) error {
 	if modulePath == "" {
 		return fmt.Errorf("failed to determine module path: %s", module)
 	}
-	moduleContent := m.getModuleContent(module)
+	moduleContent, err := m.getModuleContent(module)
+	if err != nil {
+		return err
+	}
 	if moduleContent == "" && len(m.Module[module]) == 0 {
 		return nil
 	}
@@ -82,22 +86,25 @@ func isPathWithinBase(basePath, targetPath string) bool {
 	return err == nil && within
 }
 
-// getModuleContent returns the multiple repo content together
-func (m *Manager) getModuleContent(module string) string {
+// getModuleContent returns the repository definitions for one module.
+func (m *Manager) getModuleContent(module string) (string, error) {
 	var moduleContent string
-	if module, ok := m.Module[module]; ok {
-		for _, repoName := range module {
-			if repo, ok := m.Map[repoName]; ok {
-				if repo.Available(config.OSCode, config.OSArch) {
-					logrus.Debugf("repo %s is available for %s.%s: %v", repoName, config.OSCode, config.OSArch, repo)
-					moduleContent += repo.Content(m.Region) + "\n"
-				} else {
-					logrus.Debugf("repo %s is not available for %s.%s: %v", repoName, config.OSCode, config.OSArch, repo)
-				}
-			}
+	for _, name := range m.Module[module] {
+		repo := m.Map[name]
+		if repo == nil {
+			continue
 		}
+		if !repo.Available(config.OSCode, config.OSArch) {
+			logrus.Debugf("repo %s is not available for %s.%s: %v", name, config.OSCode, config.OSArch, repo)
+			continue
+		}
+		if repo.signingKeyErr != nil {
+			return "", repo.signingKeyErr
+		}
+		logrus.Debugf("repo %s is available for %s.%s: %v", name, config.OSCode, config.OSArch, repo)
+		moduleContent += repo.content(m.Region, m.adminIP) + "\n"
 	}
-	return moduleContent
+	return moduleContent, nil
 }
 
 // normalizeModules normalizes the module list, deduplicates and sorts
@@ -137,12 +144,12 @@ func ExpandModuleArgs(args []string) ([]string, error) {
 }
 
 type AddOptions struct {
-	Region   string
-	Remove   bool
-	Update   bool
-	Mirror   bool
-	GPGCheck bool
-	Quiet    bool
+	Region  string
+	AdminIP *string // nil selects DefaultAdminIP
+	Remove  bool
+	Update  bool
+	Mirror  bool
+	Quiet   bool
 }
 
 // ConfigureRepos is the shared entry point for CLI workflows that add or set
@@ -157,6 +164,13 @@ func ConfigureRepos(args []string, opts AddOptions) *output.Result {
 
 func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 	startTime := time.Now()
+	adminIP := DefaultAdminIP
+	if opts.AdminIP != nil {
+		adminIP = *opts.AdminIP
+		if addr, err := netip.ParseAddr(adminIP); err != nil || !addr.Is4() {
+			return output.Fail(output.CodeRepoInvalidArgs, "--admin-ip must be an IPv4 address")
+		}
+	}
 	modules, err := ExpandModuleArgs(modules)
 	if err != nil {
 		return output.Fail(output.CodeRepoInvalidArgs, err.Error())
@@ -221,17 +235,13 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 
 	// Resolve the repository route before moving active definitions. This keeps
 	// network detection outside the destructive replacement window.
+	manager.adminIP = adminIP
 	configureRepoRoute(manager, opts)
 	data.Region = manager.Region
 
-	warning, err := manager.prepareRepoTrust(expandedModules, opts)
-	if err != nil {
+	if err := manager.prepareRepoTrust(expandedModules, opts.Remove); err != nil {
 		data.DurationMs = time.Since(startTime).Milliseconds()
 		return output.Fail(output.CodeRepoAddFailed, err.Error()).WithData(data)
-	}
-	if warning != "" {
-		data.Warnings = append(data.Warnings, warning)
-		logrus.Warn(warning)
 	}
 
 	// Handle backup if doRemove is true
@@ -299,28 +309,6 @@ func configureRepoRoute(manager *Manager, opts AddOptions) {
 	}
 }
 
-func (m *Manager) prepareRepoTrust(modules []string, opts AddOptions) (string, error) {
-	explicit := m.explicitAPTPolicies(modules)
-	warning, err := m.preparePigstyKey(modules, opts.GPGCheck)
-	if err != nil {
-		return "", err
-	}
-	if m.OsType == config.DistroDEB && opts.GPGCheck && warning == "" {
-		for _, repository := range m.selectedPigstyRepositories(modules) {
-			explicit[repository]["trusted"] = true
-		}
-	}
-	inherited, err := m.reconcileAPTTrust(modules, explicit, opts.Remove)
-	if err != nil {
-		return "", err
-	}
-	if inherited && warning != "" {
-		warning = strings.Replace(warning, "continuing with signature verification disabled for selected Pigsty repositories",
-			"preserving retained APT trust settings; new implicit Pigsty sources use signature verification disabled", 1)
-	}
-	return warning, nil
-}
-
 func addRepoModules(manager *Manager, modules []string, data *RepoAddData, stopOnFailure bool) {
 	failed := make(map[string]bool, len(data.Failed))
 	for _, item := range data.Failed {
@@ -340,7 +328,7 @@ func addRepoModules(manager *Manager, modules []string, data *RepoAddData, stopO
 			}
 			continue
 		}
-		if len(repos) == 0 && manager.getModuleContent(module) == "" {
+		if len(repos) == 0 {
 			path = ""
 		}
 		data.AddedRepos = append(data.AddedRepos, &AddedRepoItem{
@@ -354,11 +342,17 @@ func updateRepoCache(manager *Manager, quiet bool) *UpdateCacheResult {
 	if quiet {
 		run = runAddRepoCommandSummary
 	}
-	result := &UpdateCacheResult{Command: strings.Join(manager.UpdateCmd, " ")}
-	if err := run(manager.UpdateCmd); err != nil {
-		result.Error = err.Error()
-		return result
+	result := &UpdateCacheResult{}
+	var executed []string
+	for _, args := range manager.refreshCommands() {
+		executed = append(executed, utils.ShellQuoteArgs(args))
+		result.Command = strings.Join(executed, " && ")
+		if err := run(args); err != nil {
+			result.Error = err.Error()
+			return result
+		}
 	}
+
 	result.Success = true
 	return result
 }

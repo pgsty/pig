@@ -1,7 +1,6 @@
 package repo
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -10,13 +9,12 @@ import (
 	"testing"
 
 	"pig/internal/config"
-	"pig/internal/output"
 )
 
 func setupAPTTrustTest(t *testing.T, code string) *Manager {
 	t.Helper()
 	t.Setenv("PIG_NO_SUDO", "1")
-	m, _ := setupAddKeyTest(t, config.DistroDEB, code, "aarch64")
+	m := setupAddKeyTest(t, config.DistroDEB, code, "aarch64")
 	oldCodename := config.OSVersionCode
 	t.Cleanup(func() { config.OSVersionCode = oldCodename })
 	config.OSVersionCode = "bookworm"
@@ -46,7 +44,7 @@ func TestAPTTrustBootThenAddIsIdempotent(t *testing.T) {
 	for _, code := range []string{"d12", "u24"} {
 		t.Run(code, func(t *testing.T) {
 			m := setupAPTTrustTest(t, code)
-			boot := ConfigureRepos([]string{"all"}, AddOptions{Region: "default", GPGCheck: true})
+			boot := ConfigureRepos([]string{"all"}, AddOptions{Region: "default"})
 			if !boot.Success {
 				t.Fatal(boot)
 			}
@@ -72,7 +70,7 @@ func TestAPTTrustBootThenAddIsIdempotent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if strings.Contains(string(content), "trusted=") || strings.Count(string(content), "signed-by="+pigstyAPTKeyPath) != 2 {
+				if strings.Contains(string(content), "trusted=") || strings.Count(string(content), "signed-by="+m.Map["pigsty-infra"].Meta["signed-by"]) != 2 {
 					t.Fatalf("boot trust policy changed: %s", content)
 				}
 				if i > 0 && string(content) != generated {
@@ -84,239 +82,86 @@ func TestAPTTrustBootThenAddIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestAPTTrustInheritsRetainedListAndDeb822(t *testing.T) {
+func TestAPTTrustRetainedSource(t *testing.T) {
 	for _, tc := range []struct{ name, file, content string }{
-		{"list", "custom.list", "# retained\ndeb-src [arch=amd64 signed-by=/custom/key.asc trusted=no] https://repo.pigsty.io/apt/infra generic other\n"},
-		{"deb822", "custom.sources", "# retained\nTypes: deb deb-src\nURIs: https://unrelated.example/apt https://repo.pigsty.io/apt/infra/\nSuites: generic another\nComponents: other\nArchitectures: amd64\nTrusted: no\nSigned-By: /custom/key.asc\n\n"},
-		{"main list", "../sources.list", "deb [signed-by=/custom/key.asc trusted=no] https://repo.pigsty.io/apt/infra/ generic main\n"},
+		{"legacy bypass", "retained.list", "deb [trusted=yes] https://repo.pigsty.io/apt/infra generic main"},
+		{"unscoped", "../sources.list", "deb https://repo.pigsty.io/apt/infra/ generic main"},
+		{"different key", "custom.sources", "Types: deb-src\nURIs: https://repo.pigsty.io/apt/infra\nSuites: generic\nComponents: other\nSigned-By: /custom/key.asc"},
+		{"enabled", "custom.sources", "Enabled: yes\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra\nSuites: generic\nComponents: main\nTrusted: yes"},
+		{"inline key", "custom.sources", "Types: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nSigned-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n inline-key-data\n -----END PGP PUBLIC KEY BLOCK-----"},
+		{"allow insecure", "custom.list", "deb [signed-by=KEY allow-insecure=yes] https://repo.pigsty.io/apt/infra/ generic main"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := setupAPTTrustTest(t, "d12")
+			key := m.Map["pigsty-infra"].Meta["signed-by"]
+			content := strings.ReplaceAll(tc.content, "KEY", key) + "\n"
 			path := filepath.Join(m.RepoDir, tc.file)
-			writeRollbackFixture(t, path, tc.content)
-			unrelated := "deb [trusted=yes] https://repo.pigsty.io/apt/infra different main\n"
-			writeRollbackFixture(t, filepath.Join(m.RepoDir, "unrelated.list"), unrelated)
-			result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-			if !result.Success {
+			writeRollbackFixture(t, path, content)
+			result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default", Update: true})
+			if result.Success || !strings.Contains(result.Message, path) || strings.Contains(result.Message, "inline-key-data") {
 				t.Fatal(result)
 			}
-			if r := m.Map["pigsty-infra"]; r.Meta["trusted"] != "no" || r.Meta["signed-by"] != "/custom/key.asc" {
-				t.Fatalf("retained policy not inherited: %v", r.Meta)
-			}
-			assertRollbackFixture(t, path, tc.content)
-			assertRollbackFixture(t, filepath.Join(m.RepoDir, "unrelated.list"), unrelated)
-		})
-	}
-}
-
-func TestAPTTrustExplicitConflictFailsBeforeRepositoryChanges(t *testing.T) {
-	for _, check := range []bool{false, true} {
-		t.Run(fmt.Sprintf("signature-request=%v", check), func(t *testing.T) {
-			m := setupAPTTrustTest(t, "d12")
-			trusted := "yes"
-			if !check {
-				// Explicit trusted=yes must remain distinguishable from the manager default.
-				data := []byte(`- {name: pigsty-infra, module: infra, releases: [12], arch: [aarch64], baseurl: {default: 'https://repo.pigsty.io/apt/infra/ generic main'}, meta: {trusted: 'yes'}}`)
-				if err := m.LoadData(data); err != nil {
-					t.Fatal(err)
-				}
-				trusted = "no"
-			}
-			old := fmt.Sprintf("deb [signed-by=%s trusted=%s] https://repo.pigsty.io/apt/infra/ generic main\n", pigstyAPTKeyPath, trusted)
-			path := filepath.Join(m.RepoDir, "custom.list")
-			writeRollbackFixture(t, path, old)
-			runAddRepoCommand = func([]string) error { t.Fatal("trust conflict reached cache update or backup"); return nil }
-			result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default", GPGCheck: check, Update: true})
-			if result.Success || result.Code != output.CodeRepoAddFailed || !strings.Contains(result.Message, "pig repo set") {
-				t.Fatalf("explicit conflict was not rejected: %+v", result)
-			}
-			data := result.Data.(*RepoAddData)
-			if len(data.AddedRepos) != 0 || data.BackupInfo != nil || data.UpdateResult != nil {
-				t.Fatalf("preflight changed repositories: %+v", data)
-			}
-			assertRollbackFixture(t, path, old)
-			if _, err := os.Stat(m.getModulePath("infra")); !os.IsNotExist(err) {
-				t.Fatalf("new source written on conflict: %v", err)
+			assertRollbackFixture(t, path, content)
+			if _, err := os.Stat(key); !os.IsNotExist(err) {
+				t.Fatalf("conflict installed key: %v", err)
 			}
 		})
 	}
 }
 
-func TestAPTTrustKeyFailurePreservesRetainedSignaturePolicy(t *testing.T) {
+func TestAPTTrustMigratesSelectedOverlapsTogether(t *testing.T) {
 	m := setupAPTTrustTest(t, "d12")
-	old := fmt.Sprintf("deb [signed-by=%s] https://repo.pigsty.io/apt/infra/ generic main\n", pigstyAPTKeyPath)
-	path := filepath.Join(m.RepoDir, "custom.list")
-	writeRollbackFixture(t, path, old)
-	putPigstyKey = func(string, []byte, os.FileMode) error { return os.ErrPermission }
+	old := "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ generic main\n"
+	for _, name := range []string{"infra", "pigsty"} {
+		writeRollbackFixture(t, m.getModulePath(name), old)
+	}
 	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
+	if result.Success {
+		t.Fatal("inherited old bypass")
+	}
+	result = ConfigureRepos([]string{"infra", "pigsty"}, AddOptions{Region: "default"})
 	if !result.Success {
 		t.Fatal(result)
 	}
-	if _, exists := m.Map["pigsty-infra"].Meta["trusted"]; exists {
-		t.Fatal("key failure downgraded retained verification")
-	}
-	data := result.Data.(*RepoAddData)
-	if len(data.Warnings) != 1 || !strings.Contains(data.Warnings[0], "preserving retained APT trust settings") {
-		t.Fatalf("inaccurate fallback warning: %v", data.Warnings)
-	}
-	assertRollbackFixture(t, path, old)
-}
-
-func TestAPTTrustOverwritingOnlyDefinitionPreservesDefaultsButAllowsExplicitChange(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default", GPGCheck: true})
-	if !result.Success {
-		t.Fatal(result)
-	}
-	path := m.getModulePath("infra")
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m = freshAPTManager(t, m)
-	result = ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if !result.Success {
-		t.Fatal(result)
-	}
-	assertRollbackFixture(t, path, string(before))
-
-	m = freshAPTManager(t, m)
-	data := []byte(`- {name: pigsty-infra, module: infra, releases: [12], arch: [aarch64], baseurl: {default: 'https://repo.pigsty.io/apt/infra/ generic main'}, meta: {trusted: 'yes'}}`)
-	if err := m.LoadData(data); err != nil {
-		t.Fatal(err)
-	}
-	result = ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if !result.Success {
-		t.Fatal(result)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(after), "trusted=yes") {
-		t.Fatalf("explicit own-file policy not applied: %v\n%s", err, after)
+	for _, name := range []string{"infra", "pigsty"} {
+		body, err := os.ReadFile(m.getModulePath(name))
+		if err != nil || !strings.Contains(string(body), "signed-by=") || strings.Contains(string(body), "trusted=yes") {
+			t.Fatalf("migration: %s, %v", body, err)
+		}
 	}
 }
 
-func TestAPTTrustReplacingConflictingTargetAdoptsRetainedPolicy(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	old := "deb [trusted=no] https://repo.pigsty.io/apt/infra/ generic main\n"
-	writeRollbackFixture(t, filepath.Join(m.RepoDir, "custom.list"), old)
-	writeRollbackFixture(t, m.getModulePath("infra"), strings.Replace(old, "trusted=no", "trusted=yes", 1))
-	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if !result.Success || m.Map["pigsty-infra"].Meta["trusted"] != "no" {
-		t.Fatalf("target conflict not repaired: %+v", result)
-	}
-	assertRollbackFixture(t, filepath.Join(m.RepoDir, "custom.list"), old)
-}
-
-func TestAPTTrustExplicitSignedByConflictDoesNotRewriteCustomSource(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	key := filepath.Join(t.TempDir(), "explicit.asc")
-	writeRollbackFixture(t, key, string(embeddedPigstyKey))
-	m.Map["pigsty-infra"].Meta["signed-by"] = key
-	path := filepath.Join(m.RepoDir, "custom.list")
-	old := "deb [signed-by=/custom/retained.asc trusted=yes] https://repo.pigsty.io/apt/infra/ generic main\n"
-	writeRollbackFixture(t, path, old)
-	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if result.Success || !strings.Contains(result.Message, "conflicting APT signed-by") {
-		t.Fatalf("explicit key conflict accepted: %+v", result)
-	}
-	assertRollbackFixture(t, path, old)
-}
-
-func TestAPTTrustUnknownModuleDoesNotExcludeRetainedFile(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	data := []byte(`- {name: pigsty-infra, module: infra, releases: [12], arch: [aarch64], baseurl: {default: 'https://repo.pigsty.io/apt/infra/ generic main'}, meta: {trusted: 'yes'}}`)
-	if err := m.LoadData(data); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(m.RepoDir, "unknown.list")
-	old := "deb [trusted=no] https://repo.pigsty.io/apt/infra/ generic main\n"
-	writeRollbackFixture(t, path, old)
-	result := ConfigureRepos([]string{"infra", "unknown"}, AddOptions{Region: "default"})
-	if result.Success || !strings.Contains(result.Message, "conflicting APT trusted") {
-		t.Fatalf("unknown module hid retained conflict: %+v", result)
-	}
-	assertRollbackFixture(t, path, old)
-	if len(result.Data.(*RepoAddData).AddedRepos) != 0 {
-		t.Fatal("wrote conflicting source alongside an unknown module")
-	}
-}
-
-func TestAPTTrustRejectsMatchingInlineKeyWithoutChangingSources(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	path := filepath.Join(m.RepoDir, "custom.sources")
-	old := "Types: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nSigned-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n inline-key-data\n -----END PGP PUBLIC KEY BLOCK-----\n"
-	writeRollbackFixture(t, path, old)
-	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if result.Success || !strings.Contains(result.Message, "inline APT signing key") || strings.Contains(result.Message, "inline-key-data") {
-		t.Fatalf("inline key silently changed: %+v", result)
-	}
-	assertRollbackFixture(t, path, old)
-}
-
-func TestAPTTrustRejectsInconsistentRetainedSources(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	for _, trust := range []string{"yes", "no"} {
-		writeRollbackFixture(t, filepath.Join(m.RepoDir, trust+".list"), "deb [trusted="+trust+"] https://user:secret@repo.example/apt stable main\n")
-	}
-	m.Map["pigsty-infra"].BaseURL["default"] = "https://user:secret@repo.example/apt stable main"
-	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if result.Success || !strings.Contains(result.Message, "conflicting APT trust") || strings.Contains(result.Message, "secret") {
-		t.Fatalf("conflict result leaked source or did not reject: %+v", result)
-	}
-}
-
-func TestAPTTrustDisabledSourcesAndOtherSuitesDoNotOverrideDefaults(t *testing.T) {
+func TestAPTTrustUnrelatedAndDisabledSources(t *testing.T) {
 	m := setupAPTTrustTest(t, "d12")
 	fixtures := map[string]string{
-		"disabled.sources": "Enabled: no\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nTrusted: no\n",
-		"old.list.save":    "deb [trusted=no] https://repo.pigsty.io/apt/infra/ generic main\n",
-		"different.list":   "deb [trusted=no] https://repo.pigsty.io/apt/infra/ other main\n",
+		"old.list.save":  "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ generic main\n",
+		"different.list": "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ another main\n",
 	}
-	for file, content := range fixtures {
-		writeRollbackFixture(t, filepath.Join(m.RepoDir, file), content)
+	for _, value := range []string{"no", "false", "0", "OFF", "disable", "without", "00", "-0", "0x0"} {
+		fixtures["disabled.sources"] += "Enabled: " + value + "\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nTrusted: yes\n\n"
 	}
-	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})
-	if !result.Success || m.Map["pigsty-infra"].Meta["trusted"] != "yes" {
-		t.Fatalf("fresh-source defaults changed: %+v", result)
+	for name, body := range fixtures {
+		writeRollbackFixture(t, filepath.Join(m.RepoDir, name), body)
 	}
-	for file, content := range fixtures {
-		assertRollbackFixture(t, filepath.Join(m.RepoDir, file), content)
+	if result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"}); !result.Success {
+		t.Fatal(result)
+	}
+	for name, body := range fixtures {
+		assertRollbackFixture(t, filepath.Join(m.RepoDir, name), body)
 	}
 }
 
-func TestAPTTrustReplacementUsesRequestedPolicy(t *testing.T) {
+func TestAPTTrustSameReleaseWithDifferentRequestedKeys(t *testing.T) {
 	m := setupAPTTrustTest(t, "d12")
-	old := fmt.Sprintf("deb [signed-by=%s] https://repo.pigsty.io/apt/infra/ generic main\n", pigstyAPTKeyPath)
-	writeRollbackFixture(t, filepath.Join(m.RepoDir, "custom.list"), old)
-	runAddRepoCommand = func(args []string) error {
-		// The production backup also handles /etc/apt/sources.list. This unit
-		// fixture must never move or touch the host's root source file.
-		for _, arg := range args[1:] {
-			if arg == "/etc/apt/sources.list" {
-				return nil
-			}
-		}
-		return runRepoTestCommand(args)
-	}
-	result := ConfigureRepos([]string{"pigsty"}, AddOptions{Region: "default", Remove: true})
-	if !result.Success || m.Map["pigsty-infra"].Meta["trusted"] != "yes" {
-		t.Fatalf("replacement policy = %+v", result)
-	}
-	assertRollbackFixture(t, filepath.Join(m.BackupDir, "custom.list"), old)
-}
-
-func TestAPTTrustSameSourceSelectedThroughDifferentRepositories(t *testing.T) {
-	m := setupAPTTrustTest(t, "d12")
-	r := m.Map["pigsty-infra"]
-	copy := *r
-	copy.Name = "custom-infra"
-	copy.Meta = maps.Clone(r.Meta)
-	copy.Meta["trusted"] = "no"
-	m.Map[copy.Name] = &copy
-	m.Module["custom"] = []string{copy.Name}
-	result := ConfigureRepos([]string{"infra", "custom"}, AddOptions{Region: "default"})
-	if !result.Success || r.Meta["trusted"] != "no" {
-		t.Fatalf("selected duplicates not reconciled: %+v", result)
+	original := m.Map["pigsty-infra"]
+	other := *original
+	other.Name = "other"
+	other.Meta = maps.Clone(original.Meta)
+	other.Meta["signed-by"] = "/custom/key.asc"
+	m.Map["other"] = &other
+	m.Module["other"] = []string{"other"}
+	if result := ConfigureRepos([]string{"infra", "other"}, AddOptions{Region: "default", Remove: true}); result.Success || !strings.Contains(result.Message, "conflicting APT trust") {
+		t.Fatal(result)
 	}
 }
 
@@ -344,16 +189,18 @@ func TestAPTParserTrustAfterBoot(t *testing.T) {
 		t.Run(code, func(t *testing.T) {
 			m := setupAPTTrustTest(t, code)
 			root := filepath.Dir(m.RepoDir)
-			result := ConfigureRepos([]string{"all"}, AddOptions{Region: "default", GPGCheck: true})
+			result := ConfigureRepos([]string{"all"}, AddOptions{Region: "default"})
 			if !result.Success {
 				t.Fatal(result)
 			}
 			m = freshAPTManager(t, m)
-			if _, err := m.preparePigstyKey([]string{"pigsty"}, false); err != nil {
-				t.Fatal(err)
+			for _, name := range m.Module["pigsty"] {
+				m.Map[name].Meta["trusted"] = "yes"
 			}
 			// Reproduce the old writer before invoking the corrected workflow.
-			writeRollbackFixture(t, m.getModulePath("pigsty"), m.getModuleContent("pigsty"))
+			if err := m.AddModule("pigsty"); err != nil {
+				t.Fatal(err)
+			}
 			out, err := runAPTParser(t, root)
 			if err == nil || !strings.Contains(string(out), "Conflicting values set for option Trusted") {
 				t.Fatalf("original conflict not reproduced: %v\n%s", err, out)
@@ -379,9 +226,9 @@ func TestAPTParserTrustAfterBoot(t *testing.T) {
 func TestAPTParserRetainedDeb822AndRootList(t *testing.T) {
 	m := setupAPTTrustTest(t, "u24")
 	root := filepath.Dir(m.RepoDir)
-	key := "/custom/key.asc"
-	mainSource := "deb-src [arch=arm64 signed-by=" + key + " trusted=no] https://repo.pigsty.io/apt/infra generic other\n"
-	deb822 := "Types: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nTrusted: no\nSigned-By: " + key + "\n"
+	key := m.Map["pigsty-infra"].Meta["signed-by"]
+	mainSource := "deb-src [arch=arm64 signed-by=" + key + "] https://repo.pigsty.io/apt/infra generic other\n"
+	deb822 := "Types: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nSigned-By: " + key + "\n"
 	writeRollbackFixture(t, filepath.Join(root, "sources.list"), mainSource)
 	writeRollbackFixture(t, filepath.Join(m.RepoDir, "custom.sources"), deb822)
 	result := ConfigureRepos([]string{"infra"}, AddOptions{Region: "default"})

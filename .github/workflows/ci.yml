@@ -46,6 +46,9 @@ jobs:
       - name: Check GitHub Actions workflows
         run: actionlint
 
+      - name: Verify repository signing keys
+        run: python3 bin/repo-keys.py
+
       - name: Run tests
         # Broad randomization catches interactions introduced by new tests.
         run: go test -shuffle=on -count=1 ./...

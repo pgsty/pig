@@ -1,175 +1,301 @@
 package repo
 
 import (
-	_ "embed"
+	"embed"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"pig/internal/config"
-	"pig/internal/utils"
 	"slices"
 	"strings"
+	"sync"
+
+	"pig/internal/config"
+	"pig/internal/utils"
+
+	"go.yaml.in/yaml/v4"
 )
 
-//go:embed assets/key.gpg
-var embeddedPigstyKey []byte
+//go:embed assets/keys.json assets/keys/*.asc
+var keyAssets embed.FS
+
+// The source URLs and primary fingerprints in the same registry are used by
+// bin/repo-keys.py at release time. Hosts only use the embedded public bytes.
+type signingKey struct {
+	ID       string
+	Group    string
+	Arch     string
+	Releases []int
+	System   string
+}
+
+var readSigningKeys = sync.OnceValues(func() ([]signingKey, error) {
+	data, err := keyAssets.ReadFile("assets/keys.json")
+	if err != nil {
+		return nil, err
+	}
+	var keys []signingKey
+	err = json.Unmarshal(data, &keys)
+	return keys, err
+})
 
 var (
-	pigstyRPMKeyPath = "/etc/pki/rpm-gpg/RPM-GPG-KEY-pigsty"
-	// The embedded key is ASCII-armored. Modern APT selects the parser from the
-	// extension, so using .gpg here makes it reject the key as an unsupported
-	// binary keyring. .asc works directly without gpg/apt-key/dearmor tooling.
-	pigstyAPTKeyPath = "/etc/apt/keyrings/pigsty.asc"
-	putPigstyKey     = utils.PutFileMode
-	statPigstyKey    = os.Stat
-	importPigstyKeys = utils.SudoCommand
+	keyRoot       = "/"
+	importRPMKeys = utils.SudoCommand
 )
 
-func (m *Manager) selectedPigstyRepositories(modules []string) []*Repository {
-	var repositories []*Repository
-	for _, name := range []string{"pigsty-infra", "pigsty-pgsql"} {
-		repository := m.Map[name]
-		if repository == nil || !repository.Available(config.OSCode, config.OSArch) {
+func (key signingKey) matches(group, arch string, major int) bool {
+	name := key.Group
+	if name == "" {
+		name = key.ID
+	}
+	return name == group && (key.Arch == "" || key.Arch == arch) &&
+		(len(key.Releases) == 0 || slices.Contains(key.Releases, major))
+}
+
+func (key signingKey) path(distro string) string {
+	if key.System != "" {
+		return filepath.Join(keyRoot, key.System)
+	}
+	dir := "/etc/apt/keyrings/pig"
+	if distro == config.DistroEL {
+		dir = "/etc/pki/rpm-gpg/pig"
+	}
+	return filepath.Join(keyRoot, dir, key.ID+".asc")
+}
+
+func (m *Manager) bindSigningKeys(r *Repository, keys []signingKey) error {
+	if r.Key == "" {
+		return nil
+	}
+	if r.Meta["gpgkey"] != "" || r.Meta["signed-by"] != "" {
+		return fmt.Errorf("repository %q declares both key and a native signing-key reference", r.Name)
+	}
+	arch, _ := config.RPMArch(m.OsArch)
+	major := GetMajorVersionFromCode(m.OsDistroCode)
+	var refs []string
+	for _, key := range keys {
+		if !key.matches(r.Key, arch, major) {
 			continue
 		}
-		for _, module := range modules {
-			if slices.Contains(m.Module[module], name) {
-				repositories = append(repositories, repository)
-				break
+		r.signingKeys = append(r.signingKeys, key)
+		path := key.path(r.Distro)
+		if r.Distro == config.DistroEL {
+			path = "file://" + path
+		}
+		refs = append(refs, path)
+	}
+	if len(refs) == 0 {
+		return fmt.Errorf("repository %q: unknown signing key %q for %s/%s; update pig or correct repo.yml", r.Name, r.Key, m.OsDistroCode, arch)
+	}
+	if r.Distro == config.DistroEL {
+		r.Meta["gpgkey"] = strings.Join(refs, " ")
+	} else {
+		r.Meta["signed-by"] = strings.Join(refs, ",")
+	}
+	return nil
+}
+
+// Match an older catalog by repository name and canonical upstream, never by
+// module or mirror. Only inherit the trust contract. Native overrides are owned
+// by the administrator, including private repositories using the same name.
+func inheritCatalogKeys(repos []Repository) error {
+	var builtin []Repository
+	if err := yaml.Unmarshal(embedRepoData, &builtin); err != nil {
+		return err
+	}
+	type identity struct{ name, url string }
+	bySource := make(map[identity]*Repository, len(builtin))
+	for i := range builtin {
+		r := &builtin[i]
+		bySource[identity{r.Name, r.BaseURL["default"]}] = r
+	}
+	// Cached EL catalogs used the local filesystem and an implicit gpgcheck=0.
+	// Match the exact old URL map under the same override rules as current entries.
+	const legacyLocalURL = "file:///www/pigsty"
+	bySource[identity{"pigsty-local", legacyLocalURL}] = &Repository{
+		BaseURL: map[string]string{"default": legacyLocalURL},
+		Meta:    map[string]string{"gpgcheck": "0"},
+	}
+	for i := range repos {
+		r := &repos[i]
+		if r.Key != "" || r.Meta["gpgkey"] != "" || r.Meta["signed-by"] != "" {
+			continue
+		}
+		b := bySource[identity{r.Name, r.BaseURL["default"]}]
+		if b == nil || (b.Key == "" && !maps.Equal(r.BaseURL, b.BaseURL)) {
+			continue
+		}
+		r.Key = b.Key
+		if r.Meta == nil {
+			r.Meta = make(map[string]string)
+		}
+		for _, option := range []string{"trusted", "gpgcheck", "repo_gpgcheck"} {
+			if value, ok := b.Meta[option]; ok && r.Meta[option] == "" {
+				r.Meta[option] = value
 			}
 		}
 	}
-	return repositories
+	return nil
 }
 
-func (r *Repository) hasExplicitSigningKey() bool {
-	return strings.TrimSpace(r.Meta["gpgkey"]) != "" || strings.TrimSpace(r.Meta["signed-by"]) != ""
-}
-
-// preparePigstyKey treats the implicit Pigsty key as a convenience. A key named
-// explicitly in selected repository metadata makes preparation mandatory.
-func (m *Manager) preparePigstyKey(modules []string, check bool) (string, error) {
-	repositories := m.selectedPigstyRepositories(modules)
-	var implicit []*Repository
-	for _, repository := range repositories {
-		if repository.hasExplicitSigningKey() {
-			if err := m.prepareExplicitPigstyKey(repository); err != nil {
-				return "", fmt.Errorf("%s explicitly configures a signing key: %w", repository.Name, err)
+func (m *Manager) selectedRepositories(modules []string) []*Repository {
+	var result []*Repository
+	for _, module := range modules {
+		for _, name := range m.Module[module] {
+			r := m.Map[name]
+			if r != nil && r.Available(m.OsDistroCode, m.OsArch) && !slices.Contains(result, r) {
+				result = append(result, r)
 			}
-			if check {
-				m.enablePigstyGPGCheck(repository)
-			}
-		} else {
-			implicit = append(implicit, repository)
 		}
 	}
-	if len(implicit) == 0 {
-		return "", nil
+	return result
+}
+
+// Validate the APT source set before installing keys. Prepare every required
+// key before changing definitions, including before a replacement backup.
+func (m *Manager) prepareRepoTrust(modules []string, replace bool) error {
+	repositories := m.selectedRepositories(modules)
+	for _, r := range repositories {
+		if r.signingKeyErr != nil {
+			return r.signingKeyErr
+		}
 	}
-	err := InstallPigstyKey()
-	// Keep the implicit reference stable even on failure: APT rejects two
-	// definitions of the same source with different Signed-By values.
-	field, key := "gpgkey", "file://"+pigstyRPMKeyPath
 	if m.OsType == config.DistroDEB {
-		field, key = "signed-by", pigstyAPTKeyPath
-	}
-	for _, repository := range implicit {
-		repository.Meta[field] = key
-		if err != nil {
-			if m.OsType == config.DistroDEB {
-				repository.Meta["trusted"] = "yes"
-			} else {
-				repository.Meta["gpgcheck"] = "0"
-				repository.Meta["repo_gpgcheck"] = "0"
-			}
-		} else if check {
-			m.enablePigstyGPGCheck(repository)
+		if err := m.checkAPTTrust(modules, repositories, replace); err != nil {
+			return err
 		}
 	}
-	if err != nil {
-		return fmt.Sprintf("Pigsty signing key unavailable; continuing with signature verification disabled for selected Pigsty repositories: %v", err), nil
+	prepared := make(map[string]bool)
+	for _, r := range repositories {
+		if err := r.prepareKeys(prepared); err != nil {
+			return fmt.Errorf("repository %q: %w", r.Name, err)
+		}
 	}
-	return "", nil
+	return nil
 }
 
-// Explicit references name the required key, not an unrelated default file.
-// RPM owns key acquisition/import; APT signed-by names local keyring files.
-func (m *Manager) prepareExplicitPigstyKey(repository *Repository) error {
-	if m.OsType == config.DistroEL {
-		if strings.TrimSpace(repository.Meta["signed-by"]) != "" {
-			return fmt.Errorf("use gpgkey for RPM repositories")
+func (r *Repository) prepareKeys(prepared map[string]bool) error {
+	if len(r.signingKeys) == 0 {
+		return r.prepareNativeKeys()
+	}
+	for _, key := range r.signingKeys {
+		path := key.path(r.Distro)
+		if prepared[path] {
+			continue
 		}
-		keys := strings.Fields(repository.Meta["gpgkey"])
-		for _, key := range keys {
-			if strings.TrimPrefix(key, "file://") == pigstyRPMKeyPath {
-				if err := InstallPigstyKey(); err != nil {
+		if key.System != "" {
+			if err := checkKeyFile(path); err != nil {
+				return err
+			}
+		} else if err := installBundledKey(key.ID, path); err != nil {
+			return err
+		}
+		prepared[path] = true
+	}
+	return nil
+}
+
+func installBundledKey(id, path string) error {
+	data, err := keyAssets.ReadFile("assets/keys/" + id + ".asc")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return fmt.Errorf("signing key directory %q is not a directory", dir)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("inspect signing key directory: %w", err)
+	}
+	if os.IsNotExist(err) {
+		// install -d creates traversable parents even with a private umask.
+		// APT reads these public files as the sandboxed _apt user.
+		if err := utils.SudoCommand([]string{"install", "-d", "-m", "0755", dir}); err != nil {
+			return fmt.Errorf("create signing key directory: %w", err)
+		}
+	}
+	// PutFileMode compares the bytes and mode, rejects symlinks and replaces
+	// stale material atomically. A same-fingerprint renewal can change bytes.
+	if err := utils.PutFileMode(path, data, 0644); err != nil {
+		return fmt.Errorf("install signing key %q: %w", id, err)
+	}
+	return nil
+}
+
+func checkKeyFile(path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("signing key must name an absolute file")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("required signing key %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("required signing key %q must be a non-empty regular file", path)
+	}
+	return nil
+}
+
+func (r *Repository) prepareNativeKeys() error {
+	if r.Distro == config.DistroEL {
+		if r.Meta["signed-by"] != "" {
+			return fmt.Errorf("use gpgkey on RPM repositories")
+		}
+		if keys := strings.Fields(r.Meta["gpgkey"]); len(keys) > 0 {
+			for _, ref := range keys {
+				if err := r.prepareLegacyPigstyKey(strings.TrimPrefix(ref, "file://")); err != nil {
 					return err
 				}
 			}
-		}
-		if err := importPigstyKeys(append([]string{"rpm", "--import", "--"}, keys...)); err != nil {
-			return fmt.Errorf("import explicitly configured RPM signing key: %w", err)
+			// Preserve explicit RPM key import during configuration.
+			return importRPMKeys(append([]string{"rpm", "--import", "--"}, keys...))
 		}
 		return nil
 	}
-	if strings.TrimSpace(repository.Meta["gpgkey"]) != "" {
-		return fmt.Errorf("use signed-by for APT repositories")
+	if r.Meta["gpgkey"] != "" {
+		return fmt.Errorf("use signed-by on APT repositories")
 	}
-	for _, key := range strings.Split(repository.Meta["signed-by"], ",") {
-		key = strings.TrimSpace(key)
-		if key == pigstyAPTKeyPath {
-			if err := InstallPigstyKey(); err != nil {
+	if refs := r.Meta["signed-by"]; refs != "" {
+		for _, path := range strings.Split(refs, ",") {
+			if err := r.prepareLegacyPigstyKey(path); err != nil {
 				return err
 			}
-			continue
-		}
-		if !filepath.IsAbs(key) {
-			return fmt.Errorf("signed-by must name an absolute keyring file: %q", key)
-		}
-		info, err := os.Stat(key)
-		if err != nil {
-			return fmt.Errorf("required signing key %q: %w", key, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("required signing key %q is not a regular file", key)
+			if err := checkKeyFile(path); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// InstallPigstyKey installs the embedded Pigsty signing key at the path used by
-// generated repository definitions. Keeping this in the repository package
-// avoids curl/wget and apt-key dependencies during minimal-host bootstrap.
-func InstallPigstyKey() error {
-	path := ""
-	switch config.OSType {
-	case config.DistroEL:
-		path = pigstyRPMKeyPath
-	case config.DistroDEB:
-		path = pigstyAPTKeyPath
-	default:
-		return fmt.Errorf("unsupported platform for Pigsty signing key: %s", config.OSType)
-	}
-	// Reuse an existing file without requiring read or write access. If the
-	// existence check fails (including permission errors), attempt installation.
-	if info, err := statPigstyKey(path); err == nil && info.Mode().IsRegular() {
-		return nil
-	}
-	if len(embeddedPigstyKey) == 0 {
-		return fmt.Errorf("embedded Pigsty signing key is empty")
-	}
-	// A privileged mv would otherwise accept a directory destination and place
-	// the temporary file inside it instead of installing the key at this path.
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("install Pigsty signing key: destination %q is not a regular file", path)
-	}
-	// repo add/set may run as a regular user on a minimal host where the key
-	// directory does not yet exist. Create it through the same sudo fallback.
-	if err := utils.Mkdir(filepath.Dir(path)); err != nil {
-		return fmt.Errorf("create Pigsty signing key directory: %w", err)
-	}
-	if err := putPigstyKey(path, embeddedPigstyKey, 0o644); err != nil {
-		return fmt.Errorf("install Pigsty signing key: %w", err)
+// Older custom catalogs may explicitly name the original Pigsty key file.
+// That path can already be administrator-managed. New definitions reference
+// the PIG-owned directory instead, where renewals can safely replace bytes.
+func (r *Repository) prepareLegacyPigstyKey(path string) error {
+	if (r.Name == "pigsty-infra" || r.Name == "pigsty-pgsql") && path == legacyPigstyKeyPath(r.Distro) {
+		return InstallPigstyKey()
 	}
 	return nil
+}
+
+func legacyPigstyKeyPath(distro string) string {
+	if distro == config.DistroEL {
+		return filepath.Join(keyRoot, "etc/pki/rpm-gpg/RPM-GPG-KEY-pigsty")
+	}
+	return filepath.Join(keyRoot, "etc/apt/keyrings/pigsty.asc")
+}
+
+// InstallPigstyKey prepares the legacy standalone Pigsty key for explicit callers.
+func InstallPigstyKey() error {
+	if config.OSType != config.DistroEL && config.OSType != config.DistroDEB {
+		return fmt.Errorf("unsupported platform for Pigsty signing key: %s", config.OSType)
+	}
+	path := legacyPigstyKeyPath(config.OSType)
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		return nil
+	}
+	return installBundledKey("pigsty", path)
 }

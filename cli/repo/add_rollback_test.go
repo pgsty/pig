@@ -16,6 +16,7 @@ import (
 func setupAddRollbackTest(t *testing.T) (*Manager, string) {
 	t.Helper()
 	withELConfig(t, 9, "9", "9.6")
+	isolateSigningKeys(t)
 	manager, err := NewManager()
 	if err != nil {
 		t.Fatal(err)
@@ -24,9 +25,6 @@ func setupAddRollbackTest(t *testing.T) (*Manager, string) {
 	manager.RepoDir = repoDir
 	manager.BackupDir = filepath.Join(repoDir, "backup")
 	manager.UpdateCmd = []string{"cache-update"}
-	origKeyPath := pigstyRPMKeyPath
-	pigstyRPMKeyPath = filepath.Join(t.TempDir(), "rpm-gpg", "RPM-GPG-KEY-pigsty")
-	t.Cleanup(func() { pigstyRPMKeyPath = origKeyPath })
 
 	origManager, origRun, origSummary, origAdd := newAddRepoManager, runAddRepoCommand, runAddRepoCommandSummary, addRepoModule
 	t.Cleanup(func() {
@@ -369,6 +367,7 @@ func TestBetaModuleWritesPG20OnEL9AndSkipsEmptyOnEL8(t *testing.T) {
 
 	// EL8 has no PG20 testing repository, so beta resolves to an empty module.
 	withELConfig(t, 8, "8", "8.10")
+	isolateSigningKeys(t)
 	manager, err := NewManager()
 	if err != nil {
 		t.Fatal(err)
@@ -377,9 +376,6 @@ func TestBetaModuleWritesPG20OnEL9AndSkipsEmptyOnEL8(t *testing.T) {
 	manager.RepoDir = repoDir
 	manager.BackupDir = filepath.Join(repoDir, "backup")
 	manager.UpdateCmd = []string{"cache-update"}
-	origKeyPath := pigstyRPMKeyPath
-	pigstyRPMKeyPath = filepath.Join(t.TempDir(), "rpm-gpg", "RPM-GPG-KEY-pigsty")
-	t.Cleanup(func() { pigstyRPMKeyPath = origKeyPath })
 
 	origManager, origRun, origSummary, origAdd := newAddRepoManager, runAddRepoCommand, runAddRepoCommandSummary, addRepoModule
 	t.Cleanup(func() {
