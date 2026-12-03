@@ -1,7 +1,13 @@
 package build
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"pig/cli/ext"
+	"pig/internal/config"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +110,95 @@ func TestResolveMakeBuildTargetForIvorySQL(t *testing.T) {
 	want := "ivorysql"
 	if got != want {
 		t.Fatalf("resolveMakeBuildTarget(ivorysql) = %q, want %q", got, want)
+	}
+}
+
+func TestBuildMakeAndPackageRejectInvalidPGVersions(t *testing.T) {
+	oldOSType, oldOSCode := config.OSType, config.OSCode
+	t.Cleanup(func() { config.OSType, config.OSCode = oldOSType, oldOSCode })
+	config.OSType, config.OSCode = config.DistroEL, "el9"
+
+	for _, tc := range []struct {
+		fragment string
+		run      func() error
+	}{
+		{"PG version 14 is not supported", func() error { return BuildMake("pgedge", "14", false) }},
+		{"invalid PG version", func() error { return BuildMake("pgedge", ",", false) }},
+		{"PG version 14 is not supported", func() error { return BuildPackage("pgedge", "14", false, false) }},
+		{"PG version 14 is not supported", func() error { return BuildCloudberryPackage("14", false, false) }},
+		{"conflicts with --pg", func() error { return BuildPackages([]string{"pgtde", "pgtde-18"}, "19", false, false) }},
+		{"no pgtde recipe", func() error { return BuildPackages([]string{"pgtde-17"}, "", false, false) }},
+		{"one --pg major", func() error { return BuildExtensions([]string{"pgtde"}, "18,19", false) }},
+		{"does not select", func() error { return BuildPackages([]string{"pgtde", "unknown-make-goal"}, "19", false, false) }},
+	} {
+		if err := tc.run(); err == nil || !strings.Contains(err.Error(), tc.fragment) {
+			t.Errorf("got %v, want %q", err, tc.fragment)
+		}
+	}
+}
+
+func TestPGTDEBuildPipelineUsesSelectedRecipe(t *testing.T) {
+	oldHome, oldType, oldCode, oldCatalog := config.HomeDir, config.OSType, config.OSCode, ext.Catalog
+	t.Cleanup(func() {
+		config.HomeDir, config.OSType, config.OSCode, ext.Catalog = oldHome, oldType, oldCode, oldCatalog
+	})
+	for _, tc := range []struct{ distro, code, dir, manager, pkg, pg, want string }{
+		{config.DistroEL, "el9", "rpmbuild", "dnf", "pgtde", "19", "19"},
+		{config.DistroDEB, "d12", "debbuild", "apt", "pg_tde", "18", "18"},
+		{config.DistroEL, "el8", "rpmbuild", "dnf", "pgtde", "", "18"},
+		{config.DistroDEB, "d13", "debbuild", "apt", "pgtde", "", "19"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			home, bin := t.TempDir(), t.TempDir()
+			config.HomeDir, config.OSType, config.OSCode = home, tc.distro, tc.code
+			root, src := filepath.Join(home, tc.dir), filepath.Join(home, "ext", "src")
+			for _, dir := range []string{src, filepath.Join(root, "SPECS"), filepath.Join(root, "pgtde", "debian")} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := &ext.Extension{Name: "pg_tde", Pkg: "pg_tde", Source: "pgtde-18.7.sources.sha256 pgtde-19.0.sources.sha256 core18 core19"}
+			ext.Catalog = &ext.ExtensionCatalog{ExtNameMap: map[string]*ext.Extension{"pg_tde": e}}
+			ext.Catalog.ExtNameMap["vector"] = &ext.Extension{Name: "vector", Pkg: "pgvector"}
+			if err := BuildMake("vector", "18", false); err == nil || !strings.Contains(err.Error(), "does not select") {
+				t.Fatalf("direct Make bypassed the catalog builder: %v", err)
+			}
+			manifest := map[string]string{"18": "pgtde-18.7.sources.sha256", "19": "pgtde-19.0.sources.sha256"}[tc.want]
+			writeBuildFixture(t, filepath.Join(src, manifest), strings.Repeat("a", 64)+"  core"+tc.want+"\n", 0600)
+			writeBuildFixture(t, filepath.Join(src, "core"+tc.want), "cached", 0600)
+			major, err := strconv.Atoi(tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, err := pgtdeSourceFiles(major, src, false, nil)
+			if err != nil || len(files) != 1 || files[0] != "core"+tc.want {
+				t.Fatalf("sources=%v err=%v", files, err)
+			}
+			writeBuildFixture(t, filepath.Join(root, "SPECS", "pgtde.spec"), "Name: pgtde\n", 0600)
+			writeBuildFixture(t, filepath.Join(root, "pgtde", "debian", "control"), "Build-Depends: pgdev-PGVERSION\n", 0600)
+			t.Setenv("PIG_NO_SUDO", "1")
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("PIG_TEST_DEP", filepath.Join(home, "deps"))
+			writeBuildFixture(t, filepath.Join(bin, tc.manager), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PIG_TEST_DEP\"\n", 0700)
+			writeBuildFixture(t, filepath.Join(root, "Makefile"), "pgtde: pgtde-18\npgtde-18 pgtde-19 pgedge-17:\n\t@echo $@ >> built\n", 0600)
+			if err := BuildPackages([]string{tc.pkg}, tc.pg, false, false); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(home, "deps"))
+			wantDep := "pgdev-" + tc.want
+			if tc.distro == config.DistroEL {
+				wantDep = "pgmajorversion " + tc.want
+			}
+			if err != nil || !strings.Contains(string(data), wantDep) {
+				t.Fatalf("deps=%q err=%v", data, err)
+			}
+			if err := BuildExtensions([]string{"pgedge"}, "17", false); err != nil {
+				t.Fatal(err)
+			}
+			built, err := os.ReadFile(filepath.Join(root, "built"))
+			if want := fmt.Sprintf("pgtde-%s\npgedge-17\n", tc.want); err != nil || string(built) != want {
+				t.Fatalf("built=%q want=%q err=%v", built, want, err)
+			}
+		})
 	}
 }

@@ -111,9 +111,16 @@ func splitPGMajorSuffix(pkg string) (string, string, bool) {
 
 // BuildMake builds packages using Makefile
 func BuildMake(pkg string, pgVersions string, noDebug bool) error {
-	target, err := resolveBuildTarget(strings.TrimSpace(pkg), pgVersions)
+	pkg = strings.TrimSpace(pkg)
+	target, err := resolveBuildTarget(pkg, pgVersions)
 	if err != nil {
 		return err
+	}
+	if pgVersions != "" {
+		base, _ := kernelRecipe(target)
+		if base == "" && target != ext.OpenHaloPackage {
+			return fmt.Errorf("standalone recipe %s does not select a PostgreSQL major with --pg", pkg)
+		}
 	}
 
 	// Print header

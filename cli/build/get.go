@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/config"
+	"pig/internal/pgver"
 	"pig/internal/utils"
 	"slices"
 	"strings"
@@ -52,23 +53,23 @@ var SpecialSourceMapping = map[string][]string{
 	"cloudberry-backup": {"apache-cloudberry-backup-2.1.0-incubating-src.tar.gz"},
 	"cloudberry-pxf":    cloudberryPXFSourceBundle,
 	"ivorysql":          {"ivorysql-5.4.tar.gz"},
-	"babelfish":         {"babelfish-17-17.7-5.4.0.tar.gz"},
-	"babelfish-17":      {"babelfish-17-17.7-5.4.0.tar.gz"},
-	"babelfish-18":      {"babelfish-18-18.3-6.0.0.tar.gz"},
+	"babelfish":         {"babelfish-17-17.11-5.7.0.tar.gz"},
+	"babelfish-17":      {"babelfish-17-17.11-5.7.0.tar.gz"},
+	"babelfish-18":      {"babelfish-18-18.6-6.2.0.tar.gz"},
 	"antlr4":            {"antlr4-cpp-runtime-4.13.2-source.zip"},
-	"orioledb":          orioledbSources("postgres-patches18_1.tar.gz"),
-	"orioledb-16":       orioledbSources("postgres-patches16_47.tar.gz"),
-	"orioledb-17":       orioledbSources("postgres-patches17_20.tar.gz"),
-	"orioledb-18":       orioledbSources("postgres-patches18_1.tar.gz"),
+	"orioledb":          orioledbSources("postgres-patches18_4.tar.gz"),
+	"orioledb-16":       orioledbSources("postgres-patches16_50.tar.gz"),
+	"orioledb-17":       orioledbSources("postgres-patches17_23.tar.gz"),
+	"orioledb-18":       orioledbSources("postgres-patches18_4.tar.gz"),
 	"agensgraph":        {"agensgraph-2.17.0.tar.gz"},
 	"polardb":           {"polardb-for-postgresql-17.10.1.0.tar.gz"},
 	"polarstore":        {"polarstore-1.2.42-d0c5dc6.tar.gz"},
 	"zlog":              {"zlog-1.2.18.tar.gz"},
-	"pgedge":            pgedgeSources("postgresql-18.4.tar.gz"),
-	"pgedge-15":         pgedgeSources("postgresql-15.18.tar.gz"),
-	"pgedge-16":         pgedgeSources("postgresql-16.14.tar.gz"),
-	"pgedge-17":         pgedgeSources("postgresql-17.10.tar.gz"),
-	"pgedge-18":         pgedgeSources("postgresql-18.4.tar.gz"),
+	"pgedge":            pgedgeSources("postgresql-18.7.tar.gz"),
+	"pgedge-15":         pgedgeSources("postgresql-15.20.tar.gz"),
+	"pgedge-16":         pgedgeSources("postgresql-16.16.tar.gz"),
+	"pgedge-17":         pgedgeSources("postgresql-17.12.tar.gz"),
+	"pgedge-18":         pgedgeSources("postgresql-18.7.tar.gz"),
 	"hunspell":          {"hunspell-1.0.tar.gz"},
 	"libfq":             {"libfq-0.6.2.tar.gz"},
 	"pdu":               {"pdu-3.0.25.12.tar.gz"},
@@ -101,22 +102,23 @@ var SpecialSourceMapping = map[string][]string{
 func pgedgeSources(pgSource string) []string {
 	return []string{
 		pgSource,
-		"spock-5.0.10.tar.gz",
-		"lolor-1.2.2.tar.gz",
-		"snowflake-2.5.0.tar.gz",
+		"spock-5.0.15.tar.gz",
+		"lolor-1.2.3.tar.gz",
+		"snowflake-2.6.1.tar.gz",
 	}
 }
 
 func orioledbSources(pgPatchSource string) []string {
 	return []string{
 		pgPatchSource,
-		"orioledb-beta16.tar.gz",
+		"orioledb-1.10.3.tar.gz",
 	}
 }
 
 // DownloadSource downloads source tarball for a single package
 func DownloadSource(pkg string, force bool, mirror bool) error {
-	if _, err := ext.OpenHaloTarget(pkg); err != nil {
+	pkg, err := sourceTarget(pkg)
+	if err != nil {
 		return err
 	}
 	logrus.Info(strings.Repeat("=", 58))
@@ -129,13 +131,6 @@ func DownloadSource(pkg string, force bool, mirror bool) error {
 		return fmt.Errorf("failed to create src directory: %v", err)
 	}
 
-	// Get source files for this package
-	sources := getSourceFiles(pkg)
-	if len(sources) == 0 {
-		logrus.Infof("No source files for %s", pkg)
-		return nil
-	}
-
 	// Prefer the requested base URL, but fallback to the other one to reduce flakiness
 	// during mirror switching or CDN propagation.
 	baseURLs := []string{config.RepoPigstyIO, config.RepoPigstyCC}
@@ -143,6 +138,13 @@ func DownloadSource(pkg string, force bool, mirror bool) error {
 		baseURLs = []string{config.RepoPigstyCC, config.RepoPigstyIO}
 	}
 
+	sources := getSourceFiles(pkg)
+	if base, major := kernelRecipe(pkg); base == "pgtde" {
+		sources, err = pgtdeSourceFiles(major, srcDir, force, baseURLs)
+		if err != nil {
+			return err
+		}
+	}
 	// Download each source file
 	for _, src := range sources {
 		if err := downloadFile(src, srcDir, force, baseURLs); err != nil {
@@ -153,6 +155,60 @@ func DownloadSource(pkg string, force bool, mirror bool) error {
 	return nil
 }
 
+// Source downloads may be prepared on a different OS from the build host.
+func sourceTarget(name string) (string, error) {
+	if target, err := ext.OpenHaloTarget(name); target != "" || err != nil {
+		return target, err
+	}
+	if base, major := kernelRecipe(name); base == "pgtde" {
+		if major == 0 {
+			major = pgver.DefaultPGTDEMajor(config.OSCode)
+		}
+		if !slices.Contains(kernelRecipeMajors[base], major) {
+			return "", fmt.Errorf("no %s sources for PostgreSQL %d", base, major)
+		}
+		return fmt.Sprintf("%s-%d", base, major), nil
+	}
+	return name, nil
+}
+
+// The pg_tde catalog row lists both bundles. The recipe's per-major checksum
+// manifest selects the matching files, including dependencies shared by 18 and 19.
+func pgtdeSourceFiles(major int, dir string, force bool, urls []string) ([]string, error) {
+	e, err := ResolvePackage("pg_tde")
+	if err != nil {
+		return nil, err
+	}
+	sources := strings.Fields(e.Source)
+	prefix := fmt.Sprintf("pgtde-%d.", major)
+	idx := slices.IndexFunc(sources, func(name string) bool {
+		return strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".sources.sha256")
+	})
+	if idx < 0 {
+		return nil, fmt.Errorf("pg_tde catalog has no PG %d source manifest; refresh the extension catalog", major)
+	}
+	name := sources[idx]
+	if err := downloadFile(name, dir, force, urls); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for line := range strings.Lines(strings.TrimSpace(string(data))) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || !slices.Contains(sources, fields[1]) {
+			return nil, fmt.Errorf("invalid or unlisted source in %s", name)
+		}
+		files = append(files, fields[1])
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("empty source manifest %s", name)
+	}
+	return files, nil
+}
+
 // DownloadSources processes multiple packages
 func DownloadSources(packages []string, force bool, mirror bool) error {
 	if len(packages) == 0 {
@@ -161,18 +217,15 @@ func DownloadSources(packages []string, force bool, mirror bool) error {
 
 	var names []string
 	for _, pkg := range packages {
-		target, err := ext.OpenHaloTarget(pkg)
+		target, err := sourceTarget(pkg)
 		if err != nil {
 			return err
 		}
-		if target != "" {
-			if slices.Contains(names, target) {
-				continue
-			}
-			pkg = target
+		if !slices.Contains(names, target) {
+			names = append(names, target)
 		}
-		names = append(names, pkg)
 	}
+
 	var failed []string
 	for _, pkg := range names {
 		if err := DownloadSource(pkg, force, mirror); err != nil {

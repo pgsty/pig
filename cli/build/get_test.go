@@ -101,8 +101,8 @@ func TestGetSourceFilesSpecialSourceMapping(t *testing.T) {
 			name: "orioledb defaults to PG18 patchset and extension source",
 			pkg:  "orioledb",
 			expected: []string{
-				"postgres-patches18_1.tar.gz",
-				"orioledb-beta16.tar.gz",
+				"postgres-patches18_4.tar.gz",
+				"orioledb-1.10.3.tar.gz",
 			},
 		},
 		{
@@ -141,22 +141,22 @@ func TestGetSourceFilesSpecialSourceMappingOrioledbMajorAliases(t *testing.T) {
 		{
 			pkg: "orioledb-16",
 			expected: []string{
-				"postgres-patches16_47.tar.gz",
-				"orioledb-beta16.tar.gz",
+				"postgres-patches16_50.tar.gz",
+				"orioledb-1.10.3.tar.gz",
 			},
 		},
 		{
 			pkg: "orioledb-17",
 			expected: []string{
-				"postgres-patches17_20.tar.gz",
-				"orioledb-beta16.tar.gz",
+				"postgres-patches17_23.tar.gz",
+				"orioledb-1.10.3.tar.gz",
 			},
 		},
 		{
 			pkg: "orioledb-18",
 			expected: []string{
-				"postgres-patches18_1.tar.gz",
-				"orioledb-beta16.tar.gz",
+				"postgres-patches18_4.tar.gz",
+				"orioledb-1.10.3.tar.gz",
 			},
 		},
 	}
@@ -174,10 +174,10 @@ func TestGetSourceFilesSpecialSourceMappingOrioledbMajorAliases(t *testing.T) {
 func TestGetSourceFilesSpecialSourceMappingPgedge(t *testing.T) {
 	got := getSourceFiles("pgedge")
 	want := []string{
-		"postgresql-18.4.tar.gz",
-		"spock-5.0.10.tar.gz",
-		"lolor-1.2.2.tar.gz",
-		"snowflake-2.5.0.tar.gz",
+		"postgresql-18.7.tar.gz",
+		"spock-5.0.15.tar.gz",
+		"lolor-1.2.3.tar.gz",
+		"snowflake-2.6.1.tar.gz",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("getSourceFiles(%q) = %v, expected %v", "pgedge", got, want)
@@ -188,16 +188,16 @@ func TestGetSourceFilesSpecialSourceMappingPgedge(t *testing.T) {
 	hasLolorSource := false
 	hasSnowflakeSource := false
 	for _, src := range got {
-		if src == "postgresql-18.4.tar.gz" {
+		if src == "postgresql-18.7.tar.gz" {
 			hasPostgresSource = true
 		}
-		if src == "spock-5.0.10.tar.gz" {
+		if src == "spock-5.0.15.tar.gz" {
 			hasSpockSource = true
 		}
-		if src == "lolor-1.2.2.tar.gz" {
+		if src == "lolor-1.2.3.tar.gz" {
 			hasLolorSource = true
 		}
-		if src == "snowflake-2.5.0.tar.gz" {
+		if src == "snowflake-2.6.1.tar.gz" {
 			hasSnowflakeSource = true
 		}
 	}
@@ -215,37 +215,37 @@ func TestGetSourceFilesSpecialSourceMappingPgedgeMajorAliases(t *testing.T) {
 		{
 			pkg: "pgedge-15",
 			expected: []string{
-				"postgresql-15.18.tar.gz",
-				"spock-5.0.10.tar.gz",
-				"lolor-1.2.2.tar.gz",
-				"snowflake-2.5.0.tar.gz",
+				"postgresql-15.20.tar.gz",
+				"spock-5.0.15.tar.gz",
+				"lolor-1.2.3.tar.gz",
+				"snowflake-2.6.1.tar.gz",
 			},
 		},
 		{
 			pkg: "pgedge-16",
 			expected: []string{
-				"postgresql-16.14.tar.gz",
-				"spock-5.0.10.tar.gz",
-				"lolor-1.2.2.tar.gz",
-				"snowflake-2.5.0.tar.gz",
+				"postgresql-16.16.tar.gz",
+				"spock-5.0.15.tar.gz",
+				"lolor-1.2.3.tar.gz",
+				"snowflake-2.6.1.tar.gz",
 			},
 		},
 		{
 			pkg: "pgedge-17",
 			expected: []string{
-				"postgresql-17.10.tar.gz",
-				"spock-5.0.10.tar.gz",
-				"lolor-1.2.2.tar.gz",
-				"snowflake-2.5.0.tar.gz",
+				"postgresql-17.12.tar.gz",
+				"spock-5.0.15.tar.gz",
+				"lolor-1.2.3.tar.gz",
+				"snowflake-2.6.1.tar.gz",
 			},
 		},
 		{
 			pkg: "pgedge-18",
 			expected: []string{
-				"postgresql-18.4.tar.gz",
-				"spock-5.0.10.tar.gz",
-				"lolor-1.2.2.tar.gz",
-				"snowflake-2.5.0.tar.gz",
+				"postgresql-18.7.tar.gz",
+				"spock-5.0.15.tar.gz",
+				"lolor-1.2.3.tar.gz",
+				"snowflake-2.6.1.tar.gz",
 			},
 		},
 	}
@@ -267,15 +267,15 @@ func TestGetSourceFilesSpecialSourceMappingBabelfishMajorAliases(t *testing.T) {
 	}{
 		{
 			pkg:      "babelfish",
-			expected: []string{"babelfish-17-17.7-5.4.0.tar.gz"},
+			expected: []string{"babelfish-17-17.11-5.7.0.tar.gz"},
 		},
 		{
 			pkg:      "babelfish-17",
-			expected: []string{"babelfish-17-17.7-5.4.0.tar.gz"},
+			expected: []string{"babelfish-17-17.11-5.7.0.tar.gz"},
 		},
 		{
 			pkg:      "babelfish-18",
-			expected: []string{"babelfish-18-18.3-6.0.0.tar.gz"},
+			expected: []string{"babelfish-18-18.6-6.2.0.tar.gz"},
 		},
 	}
 

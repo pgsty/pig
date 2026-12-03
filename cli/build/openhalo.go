@@ -3,10 +3,36 @@ package build
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"pig/cli/ext"
+	"pig/internal/config"
+	"pig/internal/pgver"
 )
+
+// These kernel recipes have concrete, major-suffixed Make goals on both EL and Debian.
+var kernelRecipeMajors = map[string][]int{
+	"pgtde": {18, 19}, "pgedge": {15, 16, 17, 18},
+	"orioledb": {16, 17, 18}, "babelfish": {17, 18},
+}
+
+// A filename such as pgtde-19.0.sources.sha256 remains a literal download.
+func kernelRecipe(pkg string) (base string, major int) {
+	name := normalizeBuildName(pkg)
+	if name == "pg_tde" {
+		return "pgtde", 0
+	}
+	if _, ok := kernelRecipeMajors[name]; ok {
+		return name, 0
+	}
+	base, suffix, _ := strings.Cut(name, "-")
+	n, err := strconv.Atoi(suffix)
+	if _, ok := kernelRecipeMajors[base]; ok && err == nil && n > 0 && strconv.Itoa(n) == suffix {
+		return base, n
+	}
+	return "", 0
+}
 
 // Resolve the complete request before downloading sources or installing dependencies.
 func resolveBuildTargets(packages []string, pgVersions string) ([]string, error) {
@@ -16,27 +42,58 @@ func resolveBuildTargets(packages []string, pgVersions string) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		if target == ext.OpenHaloPackage && slices.Contains(targets, target) {
-			continue
+		if !slices.Contains(targets, target) {
+			targets = append(targets, target)
 		}
-		targets = append(targets, target)
 	}
 	return targets, nil
 }
 
 func resolveBuildTarget(pkg, pgVersions string) (string, error) {
 	target, err := ext.OpenHaloTarget(pkg)
-	if err != nil || target == "" {
-		return pkg, err
-	}
-	if err := ext.ValidateOpenHaloPackages([]string{target}, 0); err != nil {
+	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(pgVersions) != "" {
-		versions, err := parsePgVersions(pgVersions)
-		if err != nil || !slices.Equal(versions, []int{19}) {
+	versions, err := parsePgVersions(pgVersions)
+	if err != nil {
+		return "", err
+	}
+	if target != "" {
+		if len(versions) > 0 && !slices.Equal(versions, []int{19}) {
 			return "", fmt.Errorf("%s requires --pg 19, got %q", pkg, pgVersions)
 		}
+		return target, ext.ValidateOpenHaloPackages([]string{target}, 0)
 	}
-	return target, nil
+	if base, major := kernelRecipe(pkg); base != "" {
+		return versionedKernelTarget(base, major, versions)
+	}
+	if len(versions) > 0 {
+		e, err := ResolvePackage(pkg)
+		if err != nil || shouldUseMakeForKernelPackage(pkg, e) {
+			return "", fmt.Errorf("standalone recipe %s does not select a PostgreSQL major with --pg", pkg)
+		}
+	}
+	return pkg, nil
+}
+
+func versionedKernelTarget(base string, major int, versions []int) (string, error) {
+	if len(versions) > 1 {
+		return "", fmt.Errorf("%s takes one --pg major per recipe; name each target separately, e.g. %s-%d %s-%d", base, base, versions[0], base, versions[1])
+	}
+	if len(versions) == 1 {
+		if major != 0 && major != versions[0] {
+			return "", fmt.Errorf("%s-%d conflicts with --pg %d", base, major, versions[0])
+		}
+		major = versions[0]
+	}
+	if major == 0 {
+		if base != "pgtde" {
+			return base, nil
+		}
+		major = pgver.DefaultPGTDEMajor(config.OSCode)
+	}
+	if !slices.Contains(kernelRecipeMajors[base], major) || !pgver.SupportsOS(config.OSCode, major) {
+		return "", fmt.Errorf("no %s recipe for PostgreSQL %d on %s", base, major, config.OSCode)
+	}
+	return fmt.Sprintf("%s-%d", base, major), nil
 }

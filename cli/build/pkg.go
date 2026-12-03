@@ -53,6 +53,9 @@ func BuildPackage(pkg string, pgVersions string, noDebug bool, mirror bool) erro
 
 // BuildCloudberryPackage builds the Cloudberry suite in dependency order.
 func BuildCloudberryPackage(pgVersions string, noDebug bool, mirror bool) error {
+	if _, err := resolveBuildTarget("cloudberry", pgVersions); err != nil {
+		return err
+	}
 	fmt.Printf("\n")
 	logrus.Info(strings.Repeat("#", 58))
 	logrus.Info("[BUILD PKG] cloudberry suite")

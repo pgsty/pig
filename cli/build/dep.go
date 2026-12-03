@@ -24,6 +24,9 @@ func InstallDeps(pkg string, pgVersion string) error {
 	if err != nil {
 		return err
 	}
+	if _, major := kernelRecipe(pkg); major > 0 {
+		pgVersion = strconv.Itoa(major)
+	}
 	logrus.Info(strings.Repeat("=", 58))
 	if pgVersion != "" {
 		logrus.Infof("[DEPENDENCE] %s (PG%s)", pkg, pgVersion)
@@ -276,19 +279,13 @@ func resolveDebBuildRecipe(pkg string) string {
 	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
 		return target
 	}
-	if recipe, ok := specialDebBuildRecipeMapping[normalizeBuildName(pkg)]; ok {
-		return recipe
+	if base, _ := kernelRecipe(pkg); base != "" {
+		return base
 	}
 	if ext, err := ResolvePackage(pkg); err == nil {
 		return resolveMakeBuildTarget(pkg, ext)
 	}
 	return pkg
-}
-
-var specialDebBuildRecipeMapping = map[string]string{
-	"babelfish":    "babelfish",
-	"babelfish-17": "babelfish",
-	"babelfish-18": "babelfish",
 }
 
 func parseDebBuildDepends(controlContent string, pgVersion string) []string {
