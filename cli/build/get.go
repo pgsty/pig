@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/config"
-	"pig/internal/pgver"
 	"pig/internal/utils"
 	"slices"
 	"strings"
@@ -160,9 +159,9 @@ func sourceTarget(name string) (string, error) {
 	if target, err := ext.OpenHaloTarget(name); target != "" || err != nil {
 		return target, err
 	}
-	if base, major := kernelRecipe(name); base == "pgtde" {
+	if base, major := kernelRecipe(name); base != "" {
 		if major == 0 {
-			major = pgver.DefaultPGTDEMajor(config.OSCode)
+			major = defaultKernelRecipeMajor(base)
 		}
 		if !slices.Contains(kernelRecipeMajors[base], major) {
 			return "", fmt.Errorf("no %s sources for PostgreSQL %d", base, major)

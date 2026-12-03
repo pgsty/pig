@@ -202,3 +202,28 @@ func TestPGTDEBuildPipelineUsesSelectedRecipe(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelRecipeDefaultAcrossBuildStages(t *testing.T) {
+	oldType, oldCode := config.OSType, config.OSCode
+	t.Cleanup(func() { config.OSType, config.OSCode = oldType, oldCode })
+	config.OSType, config.OSCode = config.DistroEL, "el9"
+	for _, tc := range []struct{ name, major string }{{"babelfish", "17"}, {"orioledb", "18"}, {"pgedge", "18"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, err := resolveBuildTarget(tc.name, "")
+			want := tc.name + "-" + tc.major
+			if err != nil || target != want {
+				t.Errorf("Make goal = %s, %v, want %s", target, err, want)
+			}
+			spec, major, _ := resolveRPMBuildSpecAndPG(target, "")
+			if spec != tc.name || major != tc.major {
+				t.Errorf("RPM dependency selection = %s PG%s, want %s PG%s", spec, major, tc.name, tc.major)
+			}
+			if src, err := sourceTarget(tc.name); err != nil || src != want {
+				t.Errorf("source bundle = %s, %v, want %s", src, err, want)
+			}
+			if _, err := sourceTarget(tc.name + "-19"); err == nil {
+				t.Error("accepted a source target with no recipe")
+			}
+		})
+	}
+}

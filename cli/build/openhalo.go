@@ -11,10 +11,18 @@ import (
 	"pig/internal/pgver"
 )
 
-// These kernel recipes have concrete, major-suffixed Make goals on both EL and Debian.
+// The first major is the default Make goal in both recipe trees. PGTDE's
+// CLI default follows the platform's available packages.
 var kernelRecipeMajors = map[string][]int{
-	"pgtde": {18, 19}, "pgedge": {15, 16, 17, 18},
-	"orioledb": {16, 17, 18}, "babelfish": {17, 18},
+	"pgtde": {18, 19}, "pgedge": {18, 17, 16, 15},
+	"orioledb": {18, 17, 16}, "babelfish": {17, 18},
+}
+
+func defaultKernelRecipeMajor(base string) int {
+	if base == "pgtde" {
+		return pgver.DefaultPGTDEMajor(config.OSCode)
+	}
+	return kernelRecipeMajors[base][0]
 }
 
 // A filename such as pgtde-19.0.sources.sha256 remains a literal download.
@@ -87,10 +95,7 @@ func versionedKernelTarget(base string, major int, versions []int) (string, erro
 		major = versions[0]
 	}
 	if major == 0 {
-		if base != "pgtde" {
-			return base, nil
-		}
-		major = pgver.DefaultPGTDEMajor(config.OSCode)
+		major = defaultKernelRecipeMajor(base)
 	}
 	if !slices.Contains(kernelRecipeMajors[base], major) || !pgver.SupportsOS(config.OSCode, major) {
 		return "", fmt.Errorf("no %s recipe for PostgreSQL %d on %s", base, major, config.OSCode)
