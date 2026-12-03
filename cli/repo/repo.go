@@ -29,7 +29,8 @@ type Repository struct {
 	Minor       bool              `yaml:"minor"` // if true, use full version (e.g. 9.6) instead of major (e.g. 9) in $releasever
 	Distro      string            `yaml:"-"`     // el|deb
 
-	signingKeys []signingKey
+	signingKeys   []signingKey
+	signingKeyErr error // Report a binding error when the repository is selected.
 }
 
 // InferOS infers the OS type from the repository releases fields and base URL

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -12,6 +13,9 @@ import (
 // APT merges binary/source entries and components by URI and suite. These
 // release-level trust settings must agree even across different source files.
 var aptTrustOptions = []string{"trusted", "signed-by", "allow-insecure", "allow-weak", "allow-downgrade-to-insecure"}
+
+// Deb822 Enabled accepts false keywords and portable spellings of numeric zero.
+var aptDisabled = regexp.MustCompile(`(?i)^(no|false|off|without|disable|[+-]?(0x)?0+)$`)
 
 type aptSourceKey struct{ uri, suite string }
 
@@ -213,7 +217,7 @@ func parseAPTStanzas(content string) ([]aptSource, error) {
 }
 
 func aptStanzaSources(fields map[string]string) ([]aptSource, error) {
-	if strings.EqualFold(fields["enabled"], "no") {
+	if aptDisabled.MatchString(fields["enabled"]) {
 		return nil, nil
 	}
 	types, uris, suites := strings.Fields(fields["types"]), strings.Fields(fields["uris"]), strings.Fields(fields["suites"])

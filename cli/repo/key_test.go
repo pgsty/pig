@@ -68,11 +68,43 @@ func TestLegacyCatalogKeyBinding(t *testing.T) {
 	if r := m.Map["pgdg"]; r.Key != "" || r.Meta["trusted"] == "yes" || strings.Contains(r.Content(), "deb []") {
 		t.Fatal(r)
 	}
-	unknown := strings.Replace(definition, "module: custom", "module: custom, key: unknown-publisher", 1)
-	path := filepath.Join(config.ConfigDir, "repo.yml")
-	writeRollbackFixture(t, path, unknown)
-	if _, err := NewManager(); err == nil || !strings.Contains(err.Error(), "unknown-publisher") {
-		t.Fatalf("invalid custom key fell back: %v", err)
+}
+
+func TestUnknownSigningKeyOnlyBlocksSelectedRepositories(t *testing.T) {
+	m := setupAPTTrustTest(t, "d12")
+	const catalog = `- {name: pigsty-local, module: local, releases: [12], arch: [aarch64], baseurl: {default: 'http://${admin_ip}/pigsty ./'}, meta: {trusted: "yes"}}
+- {name: signed, module: signed, releases: [12], arch: [aarch64], key: pigsty, baseurl: {default: 'https://signed.example/ stable main'}}
+- {name: upcoming, module: upcoming, releases: [12], arch: [aarch64], key: unknown-publisher, baseurl: {default: 'https://upcoming.example/ stable main'}}`
+	writeRollbackFixture(t, filepath.Join(config.ConfigDir, "repo.yml"), catalog)
+	m = freshAPTManager(t, m)
+
+	if result := ConfigureRepos([]string{"local"}, AddOptions{Region: "default"}); !result.Success {
+		t.Fatal(result)
+	}
+	local := m.getModulePath("local")
+	body, err := os.ReadFile(local)
+	if err != nil || !strings.Contains(string(body), "deb [trusted=yes] http://127.0.0.1/pigsty ./") {
+		t.Fatalf("local definition: %s, %v", body, err)
+	}
+	const old = "deb https://previous.example/ stable main\n"
+	target := m.getModulePath("upcoming")
+	writeRollbackFixture(t, target, old)
+	for _, replace := range []bool{false, true} {
+		result := ConfigureRepos([]string{"signed", "upcoming"}, AddOptions{Region: "default", Remove: replace, Update: true})
+		if result.Success || !strings.Contains(result.Message, "unknown-publisher") {
+			t.Fatal(result)
+		}
+		assertRollbackFixture(t, local, string(body))
+		assertRollbackFixture(t, target, old)
+	}
+	if err := m.AddModule("upcoming"); err == nil || !strings.Contains(err.Error(), "unknown-publisher") {
+		t.Fatalf("AddModule with unknown key: %v", err)
+	}
+	assertRollbackFixture(t, target, old)
+	for _, path := range []string{m.BackupDir, m.getModulePath("signed"), m.Map["signed"].Meta["signed-by"]} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("unexpected side effect at %s: %v", path, err)
+		}
 	}
 }
 

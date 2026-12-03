@@ -157,6 +157,11 @@ func (m *Manager) selectedRepositories(modules []string) []*Repository {
 // key before changing definitions, including before a replacement backup.
 func (m *Manager) prepareRepoTrust(modules []string, replace bool) error {
 	repositories := m.selectedRepositories(modules)
+	for _, r := range repositories {
+		if r.signingKeyErr != nil {
+			return r.signingKeyErr
+		}
+	}
 	if m.OsType == config.DistroDEB {
 		if err := m.checkAPTTrust(modules, repositories, replace); err != nil {
 			return err

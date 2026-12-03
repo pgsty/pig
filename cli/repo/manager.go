@@ -67,7 +67,7 @@ func NewManager(paths ...string) (m *Manager, err error) {
 		m.RepoDir = "/etc/apt/sources.list.d"
 		m.BackupDir = "/etc/apt/sources.list.d/backup"
 		m.RepoPattern = "/etc/apt/sources.list.d/*.list"
-		m.UpdateCmd = []string{"apt-get", "-o", "APT::Update::Error-Mode=any", "update"}
+		m.UpdateCmd = []string{"apt-get", "update"}
 	default:
 		m.RepoDir = "/tmp/"
 		m.BackupDir = "/tmp/repo-backup"
@@ -141,9 +141,7 @@ func (m *Manager) LoadData(data []byte) error {
 		// It's user's responsibility to ensure the repo name is unique for all the combinations of os, arch
 		available := repo.Available(m.OsDistroCode, m.OsArch)
 		if available {
-			if err := m.bindSigningKeys(repo, keys); err != nil {
-				return err
-			}
+			repo.signingKeyErr = m.bindSigningKeys(repo, keys)
 			m.List = append(m.List, repo)
 			m.Map[repo.Name] = repo
 		}

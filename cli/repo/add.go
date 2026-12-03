@@ -32,7 +32,10 @@ func (m *Manager) AddModule(module string) error {
 	if modulePath == "" {
 		return fmt.Errorf("failed to determine module path: %s", module)
 	}
-	moduleContent := m.getModuleContent(module)
+	moduleContent, err := m.getModuleContent(module)
+	if err != nil {
+		return err
+	}
 	if moduleContent == "" && len(m.Module[module]) == 0 {
 		return nil
 	}
@@ -83,22 +86,25 @@ func isPathWithinBase(basePath, targetPath string) bool {
 	return err == nil && within
 }
 
-// getModuleContent returns the multiple repo content together
-func (m *Manager) getModuleContent(module string) string {
+// getModuleContent returns the repository definitions for one module.
+func (m *Manager) getModuleContent(module string) (string, error) {
 	var moduleContent string
-	if module, ok := m.Module[module]; ok {
-		for _, repoName := range module {
-			if repo, ok := m.Map[repoName]; ok {
-				if repo.Available(config.OSCode, config.OSArch) {
-					logrus.Debugf("repo %s is available for %s.%s: %v", repoName, config.OSCode, config.OSArch, repo)
-					moduleContent += repo.content(m.Region, m.adminIP) + "\n"
-				} else {
-					logrus.Debugf("repo %s is not available for %s.%s: %v", repoName, config.OSCode, config.OSArch, repo)
-				}
-			}
+	for _, name := range m.Module[module] {
+		repo := m.Map[name]
+		if repo == nil {
+			continue
 		}
+		if !repo.Available(config.OSCode, config.OSArch) {
+			logrus.Debugf("repo %s is not available for %s.%s: %v", name, config.OSCode, config.OSArch, repo)
+			continue
+		}
+		if repo.signingKeyErr != nil {
+			return "", repo.signingKeyErr
+		}
+		logrus.Debugf("repo %s is available for %s.%s: %v", name, config.OSCode, config.OSArch, repo)
+		moduleContent += repo.content(m.Region, m.adminIP) + "\n"
 	}
-	return moduleContent
+	return moduleContent, nil
 }
 
 // normalizeModules normalizes the module list, deduplicates and sorts
@@ -322,7 +328,7 @@ func addRepoModules(manager *Manager, modules []string, data *RepoAddData, stopO
 			}
 			continue
 		}
-		if len(repos) == 0 && manager.getModuleContent(module) == "" {
+		if len(repos) == 0 {
 			path = ""
 		}
 		data.AddedRepos = append(data.AddedRepos, &AddedRepoItem{

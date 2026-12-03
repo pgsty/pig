@@ -87,6 +87,7 @@ func TestAPTTrustRetainedSource(t *testing.T) {
 		{"legacy bypass", "retained.list", "deb [trusted=yes] https://repo.pigsty.io/apt/infra generic main"},
 		{"unscoped", "../sources.list", "deb https://repo.pigsty.io/apt/infra/ generic main"},
 		{"different key", "custom.sources", "Types: deb-src\nURIs: https://repo.pigsty.io/apt/infra\nSuites: generic\nComponents: other\nSigned-By: /custom/key.asc"},
+		{"enabled", "custom.sources", "Enabled: yes\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra\nSuites: generic\nComponents: main\nTrusted: yes"},
 		{"inline key", "custom.sources", "Types: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nSigned-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n inline-key-data\n -----END PGP PUBLIC KEY BLOCK-----"},
 		{"allow insecure", "custom.list", "deb [signed-by=KEY allow-insecure=yes] https://repo.pigsty.io/apt/infra/ generic main"},
 	} {
@@ -133,9 +134,11 @@ func TestAPTTrustMigratesSelectedOverlapsTogether(t *testing.T) {
 func TestAPTTrustUnrelatedAndDisabledSources(t *testing.T) {
 	m := setupAPTTrustTest(t, "d12")
 	fixtures := map[string]string{
-		"disabled.sources": "Enabled: no\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nTrusted: yes\n",
-		"old.list.save":    "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ generic main\n",
-		"different.list":   "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ another main\n",
+		"old.list.save":  "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ generic main\n",
+		"different.list": "deb [trusted=yes] https://repo.pigsty.io/apt/infra/ another main\n",
+	}
+	for _, value := range []string{"no", "false", "0", "OFF", "disable", "without", "00", "-0", "0x0"} {
+		fixtures["disabled.sources"] += "Enabled: " + value + "\nTypes: deb\nURIs: https://repo.pigsty.io/apt/infra/\nSuites: generic\nComponents: main\nTrusted: yes\n\n"
 	}
 	for name, body := range fixtures {
 		writeRollbackFixture(t, filepath.Join(m.RepoDir, name), body)
@@ -195,7 +198,9 @@ func TestAPTParserTrustAfterBoot(t *testing.T) {
 				m.Map[name].Meta["trusted"] = "yes"
 			}
 			// Reproduce the old writer before invoking the corrected workflow.
-			writeRollbackFixture(t, m.getModulePath("pigsty"), m.getModuleContent("pigsty"))
+			if err := m.AddModule("pigsty"); err != nil {
+				t.Fatal(err)
+			}
 			out, err := runAPTParser(t, root)
 			if err == nil || !strings.Contains(string(out), "Conflicting values set for option Trusted") {
 				t.Fatalf("original conflict not reproduced: %v\n%s", err, out)
