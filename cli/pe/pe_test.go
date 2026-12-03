@@ -1,6 +1,7 @@
 package pe
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,36 @@ func TestOptionsURLDefaults(t *testing.T) {
 	}
 	if got := (&Options{Host: "10.0.0.2", Port: 9631}).URL("/stat"); got != "http://10.0.0.2:9631/stat" {
 		t.Fatalf("custom URL = %q", got)
+	}
+	for host, want := range map[string]string{"exporter": "exporter", "::1": "[::1]", "[::1]": "[::1]", "[fe80::1%en0]": "[fe80::1%25en0]"} {
+		if got := (&Options{Host: host}).URL("/metrics"); got != "http://"+want+":9630/metrics" {
+			t.Errorf("host %q: %s", host, got)
+		}
+	}
+}
+
+func TestIPv6ExporterRequests(t *testing.T) {
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("pg_up 1"))
+	}))
+	srv.Listener.Close()
+	srv.Listener = listener
+	srv.Start()
+	defer srv.Close()
+	for _, host := range []string{"::1", "[::1]"} {
+		endpoint := (&Options{Host: host, Port: listener.Addr().(*net.TCPAddr).Port}).URL("/metrics")
+		body, err := fetchBody(endpoint)
+		if err != nil || string(body) != "pg_up 1" {
+			t.Errorf("%s: %q, %v", endpoint, body, err)
+		}
 	}
 }
 

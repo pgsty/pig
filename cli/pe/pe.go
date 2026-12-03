@@ -7,8 +7,12 @@ package pe
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"pig/internal/utils"
+	"strconv"
 	"strings"
 )
 
@@ -35,7 +39,14 @@ func (opts *Options) URL(path string) string {
 			port = opts.Port
 		}
 	}
-	return fmt.Sprintf("http://%s:%d%s", host, port, path)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		literal := host[1 : len(host)-1]
+		if addr, err := netip.ParseAddr(literal); err == nil && addr.Is6() {
+			host = literal
+		}
+	}
+	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port)), Path: path}
+	return endpoint.String()
 }
 
 // GetMetrics fetches /metrics and prints pg_-prefixed exposition lines.
