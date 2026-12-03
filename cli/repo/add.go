@@ -239,7 +239,6 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 	}
 
 	// Handle backup if doRemove is true
-	var replacementModules []string
 	if opts.Remove {
 		backupInfo, err := backupReposStructured(manager)
 		data.BackupInfo = backupInfo
@@ -252,7 +251,6 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 			}
 			return result
 		}
-		replacementModules = expandedModules
 	}
 
 	addRepoModules(manager, expandedModules, data, opts.Remove)
@@ -265,7 +263,7 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 
 	// Handle cache update if doUpdate is true
 	if opts.Update {
-		data.UpdateResult = updateRepoCache(manager.refreshCommands(replacementModules...), opts.Quiet)
+		data.UpdateResult = updateRepoCache(manager, opts.Quiet)
 	}
 
 	data.DurationMs = time.Since(startTime).Milliseconds()
@@ -333,14 +331,14 @@ func addRepoModules(manager *Manager, modules []string, data *RepoAddData, stopO
 	}
 }
 
-func updateRepoCache(commands [][]string, quiet bool) *UpdateCacheResult {
+func updateRepoCache(manager *Manager, quiet bool) *UpdateCacheResult {
 	run := runAddRepoCommand
 	if quiet {
 		run = runAddRepoCommandSummary
 	}
 	result := &UpdateCacheResult{}
 	var executed []string
-	for _, args := range commands {
+	for _, args := range manager.refreshCommands() {
 		executed = append(executed, utils.ShellQuoteArgs(args))
 		result.Command = strings.Join(executed, " && ")
 		if err := run(args); err != nil {

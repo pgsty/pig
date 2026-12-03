@@ -121,7 +121,7 @@ func RmRepos(modules []string, doUpdate bool) *output.Result {
 
 	// Handle cache update if doUpdate is true
 	if doUpdate {
-		data.UpdateResult = updateRepoCache(manager.refreshCommands(), false)
+		data.UpdateResult = updateRepoCache(manager, false)
 	}
 
 	data.DurationMs = time.Since(startTime).Milliseconds()
@@ -167,7 +167,7 @@ func backupAllReposResult(manager *Manager, data *RepoRmData, doUpdate bool, sta
 		return result
 	}
 	if doUpdate {
-		data.UpdateResult = updateRepoCache(manager.refreshCommands(), false)
+		data.UpdateResult = updateRepoCache(manager, false)
 		if !data.UpdateResult.Success {
 			data.DurationMs = time.Since(startTime).Milliseconds()
 			return output.Fail(output.CodeRepoCacheUpdateFailed,
@@ -234,7 +234,7 @@ func UpdateCache() *output.Result {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
 	}
 
-	update := updateRepoCache(manager.refreshCommands(), false)
+	update := updateRepoCache(manager, false)
 	data := &RepoUpdateData{
 		OSEnv:      manager.osEnv(),
 		Command:    update.Command,

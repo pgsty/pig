@@ -1,10 +1,8 @@
 package repo
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -55,53 +53,6 @@ func TestInvalidRepoAdminIPBeforeReplacement(t *testing.T) {
 		if result.Code != output.CodeRepoInvalidArgs || result.Success {
 			t.Fatalf("invalid admin IP %q: %+v", value, result)
 		}
-	}
-}
-
-func TestLocalReplacementRequiresFreshMetadata(t *testing.T) {
-	for _, tool := range []string{"dnf", "yum"} {
-		t.Run(tool, func(t *testing.T) {
-			m, dir := setupAddRollbackTest(t)
-			m.UpdateCmd = []string{tool, "makecache"}
-			var refreshes [][]string
-			runAddRepoCommand = func(args []string) error {
-				if args[0] != tool {
-					return runRepoTestCommand(args)
-				}
-				refreshes = append(refreshes, slices.Clone(args))
-				if slices.Contains(args, "--setopt=pigsty-local.skip_if_unavailable=0") {
-					return errors.New("repository unavailable")
-				}
-				return nil
-			}
-			original := filepath.Join(dir, "site.repo")
-			writeRollbackFixture(t, original, "# existing source\n")
-			res := ConfigureRepos([]string{"local"}, AddOptions{Region: "default", Remove: true, Update: true})
-			if res.Code != output.CodeRepoCacheUpdateFailed || res.Success {
-				t.Fatalf("unreachable sole repository: %+v, refreshes: %v", res, refreshes)
-			}
-			assertRollbackFixture(t, original, "# existing source\n")
-			if _, err := os.Stat(m.getModulePath("local")); !os.IsNotExist(err) {
-				t.Fatalf("failed replacement left a local source: %v", err)
-			}
-			if tool == "yum" {
-				if len(refreshes) != 2 || !slices.Equal(refreshes[0], []string{"yum", "--disablerepo=*", "--enablerepo=pigsty-local", "clean", "metadata"}) {
-					t.Fatalf("Yum must discard stale metadata for the local repo: %v", refreshes)
-				}
-			} else if len(refreshes) != 1 || !slices.Contains(refreshes[0], "--refresh") {
-				t.Fatalf("DNF must revalidate cached metadata: %v", refreshes)
-			}
-			for _, tc := range []struct {
-				modules []string
-				replace bool
-			}{{[]string{"local"}, false}, {[]string{"local", "node"}, true}} {
-				refreshes = nil
-				result := ConfigureRepos(tc.modules, AddOptions{Region: "default", Update: true, Remove: tc.replace})
-				if !result.Success || len(refreshes) != 1 || !slices.Equal(refreshes[0], m.UpdateCmd) {
-					t.Fatalf("modules %v replace=%v: %+v, refreshes: %v", tc.modules, tc.replace, result, refreshes)
-				}
-			}
-		})
 	}
 }
 
