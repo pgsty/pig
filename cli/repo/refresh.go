@@ -15,11 +15,23 @@ import (
 // makecache they prompt even for file:// keys. Approve only the embedded keys
 // of enabled, catalog-generated stanzas. The ordinary host-wide refresh keeps
 // its native confirmation policy for administrator-managed repositories.
-func (m *Manager) refreshCommands() [][]string {
-	normal := [][]string{m.UpdateCmd}
+func (m *Manager) refreshCommands(replacementModules ...string) [][]string {
 	if m.OsType != config.DistroEL || len(m.UpdateCmd) == 0 ||
 		(m.UpdateCmd[0] != "dnf" && m.UpdateCmd[0] != "yum") {
-		return normal
+		return [][]string{m.UpdateCmd}
+	}
+	var commands [][]string
+	refresh := m.UpdateCmd
+	// A replacement relying solely on pigsty-local must fetch its metadata
+	// before committing, even though ordinary package operations may skip it.
+	if repos := m.selectedRepositories(replacementModules); len(repos) == 1 && repos[0].Name == "pigsty-local" {
+		refresh = append(slices.Clone(refresh), "--setopt=pigsty-local.skip_if_unavailable=0")
+		if refresh[0] == "yum" {
+			// Yum 3 can reuse old repomd.xml after a failed download, even when expired.
+			commands = append(commands, []string{"yum", "--disablerepo=*", "--enablerepo=pigsty-local", "clean", "metadata"})
+		} else {
+			refresh = append(refresh, "--refresh")
+		}
 	}
 	byStanza := make(map[string]*Repository)
 	for _, r := range m.Map {
@@ -31,15 +43,15 @@ func (m *Manager) refreshCommands() [][]string {
 		}
 	}
 	ids := m.installedMetadataRepos(byStanza)
-	if len(ids) == 0 {
-		return normal
+	if len(ids) > 0 {
+		args := []string{m.UpdateCmd[0], "-y", "--disablerepo=*"}
+		for _, id := range ids {
+			r := m.Map[id]
+			args = append(args, "--enablerepo="+id, "--setopt="+id+".gpgkey="+r.Meta["gpgkey"], "--setopt="+id+".repo_gpgcheck=1")
+		}
+		commands = append(commands, append(args, "makecache"))
 	}
-	args := []string{m.UpdateCmd[0], "-y", "--disablerepo=*"}
-	for _, id := range ids {
-		r := m.Map[id]
-		args = append(args, "--enablerepo="+id, "--setopt="+id+".gpgkey="+r.Meta["gpgkey"], "--setopt="+id+".repo_gpgcheck=1")
-	}
-	return [][]string{append(args, "makecache"), m.UpdateCmd}
+	return append(commands, refresh)
 }
 
 func (m *Manager) installedMetadataRepos(byStanza map[string]*Repository) []string {
