@@ -142,24 +142,42 @@ func (ec *ExtensionCatalog) Load(data []byte) error {
 
 func parseCatalogExtension(record []string) (*Extension, error) {
 	extension, err := ParseExtension(record)
-	if err != nil || extension.Name != "aux_mysql" || extension.Pkg != "openhalo" {
-		return extension, err
+	if err != nil {
+		return nil, err
 	}
-	if slices.Equal(extension.PgVer, []string{"19"}) {
+	oldOpenHalo := extension.Name == "aux_mysql" && extension.Pkg == "openhalo" && !slices.Equal(extension.PgVer, []string{"19"})
+	if !oldOpenHalo && !legacyPGTDECatalog(extension) {
 		return extension, nil
 	}
-	// Earlier catalogs describe a different kernel, including its binary matrix.
-	// Use the shipped row as a unit so version, package, source and matrix agree.
+	// The source manifest and binary matrix must describe the same kernel as the provider.
 	reader := csv.NewReader(bytes.NewReader(embedExtensionData))
 	for {
 		record, err := reader.Read()
 		if err != nil {
-			return nil, fmt.Errorf("read embedded aux_mysql record: %w", err)
+			return nil, fmt.Errorf("read embedded %s record: %w", extension.Name, err)
 		}
-		if len(record) > 1 && record[1] == "aux_mysql" {
+		if len(record) > 1 && record[1] == extension.Name {
 			return ParseExtension(record)
 		}
 	}
+}
+
+// Older Pigsty catalogs used Percona system packages or a PG18-only source list.
+func legacyPGTDECatalog(e *Extension) bool {
+	if e.Name != "pg_tde" || e.Pkg != "pg_tde" || e.Repo != "PIGSTY" {
+		return false
+	}
+	switch strings.Join(e.PgVer, ",") {
+	case "17", "18,17":
+		return e.RpmPkg == "percona-postgresql$v" && e.DebPkg == "percona-postgresql-$v"
+	case "18":
+		if e.RpmPkg != "pgtde-$v" || e.DebPkg != "pgtde-$v" || (e.Version != "2.2.1" && e.Version != "2.2.2") {
+			return false
+		}
+		return !strings.Contains(e.Source, ".sources.sha256") &&
+			slices.Contains(strings.Fields(e.Source), "percona-pg_tde18-"+e.Version+".tar.gz")
+	}
+	return false
 }
 
 // ExtensionCount returns the catalog entry count, including package-only

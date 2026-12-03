@@ -138,6 +138,70 @@ func TestCachedOpenHaloCatalogSelectsTheCurrentKernel(t *testing.T) {
 	}
 }
 
+func TestCachedPGTDECatalogSelectsTheCurrentKernel(t *testing.T) {
+	header, err := csv.NewReader(bytes.NewReader(embedExtensionData)).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := loadEmbeddedCatalogForTest(t).ExtNameMap["pg_tde"]
+	const pattern = "pgtde-$v"
+	for _, tc := range []struct {
+		name, repo, majors, version, rpm, deb, source string
+		legacy                                        bool
+	}{
+		{"percona kernel", "PIGSTY", "{18,17}", "2.1", "percona-postgresql$v", "percona-postgresql-$v", "", true},
+		{"single tarball", "PIGSTY", "{18}", "2.2.1", pattern, pattern, "percona-pg_tde18-2.2.1.tar.gz", true},
+		{"combined sources", "PIGSTY", "{18}", "2.2.2", pattern, pattern, "percona-postgresql-18.6.tar.gz percona-pg_tde18-2.2.2.tar.gz pgtde-pg-config", true},
+		{"updated catalog", "PIGSTY", "{19,18}", "2.4", pattern, pattern, "release.sources.sha256", false},
+		{"maintained 18-only recipe", "PIGSTY", "{18}", "2.2.2", pattern, pattern, "percona-pg_tde18-2.2.2.tar.gz pgtde-18.8.sources.sha256", false},
+		{"custom provider", "LOCAL", "{18,17}", "2.1", "percona-postgresql$v", "percona-postgresql-$v", "local.tar.gz", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := map[string]string{
+				"id": "7500", "name": "pg_tde", "pkg": "pg_tde", "lead": "t", "repo": tc.repo,
+				"pg_ver": tc.majors, "version": tc.version, "rpm_pkg": tc.rpm, "deb_pkg": tc.deb, "source": tc.source,
+			}
+			record := make([]string, len(header))
+			for i, key := range header {
+				record[i] = fields[key]
+			}
+			var data bytes.Buffer
+			if err := csv.NewWriter(&data).WriteAll([][]string{header, record}); err != nil {
+				t.Fatal(err)
+			}
+			var catalog ExtensionCatalog
+			if err := catalog.Load(data.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			row := catalog.ExtNameMap["pg_tde"]
+			if row == nil || row != catalog.ExtPkgMap["pg_tde"] {
+				t.Fatal("pg_tde must have the same extension and package catalog entry")
+			}
+			if !tc.legacy {
+				if row.Version != tc.version || row.Source != tc.source || row.RpmPkg != tc.rpm || row.DebPkg != tc.deb {
+					t.Fatalf("unexpected change to current catalog entry: version %s, source %q, providers %s/%s", row.Version, row.Source, row.RpmPkg, row.DebPkg)
+				}
+				return
+			}
+			if row.Source != shipped.Source || row.Version != shipped.Version || row.GetPkgMatrix() == nil {
+				t.Fatalf("legacy row still in use: version %s, sources %q", row.Version, row.Source)
+			}
+			t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "12", "d12", "arm64", &catalog))
+			names := []string{"pg_tde"}
+			got := ResolveInstallPackages(19, names, false)
+			imports, failed, invalid := resolveImportPackages(newPackageAliases(&catalog), 19, names)
+			want := []string{"pgtde-19"}
+			if !slices.Equal(got.Packages, want) || !slices.Equal(imports, want) || len(failed) > 0 || invalid != "" {
+				t.Fatalf("PG19 install = %v, import = %v, failed = %v, invalid = %q", got.Packages, imports, failed, invalid)
+			}
+			blocked := checkRemovalSafety(19, ResolveExtensionPackages(19, names, false))
+			if len(blocked) != 1 || blocked[0].Package != want[0] {
+				t.Fatalf("pg_tde removal must protect the selected kernel: %+v", blocked)
+			}
+		})
+	}
+}
+
 func TestEmbeddedCatalogAvailabilityMatrixRendersU26Rows(t *testing.T) {
 	ec := loadEmbeddedCatalogForTest(t)
 	ext := ec.ExtNameMap["postgis"]
