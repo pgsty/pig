@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"pig/internal/config"
 	"slices"
 	"strings"
 )
@@ -22,152 +21,41 @@ type aptSource struct {
 	path  string
 }
 
-func (m *Manager) selectedAPTRepositories(modules []string) []*Repository {
-	var repositories []*Repository
-	if m.OsType != config.DistroDEB {
-		return repositories
-	}
-	for _, module := range modules {
-		for _, name := range m.Module[module] {
-			r := m.Map[name]
-			if r != nil && r.Available(config.OSCode, config.OSArch) && !slices.Contains(repositories, r) {
-				repositories = append(repositories, r)
-			}
-		}
-	}
-	return repositories
-}
-
-// Capture explicit metadata before implicit key preparation adds signed-by.
-func (m *Manager) explicitAPTPolicies(modules []string) map[*Repository]map[string]bool {
-	policies := make(map[*Repository]map[string]bool)
-	for _, r := range m.selectedAPTRepositories(modules) {
-		policy := make(map[string]bool)
-		for _, option := range aptTrustOptions {
-			policy[option] = r.explicitAPTTrust[option] || (r.Meta[option] != "" && (option != "trusted" || r.Meta[option] != "yes"))
-		}
-		policies[r] = policy
-	}
-	return policies
-}
-
-// Reconcile only the generated definitions. Retained files are never rewritten
-// or removed to implement an implicit key fallback or an additive operation.
-func (m *Manager) reconcileAPTTrust(modules []string, explicit map[*Repository]map[string]bool, replace bool) (bool, error) {
-	if m.OsType != config.DistroDEB {
-		return false, nil
-	}
-	groups := make(map[aptSourceKey][]*Repository)
-	var order []aptSourceKey
-	for _, r := range m.selectedAPTRepositories(modules) {
+// APT merges entries by URI and suite. Files being written in this operation
+// take the new policy together. Any retained definition must agree with it.
+func (m *Manager) checkAPTTrust(modules []string, repositories []*Repository, replace bool) error {
+	requested := make(map[aptSourceKey]aptSource)
+	for _, r := range repositories {
 		sources, err := parseAPTList(r.Content(m.Region))
 		if err != nil || len(sources) != 1 {
-			return false, fmt.Errorf("invalid APT definition for repository %q", r.Name)
+			return fmt.Errorf("invalid APT definition for repository %q", r.Name)
 		}
-		key := sources[0].key
-		if _, exists := groups[key]; !exists {
-			order = append(order, key)
+		source := sources[0]
+		source.path = r.Name
+		if prior, ok := requested[source.key]; ok && !maps.Equal(prior.trust, source.trust) {
+			return fmt.Errorf("conflicting APT trust options for selected repositories %q and %q", prior.path, r.Name)
 		}
-		groups[key] = append(groups[key], r)
+		requested[source.key] = source
 	}
-	var existing []aptSource
-	if !replace {
-		var err error
-		existing, err = m.readAPTSources()
-		if err != nil {
-			return false, err
-		}
+	if replace || len(requested) == 0 {
+		return nil
 	}
 	targets := make(map[string]bool)
 	for _, module := range modules {
-		if _, exists := m.Module[module]; exists {
+		if _, ok := m.Module[module]; ok {
 			targets[m.getModulePath(module)] = true
 		}
 	}
-	inherited := false
-	for _, key := range order {
-		prior, retained := priorAPTSources(key, existing, targets)
-		policy, err := resolveAPTGroupTrust(groups[key], prior, explicit, retained)
-		if err != nil {
-			return false, err
-		}
-		inherited = inherited || len(prior) > 0
-		for _, r := range groups[key] {
-			for _, option := range aptTrustOptions {
-				delete(r.Meta, option)
-				if value := policy[option]; value != "" {
-					r.Meta[option] = value
-				}
-			}
-		}
+	existing, err := m.readAPTSources()
+	if err != nil {
+		return err
 	}
-	return inherited, nil
-}
-
-func priorAPTSources(key aptSourceKey, existing []aptSource, targets map[string]bool) ([]aptSource, bool) {
-	var retained, overwritten []aptSource
 	for _, source := range existing {
-		if source.key != key {
+		want, ok := requested[source.key]
+		if !ok || targets[source.path] || maps.Equal(want.trust, source.trust) {
 			continue
 		}
-		if targets[source.path] {
-			overwritten = append(overwritten, source)
-		} else {
-			retained = append(retained, source)
-		}
-	}
-	if len(retained) > 0 {
-		return retained, true
-	}
-	return overwritten, false
-}
-
-func resolveAPTGroupTrust(repositories []*Repository, prior []aptSource, explicit map[*Repository]map[string]bool, retained bool) (map[string]string, error) {
-	policy := make(map[string]string)
-	for _, r := range repositories {
-		for option, value := range aptTrustPolicy(r.Meta) {
-			if policy[option] == "" {
-				policy[option] = value
-			}
-		}
-	}
-	if len(prior) > 0 {
-		policy = maps.Clone(prior[0].trust)
-		for _, source := range prior[1:] {
-			if !maps.Equal(policy, source.trust) {
-				return nil, fmt.Errorf("conflicting APT trust options in %s and %s; reconcile the definitions or use pig repo set to replace existing repositories", prior[0].path, source.path)
-			}
-		}
-	}
-	if err := mergeExplicitAPTTrust(policy, repositories, explicit, retained); err != nil {
-		return nil, err
-	}
-	// Inline Deb822 keys cannot be represented by our one-line .list writer.
-	if strings.ContainsAny(policy["signed-by"], " \t\r\n") {
-		return nil, fmt.Errorf("cannot inherit inline APT signing key; keep this source in its .sources file or use pig repo set with a keyring path")
-	}
-	return policy, nil
-}
-
-func mergeExplicitAPTTrust(policy map[string]string, repositories []*Repository, explicit map[*Repository]map[string]bool, retained bool) error {
-	chosen := make(map[string]string)
-	for _, r := range repositories {
-		desired := aptTrustPolicy(r.Meta)
-		for _, option := range aptTrustOptions {
-			if !explicit[r][option] {
-				continue
-			}
-			value := desired[option]
-			previous, exists := chosen[option]
-			if (retained && policy[option] != value) || (exists && previous != value) {
-				return fmt.Errorf("conflicting APT %s policy for repository %q; reconcile the definitions or use pig repo set to replace existing repositories", option, r.Name)
-			}
-			chosen[option] = value
-			delete(policy, option)
-			if value != "" {
-				policy[option] = value
-			}
-		}
+		return fmt.Errorf("APT trust conflict for repository %q in %s: update the overlapping modules together, reconcile this source, or use pig repo set to replace existing definitions", want.path, source.path)
 	}
 	return nil
 }

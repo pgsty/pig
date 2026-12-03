@@ -261,7 +261,7 @@ func TestBootstrapNativeKeepPreservesOnlineRepos(t *testing.T) {
 	setupBootTest(t)
 	bootInstall = func(_ int, _ []string, _ install.PackageOptions) error { return nil }
 	bootRepos = func(modules []string, opts repo.AddOptions) *output.Result {
-		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || opts.Remove || !opts.Update || !opts.GPGCheck || !opts.Quiet {
+		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || opts.Remove || !opts.Update || !opts.Quiet {
 			t.Fatalf("keep repo request = %v %+v", modules, opts)
 		}
 		return successfulBootstrapRepoResult()
@@ -276,7 +276,7 @@ func TestBootstrapNativeKeepPreservesOnlineRepos(t *testing.T) {
 func TestBootstrapNativeRetainsRepositoryKeyWarning(t *testing.T) {
 	setupBootTest(t)
 	bootInstall = func(int, []string, install.PackageOptions) error { return nil }
-	const warning = "Pigsty signing key unavailable; continuing with signature verification disabled"
+	const warning = "repository configuration warning"
 	bootRepos = func([]string, repo.AddOptions) *output.Result {
 		result := successfulBootstrapRepoResult()
 		result.Data.(*repo.RepoAddData).Warnings = []string{warning}
@@ -529,7 +529,7 @@ func TestBootstrapNativeAddsPigstyReposBeforeControllerPackages(t *testing.T) {
 		return nil
 	}
 	bootRepos = func(modules []string, opts repo.AddOptions) *output.Result {
-		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.GPGCheck || !opts.Quiet {
+		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.Quiet {
 			t.Fatalf("bootstrap repo request = %v %+v", modules, opts)
 		}
 		reposAdded = true
@@ -548,7 +548,7 @@ func TestBootstrapNativeDefaultsToReplacingOnlineRepos(t *testing.T) {
 	reposCalled := 0
 	bootRepos = func(modules []string, opts repo.AddOptions) *output.Result {
 		reposCalled++
-		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.GPGCheck || !opts.Quiet {
+		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.Quiet {
 			t.Fatalf("overwrite repo request = %v %+v", modules, opts)
 		}
 		return successfulBootstrapRepoResult()

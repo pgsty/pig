@@ -85,6 +85,10 @@ func (r *RepoInfoData) Text() string {
 		sb.WriteString(fmt.Sprintf("OS Arch    : %s\n", formatStrSlice(repo.Arch)))
 		sb.WriteString(fmt.Sprintf("OS Distro  : %s\n", formatIntSlice(repo.Releases)))
 
+		if repo.Key != "" {
+			fmt.Fprintf(&sb, "Signing key: %s\n", repo.Key)
+		}
+
 		metaStr := ""
 		if len(repo.Meta) > 0 {
 			parts := make([]string, 0, len(repo.Meta))

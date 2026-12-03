@@ -121,20 +121,7 @@ func RmRepos(modules []string, doUpdate bool) *output.Result {
 
 	// Handle cache update if doUpdate is true
 	if doUpdate {
-		updateCmd := strings.Join(manager.UpdateCmd, " ")
-		err := utils.SudoCommand(manager.UpdateCmd)
-		if err != nil {
-			data.UpdateResult = &UpdateCacheResult{
-				Command: updateCmd,
-				Success: false,
-				Error:   err.Error(),
-			}
-		} else {
-			data.UpdateResult = &UpdateCacheResult{
-				Command: updateCmd,
-				Success: true,
-			}
-		}
+		data.UpdateResult = updateRepoCache(manager, false)
 	}
 
 	data.DurationMs = time.Since(startTime).Milliseconds()
@@ -180,22 +167,13 @@ func backupAllReposResult(manager *Manager, data *RepoRmData, doUpdate bool, sta
 		return result
 	}
 	if doUpdate {
-		updateCmd := strings.Join(manager.UpdateCmd, " ")
-		if err := utils.SudoCommand(manager.UpdateCmd); err != nil {
-			data.UpdateResult = &UpdateCacheResult{
-				Command: updateCmd,
-				Success: false,
-				Error:   err.Error(),
-			}
+		data.UpdateResult = updateRepoCache(manager, false)
+		if !data.UpdateResult.Success {
 			data.DurationMs = time.Since(startTime).Milliseconds()
 			return output.Fail(output.CodeRepoCacheUpdateFailed,
-				fmt.Sprintf("backed up all repositories, but cache update failed: %v", err)).
+				"backed up all repositories, but cache update failed: "+data.UpdateResult.Error).
 				WithData(data).
-				WithDetail(fmt.Sprintf("command: %s", updateCmd))
-		}
-		data.UpdateResult = &UpdateCacheResult{
-			Command: updateCmd,
-			Success: true,
+				WithDetail("command: " + data.UpdateResult.Command)
 		}
 	}
 	data.DurationMs = time.Since(startTime).Milliseconds()
@@ -256,25 +234,16 @@ func UpdateCache() *output.Result {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
 	}
 
-	updateCmd := strings.Join(manager.UpdateCmd, " ")
-
-	// Prepare data structure
+	update := updateRepoCache(manager, false)
 	data := &RepoUpdateData{
-		OSEnv:   manager.osEnv(),
-		Command: updateCmd,
+		OSEnv:      manager.osEnv(),
+		Command:    update.Command,
+		DurationMs: time.Since(startTime).Milliseconds(),
 	}
-
-	// Execute update command
-	err = utils.SudoCommand(manager.UpdateCmd)
-	data.DurationMs = time.Since(startTime).Milliseconds()
-
-	if err != nil {
-		data.Success = false
-		data.Error = err.Error()
-		return output.Fail(output.CodeRepoCacheUpdateFailed,
-			fmt.Sprintf("failed to update cache: %v", err)).WithData(data)
+	if !update.Success {
+		data.Error = update.Error
+		return output.Fail(output.CodeRepoCacheUpdateFailed, "failed to update cache: "+update.Error).WithData(data)
 	}
-
 	data.Success = true
 	return output.OK("Cache updated successfully", data)
 }

@@ -291,12 +291,11 @@ func bootstrapAnsible(opts NativeBootstrapOptions, data *BootData, pkg string, h
 	}
 	region := strings.TrimSpace(opts.Region)
 	result := bootRepos([]string{"node", "pigsty"}, repo.AddOptions{
-		Region:   region,
-		Mirror:   region == "china",
-		Remove:   overwrite,
-		Update:   true,
-		GPGCheck: true,
-		Quiet:    true,
+		Region: region,
+		Mirror: region == "china",
+		Remove: overwrite,
+		Update: true,
+		Quiet:  true,
 	})
 	recordBootRepositoryRollback(data, result)
 	if result == nil {

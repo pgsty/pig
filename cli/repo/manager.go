@@ -66,38 +66,32 @@ func NewManager(paths ...string) (m *Manager, err error) {
 		m.RepoDir = "/etc/apt/sources.list.d"
 		m.BackupDir = "/etc/apt/sources.list.d/backup"
 		m.RepoPattern = "/etc/apt/sources.list.d/*.list"
-		m.UpdateCmd = []string{"apt-get", "update"}
+		m.UpdateCmd = []string{"apt-get", "-o", "APT::Update::Error-Mode=any", "update"}
 	default:
 		m.RepoDir = "/tmp/"
 		m.BackupDir = "/tmp/repo-backup"
 	}
 
 	var data []byte
-	var defaultCsvPath string
 	if config.ConfigDir != "" {
-		defaultCsvPath = filepath.Join(config.ConfigDir, "repo.yml")
-		if !slices.Contains(paths, defaultCsvPath) {
-			paths = append(paths, defaultCsvPath)
+		defaultPath := filepath.Join(config.ConfigDir, "repo.yml")
+		if !slices.Contains(paths, defaultPath) {
+			paths = append(paths, defaultPath)
 		}
 	}
 	for _, path := range paths {
-		if fileData, err := os.ReadFile(path); err == nil {
-			data = fileData
-			m.DataSource = path
-			break
+		fileData, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		data, m.DataSource = fileData, path
+		break
 	}
 	if err := m.LoadData(data); err != nil {
-		if m.DataSource != defaultCsvPath {
-			logrus.Debugf("failed to load repo data from %s, using embedded", m.DataSource)
-		} else {
-			logrus.Debugf("repo data not found at default path, using embedded")
-		}
-		if err = m.LoadData(nil); err != nil {
-			logrus.Errorf("failed to parse embedded repo data: %v", err)
-			return nil, fmt.Errorf("failed to load repo configuration: %w", err)
-		}
-		m.DataSource = "embedded"
+		return nil, fmt.Errorf("load repository catalog %s: %w", m.DataSource, err)
 	}
 	logrus.Debugf("repo data loaded: %s", m.DataSource)
 	return m, nil
@@ -105,7 +99,8 @@ func NewManager(paths ...string) (m *Manager, err error) {
 
 // LoadData loads repository configurations for a given OS type
 func (m *Manager) LoadData(data []byte) error {
-	if data == nil {
+	custom := data != nil
+	if !custom {
 		logrus.Debugf("load repo with nil data, fallback to embedded repo.yml")
 		data = embedRepoData
 	}
@@ -113,6 +108,20 @@ func (m *Manager) LoadData(data []byte) error {
 	var tmpData []Repository
 	if err := yaml.Unmarshal(data, &tmpData); err != nil {
 		return fmt.Errorf("failed to parse %s repo: %v", m.OsType, err)
+	}
+
+	if len(tmpData) == 0 {
+		return fmt.Errorf("empty repository catalog")
+	}
+
+	if custom {
+		if err := inheritCatalogKeys(tmpData); err != nil {
+			return err
+		}
+	}
+	keys, err := readSigningKeys()
+	if err != nil {
+		return err
 	}
 
 	// Filter available repos and build maps
@@ -131,6 +140,9 @@ func (m *Manager) LoadData(data []byte) error {
 		// It's user's responsibility to ensure the repo name is unique for all the combinations of os, arch
 		available := repo.Available(m.OsDistroCode, m.OsArch)
 		if available {
+			if err := m.bindSigningKeys(repo, keys); err != nil {
+				return err
+			}
 			m.List = append(m.List, repo)
 			m.Map[repo.Name] = repo
 		}
@@ -154,20 +166,15 @@ func (m *Manager) LoadData(data []byte) error {
 func (m *Manager) applyRepositoryDefaults(repo *Repository) {
 	switch repo.Distro {
 	case config.DistroEL:
-		repo.Meta = mergeRepoMeta(map[string]string{"enabled": "1", "gpgcheck": "0"}, repo.Meta)
+		repo.Meta = mergeRepoMeta(map[string]string{"enabled": "1", "gpgcheck": "1"}, repo.Meta)
 		// EL7 has no DNF module support.
 		if GetMajorVersionFromCode(m.OsDistroCode) == 7 {
 			delete(repo.Meta, "module_hotfixes")
 		}
 	case config.DistroDEB:
-		repo.explicitAPTTrust = make(map[string]bool)
-		for _, option := range aptTrustOptions {
-			if _, exists := repo.Meta[option]; exists {
-				repo.explicitAPTTrust[option] = true
-			}
+		if repo.Meta == nil {
+			repo.Meta = make(map[string]string)
 		}
-		// Keep the historical permissive default for offline and mirror repos.
-		repo.Meta = mergeRepoMeta(map[string]string{"trusted": "yes"}, repo.Meta)
 	default:
 		logrus.Debugf("found unsupported distro in repo %s: %v", repo.Name, repo)
 	}
@@ -230,14 +237,6 @@ func (m *Manager) addDefaultModules() {
 	}
 	if _, exists := m.Module["beta"]; !exists {
 		m.Module["beta"] = []string{}
-	}
-}
-
-func (m *Manager) enablePigstyGPGCheck(repository *Repository) {
-	if m.OsType == config.DistroEL {
-		repository.Meta["gpgcheck"] = "1"
-	} else if m.OsType == config.DistroDEB {
-		delete(repository.Meta, "trusted")
 	}
 }
 

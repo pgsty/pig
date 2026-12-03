@@ -137,12 +137,11 @@ func ExpandModuleArgs(args []string) ([]string, error) {
 }
 
 type AddOptions struct {
-	Region   string
-	Remove   bool
-	Update   bool
-	Mirror   bool
-	GPGCheck bool
-	Quiet    bool
+	Region string
+	Remove bool
+	Update bool
+	Mirror bool
+	Quiet  bool
 }
 
 // ConfigureRepos is the shared entry point for CLI workflows that add or set
@@ -224,14 +223,9 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 	configureRepoRoute(manager, opts)
 	data.Region = manager.Region
 
-	warning, err := manager.prepareRepoTrust(expandedModules, opts)
-	if err != nil {
+	if err := manager.prepareRepoTrust(expandedModules, opts.Remove); err != nil {
 		data.DurationMs = time.Since(startTime).Milliseconds()
 		return output.Fail(output.CodeRepoAddFailed, err.Error()).WithData(data)
-	}
-	if warning != "" {
-		data.Warnings = append(data.Warnings, warning)
-		logrus.Warn(warning)
 	}
 
 	// Handle backup if doRemove is true
@@ -299,28 +293,6 @@ func configureRepoRoute(manager *Manager, opts AddOptions) {
 	}
 }
 
-func (m *Manager) prepareRepoTrust(modules []string, opts AddOptions) (string, error) {
-	explicit := m.explicitAPTPolicies(modules)
-	warning, err := m.preparePigstyKey(modules, opts.GPGCheck)
-	if err != nil {
-		return "", err
-	}
-	if m.OsType == config.DistroDEB && opts.GPGCheck && warning == "" {
-		for _, repository := range m.selectedPigstyRepositories(modules) {
-			explicit[repository]["trusted"] = true
-		}
-	}
-	inherited, err := m.reconcileAPTTrust(modules, explicit, opts.Remove)
-	if err != nil {
-		return "", err
-	}
-	if inherited && warning != "" {
-		warning = strings.Replace(warning, "continuing with signature verification disabled for selected Pigsty repositories",
-			"preserving retained APT trust settings; new implicit Pigsty sources use signature verification disabled", 1)
-	}
-	return warning, nil
-}
-
 func addRepoModules(manager *Manager, modules []string, data *RepoAddData, stopOnFailure bool) {
 	failed := make(map[string]bool, len(data.Failed))
 	for _, item := range data.Failed {
@@ -354,11 +326,17 @@ func updateRepoCache(manager *Manager, quiet bool) *UpdateCacheResult {
 	if quiet {
 		run = runAddRepoCommandSummary
 	}
-	result := &UpdateCacheResult{Command: strings.Join(manager.UpdateCmd, " ")}
-	if err := run(manager.UpdateCmd); err != nil {
-		result.Error = err.Error()
-		return result
+	result := &UpdateCacheResult{}
+	var executed []string
+	for _, args := range manager.refreshCommands() {
+		executed = append(executed, utils.ShellQuoteArgs(args))
+		result.Command = strings.Join(executed, " && ")
+		if err := run(args); err != nil {
+			result.Error = err.Error()
+			return result
+		}
 	}
+
 	result.Success = true
 	return result
 }

@@ -65,32 +65,9 @@ curl -fsSL https://repo.pigsty.io/pig | bash   # cloudflare default
 curl -fsSL https://repo.pigsty.cc/pig | bash   # mainland china mirror
 ```
 
-Or just download and extract the binary, or use the `apt/dnf` package manager:
-
-For Ubuntu 22.04 / 24.04 / 26.04 & Debian 12 / 13 or any compatible platforms:
-
-```bash
-sudo tee /etc/apt/sources.list.d/pigsty.list > /dev/null <<EOF
-deb [trusted=yes] https://repo.pigsty.io/apt/infra generic main
-EOF
-sudo apt update; sudo apt install -y pig
-```
-
-For EL 8 / 9 / 10 and compatible platforms:
-
-```bash
-sudo tee /etc/yum.repos.d/pigsty.repo > /dev/null <<-'EOF'
-[pigsty-infra]
-name=Pigsty Infra for $basearch
-baseurl=https://repo.pigsty.io/yum/infra/$basearch
-enabled = 1
-gpgcheck = 0
-module_hotfixes=1
-EOF
-sudo dnf makecache; sudo dnf install -y pig
-```
-
-> For mainland China users: consider replacing `repo.pigsty.io` with `repo.pigsty.cc`.
+You can also download the release binary or install PIG with its signing key on Debian 12/13,
+Ubuntu 22.04/24.04/26.04, and Enterprise Linux 8/9/10. Follow the
+[APT and DNF installation instructions](https://pig.pgsty.com/install/#repository-installation).
 
 `pig` has self-update feature, you can update pig itself to the latest version with:
 

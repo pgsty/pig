@@ -20,11 +20,12 @@ type Repository struct {
 	Releases    []int             `yaml:"releases"`
 	Arch        []string          `yaml:"arch"`
 	BaseURL     map[string]string `yaml:"baseurl"`
+	Key         string            `yaml:"key,omitempty"`
 	Meta        map[string]string `yaml:"meta"`
 	Minor       bool              `yaml:"minor"` // if true, use full version (e.g. 9.6) instead of major (e.g. 9) in $releasever
 	Distro      string            `yaml:"-"`     // el|deb
 
-	explicitAPTTrust map[string]bool
+	signingKeys []signingKey
 }
 
 // InferOS infers the OS type from the repository releases fields and base URL
@@ -199,7 +200,10 @@ func (r *Repository) Content(region ...string) string {
 		repoURL := r.GetBaseURL(regionStr)
 		repoURL = strings.ReplaceAll(repoURL, "${distro_codename}", config.OSVersionCode)
 		repoURL = strings.ReplaceAll(repoURL, "${distro_name}", config.OSVendor)
-		return fmt.Sprintf("# %s %s\ndeb [%s] %s", r.Name, r.Description, debMeta, repoURL)
+		if debMeta != "" {
+			debMeta = "[" + debMeta + "] "
+		}
+		return fmt.Sprintf("# %s %s\ndeb %s%s", r.Name, r.Description, debMeta, repoURL)
 	}
 	return ""
 }

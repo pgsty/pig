@@ -8,8 +8,6 @@ import (
 	"pig/internal/output"
 	"pig/internal/utils"
 	"time"
-
-	"go.yaml.in/yaml/v4"
 )
 
 // ReloadRepoCatalogWithResult downloads the latest repo catalog and returns a structured Result
@@ -23,14 +21,9 @@ func ReloadRepoCatalogWithResult() *output.Result {
 	}
 
 	// Success criteria: downloaded content must be a valid repo catalog.
-	var repos []Repository
+	catalog := Manager{OsType: config.OSType, OsDistroCode: config.OSCode, OsArch: config.OSArch}
 	validate := func(content []byte) error {
-		var tmp []Repository
-		if err := yaml.Unmarshal(content, &tmp); err != nil {
-			return fmt.Errorf("failed to validate repo catalog: %w", err)
-		}
-		repos = tmp
-		return nil
+		return catalog.LoadData(content)
 	}
 
 	catalogPath := filepath.Join(config.ConfigDir, "repo.yml")
@@ -41,7 +34,7 @@ func ReloadRepoCatalogWithResult() *output.Result {
 			result := output.Fail(output.CodeRepoReloadFailed, fmt.Sprintf("failed to write repo catalog file: %v", syncErr.Err))
 			result.Data = &RepoReloadData{
 				SourceURL:    syncResult.SourceURL,
-				RepoCount:    len(repos),
+				RepoCount:    len(catalog.Data),
 				DurationMs:   time.Since(startTime).Milliseconds(),
 				DownloadedAt: time.Now().Format(time.RFC3339),
 			}
@@ -60,7 +53,7 @@ func ReloadRepoCatalogWithResult() *output.Result {
 		return result
 	}
 
-	repoNum := len(repos)
+	repoNum := len(catalog.Data)
 
 	data := &RepoReloadData{
 		SourceURL:    syncResult.SourceURL,
