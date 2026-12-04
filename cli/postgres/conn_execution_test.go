@@ -67,14 +67,14 @@ func TestPsqlTextPreservesNativeFileDescriptors(t *testing.T) {
 	if _, err := os.Stdin.Seek(0, 0); err != nil {
 		t.Fatal(err)
 	}
-	err = Psql(&Config{DbSU: dbsu, PgVersion: 18}, "postgres", nil)
+	err = Psql(&Config{DbSU: dbsu, PgVersion: 18}, "sales-2026 west", nil)
 	if utils.ExitCode(err) != 7 || !utils.IsSilentExit(err) {
 		t.Fatalf("native descriptors/exit lost: %v", err)
 	}
 	for _, fixture := range []struct {
 		file *os.File
 		want string
-	}{{os.Stdout, "out:native input"}, {os.Stderr, "err:native input"}} {
+	}{{os.Stdout, "out:native input"}, {os.Stderr, " -d 'sales-2026 west'" + utils.ColorReset + "\nerr:native input"}} {
 		data, err := os.ReadFile(fixture.file.Name())
 		// PIG prints the command hint to stderr before the native program.
 		if err != nil || !strings.HasSuffix(string(data), fixture.want) {

@@ -785,7 +785,7 @@ var pgPsqlCmd = &cobra.Command{
 	Aliases:     []string{"sql", "connect"},
 	Annotations: ancsAnn("pig postgres psql", "action", "volatile", "safe", false, "medium", "none", "dbsu", 0),
 	Args: cobra.MatchAll(cobra.MaximumNArgs(1), func(cmd *cobra.Command, args []string) error {
-		return pgConnectionArgError(cmd, postgres.ValidateConnectionIdentifiers("", firstArg(args)))
+		return pgConnectionArgError(cmd, postgres.ValidateMaintenanceDatabase(firstArg(args)))
 	}),
 	Example: `  pig pg psql                    # connect to postgres database
   pig pg psql mydb               # connect to specific database

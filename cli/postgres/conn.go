@@ -28,7 +28,7 @@ type PsOptions struct {
 	Database string // filter by database
 }
 
-// ValidateConnectionIdentifiers checks the optional session filters and psql database name.
+// ValidateConnectionIdentifiers checks database and user names used in session filters.
 func ValidateConnectionIdentifiers(user, database string) error {
 	if !utils.ValidateIdentifier(user) {
 		return errors.New("invalid username")
@@ -244,7 +244,7 @@ func Psql(cfg *Config, dbname string, opts *PsqlOptions) error {
 	}
 
 	if opts == nil || opts.Command == "" {
-		utils.PrintHint(cmdArgs)
+		utils.PrintHint([]string{utils.ShellQuoteArgs(cmdArgs)})
 	}
 	if !config.IsStructuredOutput() && os.Getenv("PIG_NON_INTERACTIVE") == "" {
 		return utils.DBSUCommandPassthrough(dbsu, cmdArgs)
@@ -274,7 +274,7 @@ func buildPsqlArgs(psqlPath string, cfg *Config, dbname string, opts *PsqlOption
 	if dbname == "" {
 		dbname = "postgres"
 	}
-	if err := ValidateConnectionIdentifiers("", dbname); err != nil {
+	if err := ValidateMaintenanceDatabase(dbname); err != nil {
 		return nil, err
 	}
 

@@ -170,7 +170,7 @@ func runMaintAllDatabases(cfg *Config, task *maintTask) error {
 func ValidateMaintenanceDatabase(dbname string) error {
 	lower := strings.ToLower(strings.TrimSpace(dbname))
 	if strings.Contains(dbname, "=") || strings.HasPrefix(lower, "postgresql://") || strings.HasPrefix(lower, "postgres://") {
-		return fmt.Errorf("database must be a literal name, not a connection string; use the native client for connection strings")
+		return fmt.Errorf("expected a literal database name (use the native client for connection strings)")
 	}
 	return nil
 }

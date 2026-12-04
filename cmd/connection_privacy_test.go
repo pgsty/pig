@@ -36,8 +36,8 @@ func TestConnectionInputPrivacy(t *testing.T) {
 	}
 
 	bin := t.TempDir()
-	script := "#!/bin/sh\n" + `[ "$#" = 4 ] && [ "$1" = -d ] && [ "$2" = postgres ] && [ "$3" = -c ] && [ "$4" = "$PIG_TEST_SQL" ] || exit 99
-echo query_result_42
+	script := "#!/bin/sh\n" + `[ "$#" = 4 ] && [ "$1" = -d ] && [ "$3" = -c ] && [ "$4" = "$PIG_TEST_SQL" ] || exit 99
+printf 'query_result_42 %s\n' "$2"
 `
 	if err := os.WriteFile(filepath.Join(bin, "psql"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -48,8 +48,10 @@ echo query_result_42
 		want string
 		code int
 	}{
-		{[]string{"pg", "psql", "-c", sql}, "query_result_42", 0},
+		{[]string{"pg", "psql", "-c", sql}, "query_result_42 postgres", 0},
+		{[]string{"pg", "psql", "sales-2026 订单", "-c", sql}, "query_result_42 sales-2026 订单", 0},
 		{[]string{"pg", "psql", dsn}, "database name", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "psql", "dbname=" + marker}, "database name", output.GenericParamError(output.MODULE_PG)},
 		{[]string{"pg", "ps", "-u", "password=" + marker}, "username", output.GenericParamError(output.MODULE_PG)},
 		{[]string{"pg", "ps", "-d", dsn}, "database name", output.GenericParamError(output.MODULE_PG)},
 		{[]string{"pg", "kill", "--plan", "-d", dsn}, "database name", output.GenericParamError(output.MODULE_PG)},
