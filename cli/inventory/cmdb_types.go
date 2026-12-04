@@ -211,7 +211,11 @@ func inventoryCMDBFailure(message string, err error, data *InventoryCMDBData) *o
 
 func cmdbFailureResult(message string, err error) *output.Result {
 	code, status := cmdbFailureCode(err)
-	return output.Fail(status, message).WithData(&CMDBFailureData{Kind: CMDBFailureKind, CMDBCode: code})
+	result := output.Fail(status, message).WithData(&CMDBFailureData{Kind: CMDBFailureKind, CMDBCode: code})
+	if code == cmdb.CodeInventoryFailed {
+		result.WithDetail("Check the target database views pigsty.raw_config and pigsty.inventory, including empty groups and host memberships.")
+	}
+	return result
 }
 
 func cmdbFailureCode(err error) (string, int) {

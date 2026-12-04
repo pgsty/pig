@@ -115,7 +115,8 @@ func (s *Store) ReplaceDeclarationsIfCurrent(ctx context.Context, input Declarat
 	if s == nil || s.conn == nil {
 		return LoadResult{}, failure(CodeConnectionInvalid, "database is not open")
 	}
-	if err := validateDeclarations(input); err != nil {
+	want, err := CanonicalDeclarationsJSON(input)
+	if err != nil {
 		return LoadResult{}, err
 	}
 	txCtx, cancel := s.transactionContext(ctx)
@@ -146,6 +147,13 @@ func (s *Store) ReplaceDeclarationsIfCurrent(ctx context.Context, input Declarat
 	result, err := replaceDeclarationRows(txCtx, tx, input)
 	if err != nil {
 		return LoadResult{}, err
+	}
+	stored, err := verifiedDeclarations(tx.QueryRow(txCtx, readInventorySQL))
+	if err != nil {
+		return LoadResult{}, err
+	}
+	if !bytes.Equal(stored, want) {
+		return LoadResult{}, failure(CodeLoadFailed, "raw_config differs from the requested declarations")
 	}
 	if err := tx.Commit(txCtx); err != nil {
 		return LoadResult{}, failure(CodeLoadFailed, "Inventory transaction could not commit")
@@ -260,17 +268,6 @@ func (s *Store) RawConfig(ctx context.Context) ([]byte, error) {
 	return bytes.Clone(body), nil
 }
 
-func (s *Store) DynamicInventory(ctx context.Context) ([]byte, error) {
-	if s == nil || s.conn == nil {
-		return nil, failure(CodeConnectionInvalid, "database is not open")
-	}
-	var body []byte
-	if err := s.conn.QueryRow(ctx, `SELECT text FROM pigsty.inventory`).Scan(&body); err != nil || !json.Valid(body) {
-		return nil, failure(CodeInventoryFailed, "dynamic Inventory could not be read")
-	}
-	return bytes.Clone(body), nil
-}
-
 // PigstyInspection is safe structural metadata plus the private canonical
 // raw_config revision needed by Check and Load orchestration.
 type PigstyInspection struct {
@@ -310,25 +307,48 @@ SELECT (SELECT count(*) FROM pigsty.global_var),
 	); err != nil {
 		return PigstyInspection{}, sanitizeDatabaseFailure(CodeBaselineInspectionFailed, "declaration inspection", err)
 	}
-	raw, err := s.RawConfig(ctx)
+	canonical, err := verifiedDeclarations(s.conn.QueryRow(ctx, readInventorySQL))
 	if err != nil {
 		return PigstyInspection{}, err
 	}
-	inspection.CanonicalRaw, err = CanonicalRawConfigJSON(raw)
-	if err != nil {
-		return PigstyInspection{}, err
-	}
-	dynamic, err := s.DynamicInventory(ctx)
-	if err != nil {
-		return PigstyInspection{}, err
-	}
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(dynamic, &root); err != nil || root == nil {
-		return PigstyInspection{}, failure(CodeInventoryFailed, "dynamic Inventory is not one JSON object")
-	}
-	var meta map[string]json.RawMessage
-	if rawMeta, exists := root["_meta"]; !exists || json.Unmarshal(rawMeta, &meta) != nil || meta == nil {
-		return PigstyInspection{}, failure(CodeInventoryFailed, "dynamic Inventory is missing _meta")
-	}
+	inspection.CanonicalRaw = canonical
 	return inspection, nil
+}
+
+// Read the declaration and dynamic views in one snapshot. Keep expanded host variables
+// in PostgreSQL. Only declaration bytes and a membership check leave the database.
+// Scalar subqueries require each view to produce a single result.
+const readInventorySQL = `
+WITH dynamic AS (SELECT (SELECT text FROM pigsty.inventory)::jsonb AS doc),
+     members AS (
+         SELECT g.cls, coalesce(array_agg(host(h.ip) ORDER BY host(h.ip)) FILTER (WHERE h.ip IS NOT NULL), ARRAY[]::text[]) AS hosts
+           FROM pigsty.group g LEFT JOIN pigsty.host h USING (cls) GROUP BY g.cls
+     ),
+     children AS (SELECT DISTINCT jsonb_array_elements_text(doc #> '{all,children}') AS cls FROM dynamic),
+     hostvars AS (SELECT key, jsonb_typeof(value) AS kind FROM dynamic, jsonb_each(doc #> '{_meta,hostvars}'))
+SELECT (SELECT jsonb_build_object FROM pigsty.raw_config),
+       coalesce(jsonb_typeof(doc #> '{all,children}') = 'array'
+       AND jsonb_typeof(doc #> '{_meta,hostvars}') = 'object'
+       AND NOT EXISTS (
+           -- Pigsty also lists a synthetic meta child when any group exists.
+           SELECT FROM members m FULL JOIN children c USING (cls)
+            WHERE c.cls IS NULL OR (m.cls IS NULL AND c.cls <> 'meta')
+       ) AND NOT EXISTS (
+           SELECT FROM members m FULL JOIN jsonb_each(doc - 'all' - '_meta') g ON g.key = m.cls
+            WHERE m.cls IS NULL OR g.key IS NULL OR jsonb_typeof(g.value->'hosts') IS DISTINCT FROM 'array'
+               OR m.hosts IS DISTINCT FROM
+                  ARRAY(SELECT value FROM jsonb_array_elements_text(g.value->'hosts') ORDER BY value)
+       ) AND NOT EXISTS (
+           SELECT FROM (SELECT DISTINCT to_jsonb(ip) #>> '{}' AS key FROM pigsty.host) h
+             FULL JOIN hostvars v USING (key) WHERE h.key IS NULL OR v.kind IS DISTINCT FROM 'object'
+       ), false)
+  FROM dynamic`
+
+func verifiedDeclarations(row pgx.Row) ([]byte, error) {
+	var raw []byte
+	var valid bool
+	if err := row.Scan(&raw, &valid); err != nil || !valid {
+		return nil, failure(CodeInventoryFailed, "the CMDB projections or group and host memberships could not be verified")
+	}
+	return CanonicalRawConfigJSON(raw)
 }

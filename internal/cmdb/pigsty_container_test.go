@@ -1,7 +1,9 @@
 package cmdb
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,15 +79,15 @@ func TestContainerExistingPigstyBaselineLoadDumpAndTransactionRollback(t *testin
 	if err != nil || string(canonicalRaw) != string(canonicalDeclarations) {
 		t.Fatalf("canonical declaration parity = %s / %s, %v", canonicalRaw, canonicalDeclarations, err)
 	}
-	dynamic, err := store.DynamicInventory(t.Context())
-	if err != nil || !json.Valid(dynamic) {
-		t.Fatalf("dynamic Inventory = %s, %v", dynamic, err)
-	}
 	testContainerSourceSwitch(t, store.TargetFingerprint())
 	checked, err := store.InspectPigstyCMDB(t.Context())
 	if err != nil || checked.VerifiedObjects != len(requiredPigstyObjects) || checked.Globals != 2 || checked.Groups != 1 || checked.Hosts != 1 {
 		t.Fatalf("CMDB inspection = %+v, %v", checked, err)
 	}
+
+	t.Run("verify replacement before commit", func(t *testing.T) {
+		testContainerProjectionRollback(t, store, declarations, canonicalRaw)
+	})
 
 	if _, err := store.conn.Exec(t.Context(), `INSERT INTO pigsty.global_var(key, value) VALUES ('concurrent_change', 'true')`); err != nil {
 		t.Fatal(err)
@@ -124,6 +126,61 @@ func TestContainerExistingPigstyBaselineLoadDumpAndTransactionRollback(t *testin
 	var abandonedExists bool
 	if err := store.conn.QueryRow(t.Context(), `SELECT to_regnamespace('pigsty_cmdb') IS NOT NULL`).Scan(&abandonedExists); err != nil || abandonedExists {
 		t.Fatalf("corrected adapter created pigsty_cmdb: exists=%v err=%v", abandonedExists, err)
+	}
+}
+
+func testContainerProjectionRollback(t *testing.T, store *Store, input Declarations, before []byte) {
+	t.Helper()
+	ctx := t.Context()
+	// Inject failures only in views inside the harness-owned database. Restore each
+	// original definition before checking that the declaration rows survived.
+	for _, tc := range []struct {
+		name, view, query, code string
+		globalsOnly             bool
+	}{
+		{"empty inventory after last host removed", "inventory", `SELECT CASE WHEN EXISTS (SELECT FROM pigsty.host) THEN v.text END AS text FROM (%s) v`, CodeInventoryFailed, true},
+		{"missing group membership", "inventory", `SELECT jsonb_set(v.text, '{pg-meta,hosts}', '[]') AS text FROM (%s) v`, CodeInventoryFailed, false},
+		{"missing host variables", "inventory", `SELECT jsonb_set(v.text, '{_meta,hostvars}', '{}') AS text FROM (%s) v`, CodeInventoryFailed, false},
+		{"missing child", "inventory", `SELECT jsonb_set(v.text, '{all,children}', '["meta"]') AS text FROM (%s) v`, CodeInventoryFailed, false},
+		{"duplicate inventory rows", "inventory", `SELECT v.text FROM (%s) v, generate_series(1,2)`, CodeInventoryFailed, false},
+		{"lost raw declarations", "raw_config", `SELECT jsonb_set(v.jsonb_build_object, '{all,vars}', '{}') AS jsonb_build_object FROM (%s) v`, CodeLoadFailed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var definition string
+			if err := store.conn.QueryRow(ctx, `SELECT pg_get_viewdef($1::regclass)`, "pigsty."+tc.view).Scan(&definition); err != nil {
+				t.Fatal(err)
+			}
+			definition = strings.TrimSuffix(strings.TrimSpace(definition), ";")
+			replace := "CREATE OR REPLACE VIEW pigsty." + tc.view + " AS "
+			t.Cleanup(func() {
+				if _, err := store.conn.Exec(ctx, replace+definition); err != nil {
+					t.Fatal(err)
+				}
+				restored, err := store.InspectPigstyCMDB(ctx)
+				if err != nil || !bytes.Equal(restored.CanonicalRaw, before) {
+					t.Fatalf("previous declarations did not survive the rejected load: %v", err)
+				}
+			})
+			if _, err := store.conn.Exec(ctx, replace+fmt.Sprintf(tc.query, definition)); err != nil {
+				t.Fatal(err)
+			}
+			current, err := store.RawConfig(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revision, err := CanonicalRawConfigJSON(current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated := input
+			updated.Globals = []JSONField{{Key: "replacement", Value: json.RawMessage(`true`)}}
+			if tc.globalsOnly {
+				updated.Groups = nil
+			}
+			if _, err := store.ReplaceDeclarationsIfCurrent(ctx, updated, revision); !IsCode(err, tc.code) {
+				t.Fatalf("replacement returned %v, want %s", err, tc.code)
+			}
+		})
 	}
 }
 
