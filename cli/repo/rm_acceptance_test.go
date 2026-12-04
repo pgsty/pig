@@ -43,7 +43,8 @@ func TestRmReposScopeAndCache(t *testing.T) {
 				t.Setenv("PIG_NO_SUDO", "1")
 				marker := filepath.Join(t.TempDir(), "updated")
 				manager.UpdateCmd = []string{"touch", marker}
-				for _, name := range []string{"node", "pgsql", "infra", "custom"} {
+				names := []string{"node", "pgsql", "infra", "custom", "backup-team"}
+				for _, name := range names {
 					writeRollbackFixture(t, filepath.Join(dir, name+".repo"), name)
 				}
 				result := RmRepos(args, update)
@@ -59,10 +60,10 @@ func TestRmReposScopeAndCache(t *testing.T) {
 					t.Fatalf("requested_modules=%v, want original operands %v", data.RequestedModules, args)
 				}
 				if len(args) == 0 {
-					if data.BackupInfo == nil || len(data.BackupInfo.BackedUpFiles) != 4 {
+					if data.BackupInfo == nil || len(data.BackupInfo.BackedUpFiles) != len(names) {
 						t.Fatalf("backup=%+v", data.BackupInfo)
 					}
-					for _, name := range []string{"node", "pgsql", "infra", "custom"} {
+					for _, name := range names {
 						assertRollbackFixture(t, filepath.Join(manager.BackupDir, name+".repo"), name)
 					}
 				} else {

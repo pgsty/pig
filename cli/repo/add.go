@@ -537,7 +537,7 @@ func backupReposStructured(manager *Manager) (*BackupInfo, error) {
 			continue
 		}
 		fullPath := filepath.Join(manager.RepoDir, entry.Name())
-		if strings.Contains(fullPath, manager.BackupDir) {
+		if fullPath == filepath.Clean(manager.BackupDir) {
 			continue
 		}
 		filesToMove = append(filesToMove, fullPath)

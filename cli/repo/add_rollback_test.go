@@ -189,11 +189,17 @@ func assertRollbackFixture(t *testing.T, path, content string) {
 }
 
 func TestReplaceReposRollsBackAfterCacheFailure(t *testing.T) {
-	_, repoDir := setupAddRollbackTest(t)
+	manager, repoDir := setupAddRollbackTest(t)
 	legacyNode := "legacy node repository\n"
 	legacyCustom := "legacy custom repository\n"
 	writeRollbackFixture(t, filepath.Join(repoDir, "node.repo"), legacyNode)
 	writeRollbackFixture(t, filepath.Join(repoDir, "custom.repo"), legacyCustom)
+	current := filepath.Join(repoDir, "backup-team.repo")
+	if err := os.Mkdir(manager.BackupDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeRollbackFixture(t, filepath.Join(manager.BackupDir, "backup-team.repo"), "older")
+	writeRollbackFixture(t, current, "current")
 
 	runAddRepoCommand = func(args []string) error {
 		if len(args) > 0 && args[0] == "cache-update" {
@@ -214,6 +220,10 @@ func TestReplaceReposRollsBackAfterCacheFailure(t *testing.T) {
 	}
 	assertRollbackFixture(t, filepath.Join(repoDir, "node.repo"), legacyNode)
 	assertRollbackFixture(t, filepath.Join(repoDir, "custom.repo"), legacyCustom)
+	if !slices.Contains(data.RollbackInfo.RestoredFiles, current) {
+		t.Fatalf("missing current source in rollback: %v", data.RollbackInfo.RestoredFiles)
+	}
+	assertRollbackFixture(t, current, "current")
 	if _, err := os.Stat(filepath.Join(repoDir, "pigsty.repo")); !os.IsNotExist(err) {
 		t.Fatalf("failed replacement repository remains after rollback: %v", err)
 	}
