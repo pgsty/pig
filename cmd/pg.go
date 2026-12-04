@@ -1163,11 +1163,11 @@ func forkArgs(opts *forkCLIOptions) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if opts.list {
 			if len(args) != 0 {
-				return fmt.Errorf("--list does not accept fork name")
+				return forkOperandError(cmd, errors.New("--list does not accept a fork name"))
 			}
 			return nil
 		}
-		return cobra.ExactArgs(1)(cmd, args)
+		return forkOperandError(cmd, cobra.ExactArgs(1)(cmd, args))
 	}
 }
 
@@ -1175,20 +1175,24 @@ func forkTargetArgs(opts *forkCLIOptions) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if opts.destData != "" {
 			if len(args) != 0 {
-				return fmt.Errorf("fork name and --dst-data are mutually exclusive")
+				return forkOperandError(cmd, errors.New("fork name and --dst-data are mutually exclusive"))
 			}
 			target, err := postgres.ResolveForkTarget(postgres.ForkTargetOptions{DestData: opts.destData})
 			if err != nil {
-				return err
+				return forkOperandError(cmd, err)
 			}
 			opts.destData = target
 			return nil
 		}
 		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-			return err
+			return forkOperandError(cmd, err)
 		}
-		return postgres.ValidateForkName(args[0])
+		return forkOperandError(cmd, postgres.ValidateForkName(args[0]))
 	}
+}
+
+func forkOperandError(cmd *cobra.Command, err error) error {
+	return handleCodedCommandError[*postgres.ForkError](cmd, err, "", output.CodeForkInvalidArgs)
 }
 
 func runForkList(cmd *cobra.Command) error {

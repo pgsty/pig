@@ -1471,3 +1471,32 @@ func TestCloneAdapterMatchesOnlyCloneFailures(t *testing.T) {
 		t.Fatalf("native exit lost: %v", got)
 	}
 }
+
+func TestConflictingForkSelectorsAreUsageErrors(t *testing.T) {
+	for _, tc := range []struct {
+		flags []string
+		child string
+	}{
+		{[]string{"--list"}, ""},
+		{[]string{"--dst-data", "/tmp/fork"}, "start"},
+		{[]string{"--dst-data", "/tmp/fork"}, "stop"},
+		{[]string{"--dst-data", "/tmp/fork"}, "rm"},
+	} {
+		command := newPgForkCommand()
+		if tc.child != "" {
+			command, _, _ = command.Find([]string{tc.child})
+		}
+		if err := command.ParseFlags(tc.flags); err != nil {
+			t.Fatal(err)
+		}
+		old := config.OutputFormat
+		config.OutputFormat = config.OUTPUT_JSON
+		t.Cleanup(func() { config.OutputFormat = old })
+		var err error
+		raw := captureStdout(t, func() { err = command.ValidateArgs([]string{"team"}) })
+		var result output.Result
+		if decode := json.Unmarshal([]byte(raw), &result); decode != nil || result.Code != output.CodeForkInvalidArgs || utils.ExitCode(err) != 2 {
+			t.Fatalf("%s selectors: err=%v result=%s", command.Name(), err, raw)
+		}
+	}
+}
