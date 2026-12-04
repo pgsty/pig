@@ -128,7 +128,7 @@ func TestPbInfoRawOutputFlagDoesNotShadowGlobalOutput(t *testing.T) {
 	if f := commandLocalFlag(pbInfoCmd, "output"); f != nil {
 		t.Fatalf("pb info local --output should not exist, found %q", f.Name)
 	}
-	if f := pbInfoCmd.Flags().ShorthandLookup("o"); f != nil {
+	if f := commandLocalShorthand(pbInfoCmd, "o"); f != nil {
 		t.Fatalf("pb info local -o should not exist, found %q", f.Name)
 	}
 	if f := pbInfoCmd.Flags().Lookup("raw-output"); f == nil {

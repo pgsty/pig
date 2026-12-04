@@ -112,6 +112,19 @@ func commandLocalFlag(command *cobra.Command, name string) *pflag.Flag {
 	return flag
 }
 
+func commandLocalShorthand(command *cobra.Command, shorthand string) *pflag.Flag {
+	flag := command.Flags().ShorthandLookup(shorthand)
+	if flag == nil {
+		return nil
+	}
+	for parent := command.Parent(); parent != nil; parent = parent.Parent() {
+		if parent.PersistentFlags().ShorthandLookup(shorthand) == flag {
+			return nil
+		}
+	}
+	return flag
+}
+
 // shorthandPermitTable (T2 / Appendix A): every short flag on the ops surface
 // must appear here. Adding or changing a shorthand REQUIRES adjudication under
 // the R3 conflict rule (cross-family reuse only when misuse fails validation

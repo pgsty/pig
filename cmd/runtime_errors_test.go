@@ -131,8 +131,9 @@ func TestPgStatusTextModeSuppressesUsageAndDuplicateErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("detect current user: %v", err)
 	}
-	origOutputFlag := outputFormat
-	origFormat, origUser := config.OutputFormat, config.CurrentUser
+	saveCmdConfigState(t)
+	t.Setenv("HOME", t.TempDir())
+	origActive, origPostgres, origInited, origInstalls := ext.Active, ext.Postgres, ext.Inited, ext.Installs
 	origPg := *pgConfig
 	origChanged := map[string]bool{}
 	for _, name := range []string{"data", "dbsu", "version"} {
@@ -141,8 +142,7 @@ func TestPgStatusTextModeSuppressesUsageAndDuplicateErrors(t *testing.T) {
 	origSilenceUsage, origSilenceErrors := pgStatusCmd.SilenceUsage, pgStatusCmd.SilenceErrors
 	origRootSilenceUsage, origRootSilenceErrors := rootCmd.SilenceUsage, rootCmd.SilenceErrors
 	t.Cleanup(func() {
-		outputFormat = origOutputFlag
-		config.OutputFormat, config.CurrentUser = origFormat, origUser
+		ext.Active, ext.Postgres, ext.Inited, ext.Installs = origActive, origPostgres, origInited, origInstalls
 		*pgConfig = origPg
 		pgStatusCmd.SilenceUsage, pgStatusCmd.SilenceErrors = origSilenceUsage, origSilenceErrors
 		rootCmd.SilenceUsage, rootCmd.SilenceErrors = origRootSilenceUsage, origRootSilenceErrors

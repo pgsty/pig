@@ -411,6 +411,8 @@ func executePtTest(t *testing.T, args ...string) error {
 
 func executePtTestWithoutConfigEnv(t *testing.T, args ...string) error {
 	t.Helper()
+	saveCmdConfigState(t)
+	t.Setenv("HOME", t.TempDir())
 	t.Cleanup(func() {
 		resetPtTestState()
 		rootCmd.SetOut(nil)

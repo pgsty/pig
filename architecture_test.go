@@ -31,11 +31,14 @@ func loadRepoGoFiles(t *testing.T) []parsedGoFile {
 
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path != "." && strings.HasPrefix(filepath.Base(path), ".") && os.IsNotExist(walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == ".git" || name == "testdata" || name == "vendor" || name == "dist" || name == "bin" {
+			if (name != "." && strings.HasPrefix(name, ".")) || name == "testdata" || name == "vendor" || name == "dist" || name == "bin" {
 				return filepath.SkipDir
 			}
 			return nil

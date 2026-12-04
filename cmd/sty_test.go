@@ -564,7 +564,7 @@ func TestStyConfMirrorFlagSetsRegionChina(t *testing.T) {
 		t.Fatalf("write template: %v", err)
 	}
 
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PATH", newIsolatedStyConfBinDir(t))
 	config.PigstyHome = home
 	pigstyConfName = "meta"
 	pigstyConfRegion = "europe"
@@ -617,7 +617,7 @@ func TestStyConfTemplateShorthandUsesNativeRoute(t *testing.T) {
 		t.Fatalf("write configure script: %v", err)
 	}
 
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PATH", newIsolatedStyConfBinDir(t))
 	config.PigstyHome = home
 	pigstyConfName = ""
 	pigstyConfDomain = "infra.example.com"
@@ -659,6 +659,70 @@ func writeExecutable(path, content string) error {
 	return os.Chmod(path, 0o755)
 }
 
+func newIsolatedStyConfBinDir(t *testing.T) string {
+	t.Helper()
+	binDir := t.TempDir()
+	for _, tool := range []string{"apt-get", "dnf"} {
+		if err := writeExecutable(filepath.Join(binDir, tool), "#!/bin/sh\nexit 0\n"); err != nil {
+			t.Fatalf("write stub %s: %v", tool, err)
+		}
+	}
+	return binDir
+}
+
+func TestStyConfPreflightIsolationAfterDetectEnvironment(t *testing.T) {
+	restore := saveStyConfState(t)
+	defer restore()
+
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
+		t.Fatalf("mkdir conf: %v", err)
+	}
+	template := "all:\n  vars:\n    admin_ip: 10.10.10.10\n    region: default\n    node_tune: oltp\n    pg_version: 18\n    pg_conf: oltp.yml\n"
+	if err := os.WriteFile(filepath.Join(home, "conf", "meta.yml"), []byte(template), 0o644); err != nil {
+		t.Fatalf("write template: %v", err)
+	}
+
+	// Simulate an earlier command test populating host OS globals, then verify both
+	// real preflight rejection (empty PATH on Linux) and isolated stubbed PATH success.
+	config.DetectEnvironment()
+	config.PigstyHome = home
+	pigstyConfName = "meta"
+	pigstyConfRegion = "default"
+	pigstyConfSkip = true
+	pigstyConfNonInteractive = true
+
+	config.GOOS = "linux"
+	for _, tc := range []struct {
+		osType  string
+		osMajor int
+		manager string
+	}{
+		{config.DistroDEB, 13, "apt-get"},
+		{config.DistroEL, 9, "dnf"},
+	} {
+		t.Run(tc.osType, func(t *testing.T) {
+			config.OSType = tc.osType
+			config.OSMajor = tc.osMajor
+			pigstyConfOutput = tc.osType + ".yml"
+
+			t.Setenv("PATH", t.TempDir())
+			if err := pigstyConfCmd.RunE(pigstyConfCmd, nil); err == nil {
+				t.Fatalf("expected %s preflight failure when %s is absent from PATH", tc.osType, tc.manager)
+			}
+
+			binDir := t.TempDir()
+			if err := writeExecutable(filepath.Join(binDir, tc.manager), "#!/bin/sh\nexit 0\n"); err != nil {
+				t.Fatalf("write %s stub: %v", tc.manager, err)
+			}
+			t.Setenv("PATH", binDir)
+			if err := pigstyConfCmd.RunE(pigstyConfCmd, nil); err != nil {
+				t.Fatalf("pig sty conf failed with isolated %s stub: %v", tc.manager, err)
+			}
+		})
+	}
+}
+
 func TestStyConfigureVersionSummaryIncludesActiveBeta(t *testing.T) {
 	if got := styConfigureVersionSummary(); got != "19|18|17|16|15 (beta: 20)" {
 		t.Fatalf("styConfigureVersionSummary() = %q, want %q", got, "19|18|17|16|15 (beta: 20)")
@@ -677,6 +741,7 @@ func TestStyConfigureVersionSummaryIncludesActiveBeta(t *testing.T) {
 
 func saveStyConfState(t *testing.T) func() {
 	t.Helper()
+	saveCmdConfigState(t)
 	origHome := config.PigstyHome
 	origName := pigstyConfName
 	origIP := pigstyConfIP

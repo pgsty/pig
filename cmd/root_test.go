@@ -174,20 +174,69 @@ func TestQueryCommandsNeverCreatePersistentConfig(t *testing.T) {
 	}
 }
 
-func TestPlanPreviewsAvoidPersistentConfigCreation(t *testing.T) {
+func saveCmdConfigState(t *testing.T) {
+	t.Helper()
 	original := struct {
-		homeDir, configDir, configFile, pigstyHome, pigstyConfig string
-		outputFormat, configOutputFormat                         string
+		configDir, configFile, homeDir      string
+		pigstyHome, pigstyConfig            string
+		pigstyInventorySource               config.InventorySourceDescriptor
+		osArch, osCode, osType, osVendor    string
+		osVersion, osVersionFull, osVerCode string
+		osMajor, nodeCPUCount               int
+		currentUser, nodeHostname           string
+		goos, goarch                        string
+		outputFlag, configOutputFormat      string
 	}{
-		config.HomeDir, config.ConfigDir, config.ConfigFile, config.PigstyHome, config.PigstyConfig,
-		outputFormat, config.OutputFormat,
+		configDir:             config.ConfigDir,
+		configFile:            config.ConfigFile,
+		homeDir:               config.HomeDir,
+		pigstyHome:            config.PigstyHome,
+		pigstyConfig:          config.PigstyConfig,
+		pigstyInventorySource: config.PigstyInventorySource,
+		osArch:                config.OSArch,
+		osCode:                config.OSCode,
+		osType:                config.OSType,
+		osVendor:              config.OSVendor,
+		osVersion:             config.OSVersion,
+		osVersionFull:         config.OSVersionFull,
+		osVerCode:             config.OSVersionCode,
+		osMajor:               config.OSMajor,
+		nodeCPUCount:          config.NodeCPUCount,
+		currentUser:           config.CurrentUser,
+		nodeHostname:          config.NodeHostname,
+		goos:                  config.GOOS,
+		goarch:                config.GOARCH,
+		outputFlag:            outputFormat,
+		configOutputFormat:    config.OutputFormat,
 	}
 	t.Cleanup(func() {
-		config.HomeDir, config.ConfigDir, config.ConfigFile = original.homeDir, original.configDir, original.configFile
-		config.PigstyHome, config.PigstyConfig = original.pigstyHome, original.pigstyConfig
-		outputFormat, config.OutputFormat = original.outputFormat, original.configOutputFormat
+		config.ConfigDir = original.configDir
+		config.ConfigFile = original.configFile
+		config.HomeDir = original.homeDir
+		config.PigstyHome = original.pigstyHome
+		config.PigstyConfig = original.pigstyConfig
+		config.PigstyInventorySource = original.pigstyInventorySource
+		config.OSArch = original.osArch
+		config.OSCode = original.osCode
+		config.OSType = original.osType
+		config.OSVendor = original.osVendor
+		config.OSVersion = original.osVersion
+		config.OSVersionFull = original.osVersionFull
+		config.OSVersionCode = original.osVerCode
+		config.OSMajor = original.osMajor
+		config.NodeCPUCount = original.nodeCPUCount
+		config.CurrentUser = original.currentUser
+		config.NodeHostname = original.nodeHostname
+		config.GOOS = original.goos
+		config.GOARCH = original.goarch
+		outputFormat = original.outputFlag
+		config.OutputFormat = original.configOutputFormat
 		viper.Reset()
 	})
+}
+
+func TestPlanPreviewsAvoidPersistentConfigCreation(t *testing.T) {
+	saveCmdConfigState(t)
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -220,19 +269,7 @@ func TestPlanPreviewsAvoidPersistentConfigCreation(t *testing.T) {
 }
 
 func TestQueryModuleHooksDoNotPreparePersistentConfig(t *testing.T) {
-	original := struct {
-		homeDir, configDir, configFile, pigstyHome, pigstyConfig string
-		outputFormat, configOutputFormat                         string
-	}{
-		config.HomeDir, config.ConfigDir, config.ConfigFile, config.PigstyHome, config.PigstyConfig,
-		outputFormat, config.OutputFormat,
-	}
-	t.Cleanup(func() {
-		config.HomeDir, config.ConfigDir, config.ConfigFile = original.homeDir, original.configDir, original.configFile
-		config.PigstyHome, config.PigstyConfig = original.pigstyHome, original.pigstyConfig
-		outputFormat, config.OutputFormat = original.outputFormat, original.configOutputFormat
-		viper.Reset()
-	})
+	saveCmdConfigState(t)
 
 	home := t.TempDir()
 	managedConfigDir := t.TempDir()
@@ -272,19 +309,7 @@ func TestQueryModuleHooksDoNotPreparePersistentConfig(t *testing.T) {
 }
 
 func TestOnlyConfigIndependentCommandsSkipMalformedConfig(t *testing.T) {
-	original := struct {
-		homeDir, configDir, configFile, pigstyHome, pigstyConfig string
-		outputFormat, configOutputFormat                         string
-	}{
-		config.HomeDir, config.ConfigDir, config.ConfigFile, config.PigstyHome, config.PigstyConfig,
-		outputFormat, config.OutputFormat,
-	}
-	t.Cleanup(func() {
-		config.HomeDir, config.ConfigDir, config.ConfigFile = original.homeDir, original.configDir, original.configFile
-		config.PigstyHome, config.PigstyConfig = original.pigstyHome, original.pigstyConfig
-		outputFormat, config.OutputFormat = original.outputFormat, original.configOutputFormat
-		viper.Reset()
-	})
+	saveCmdConfigState(t)
 
 	home := t.TempDir()
 	configDir := filepath.Join(home, ".pig")
