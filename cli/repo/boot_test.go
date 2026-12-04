@@ -28,7 +28,7 @@ func TestELLocalRepoContentEnablesModuleHotfixesOnEL8AndEL9(t *testing.T) {
 	} {
 		t.Run("el"+tc.version, func(t *testing.T) {
 			config.OSVersion = tc.version
-			content := elLocalRepoContent("/www/pigsty")
+			content := elLocalRepoContent("file:///www/pigsty")
 			if got := strings.Contains(content, "module_hotfixes=1"); got != tc.want {
 				t.Fatalf("EL%s local repo module_hotfixes=%t, want %t:\n%s", tc.version, got, tc.want, content)
 			}
@@ -38,6 +38,30 @@ func TestELLocalRepoContentEnablesModuleHotfixesOnEL8AndEL9(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLocalRepoContentEncodesTheAbsolutePackagePath(t *testing.T) {
+	t.Chdir("/")
+	const relative = "weekly repo/#100%,$releasever/pigsty"
+	const wantURL = "file:///weekly%20repo/%23100%25%2C%24releasever/pigsty"
+	originalType := config.OSType
+	t.Cleanup(func() { config.OSType = originalType })
+	for _, distro := range []string{config.DistroDEB, config.DistroEL} {
+		config.OSType = distro
+		for _, path := range []string{relative, "/" + relative} {
+			content, err := localRepoContent(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "deb [trusted=yes] " + wantURL + " ./"
+			if distro == config.DistroEL {
+				want = "baseurl=" + wantURL
+			}
+			if !strings.Contains("\n"+content+"\n", "\n"+want+"\n") {
+				t.Errorf("%s %q: expected line %q in %q", distro, path, want, content)
+			}
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package repo
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"pig/internal/archive"
@@ -22,26 +23,38 @@ const (
 
 // addLocalRepo adds local repo config for dnf/apt
 func addLocalRepo(targetDir string) error {
+	content, err := localRepoContent(targetDir)
+	if err != nil {
+		return err
+	}
+	repoFile := getLocalRepoPath()
+	logrus.Infof("add local repository %s to %s", targetDir, repoFile)
+	return utils.PutFile(repoFile, []byte(content))
+}
+
+func localRepoContent(targetDir string) (string, error) {
+	path, err := filepath.Abs(targetDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve local repository path: %w", err)
+	}
+	repoURL := (&url.URL{Scheme: "file", Path: path}).String()
+	// DNF expands variables and splits lists of base URLs before decoding the URL.
+	repoURL = strings.NewReplacer("$", "%24", ",", "%2C").Replace(repoURL)
 	switch config.OSType {
 	case config.DistroEL:
-		logrus.Infof("add %s to %s", fmt.Sprintf("file://%s", targetDir), "/etc/yum.repos.d/local.repo")
-		repoFile := "/etc/yum.repos.d/local.repo"
-		return utils.PutFile(repoFile, []byte(elLocalRepoContent(targetDir)))
+		return elLocalRepoContent(repoURL), nil
 	case config.DistroDEB:
-		logrus.Infof("add %s to %s", fmt.Sprintf("file:%s ./", targetDir), "/etc/apt/sources.list.d/local.list")
-		repoFile := "/etc/apt/sources.list.d/local.list"
-		repoContent := fmt.Sprintf("deb [trusted=yes] file://%s ./", targetDir)
-		return utils.PutFile(repoFile, []byte(repoContent))
+		return "deb [trusted=yes] " + repoURL + " ./", nil
 	default:
-		return fmt.Errorf("unsupported OS for adding local repo: %s", config.OSType)
+		return "", fmt.Errorf("unsupported OS for adding local repo: %s", config.OSType)
 	}
 }
 
-func elLocalRepoContent(targetDir string) string {
+func elLocalRepoContent(repoURL string) string {
 	lines := []string{
 		"[pigsty-local]",
 		"name=Pigsty Local Repo",
-		fmt.Sprintf("baseurl=file://%s", targetDir),
+		"baseurl=" + repoURL,
 		"enabled=1",
 	}
 	if config.OSVersion == "8" || config.OSVersion == "9" {
