@@ -556,7 +556,9 @@ func TestEditChangeSetDoesNotContainValues(t *testing.T) {
 }
 
 func TestListInventoryOrderedMetadataNeverContainsValues(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "pigsty.yml")
+	// A random directory name in the result can contain the test port.
+	t.Chdir(t.TempDir())
+	const path = "pigsty.yml"
 	source := `all:
   children:
     pg-meta:
