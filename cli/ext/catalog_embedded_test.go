@@ -449,3 +449,35 @@ func TestInfraAliasIncludesKESAndOpenBao(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedCatalogPgpoolAdmVsPgVariablesDEBPG19(t *testing.T) {
+	ec := loadEmbeddedCatalogForTest(t)
+	pgpoolAdm := ec.ExtNameMap["pgpool_adm"]
+	pgVariables := ec.ExtNameMap["pg_variables"]
+	if pgpoolAdm == nil || pgVariables == nil {
+		t.Fatalf("expected pgpool_adm and pg_variables in embedded catalog, got %v / %v", pgpoolAdm, pgVariables)
+	}
+	if !slices.Contains(pgpoolAdm.DebPg, "19") {
+		t.Fatalf("expected pgpool_adm deb_pg to include 19, got %v", pgpoolAdm.DebPg)
+	}
+
+	pgpoolMatrix := pgpoolAdm.GetPkgMatrix()
+	pgVarsMatrix := pgVariables.GetPkgMatrix()
+	for _, osCode := range []string{"d12", "d13", "u22", "u24", "u26"} {
+		for _, arch := range []string{"amd64", "arm64"} {
+			t.Cleanup(withCategoryAliasTestEnv(t, config.DistroDEB, osCode, arch, ec.Extensions))
+			if cell := pgpoolMatrix.Get(osCode, arch, 19); cell == nil || cell.State != PkgAvail {
+				t.Errorf("pgpool_adm %s/%s PG19 cell = %+v, want PkgAvail", osCode, arch, cell)
+			}
+			if !pgpoolAdm.Available(19) {
+				t.Errorf("pgpool_adm Available(19) = false on %s/%s, want true", osCode, arch)
+			}
+			if cell := pgVarsMatrix.Get(osCode, arch, 19); cell == nil || cell.State != PkgMiss {
+				t.Errorf("pg_variables %s/%s PG19 cell = %+v, want PkgMiss", osCode, arch, cell)
+			}
+			if pgVariables.Available(19) {
+				t.Errorf("pg_variables Available(19) = true on %s/%s, want false", osCode, arch)
+			}
+		}
+	}
+}
