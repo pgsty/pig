@@ -1,9 +1,12 @@
 package repo
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"pig/internal/config"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -421,6 +424,53 @@ func TestPGDGMirrorRouteSelectsChinaDefinitions(t *testing.T) {
 	// The selector only changes the region; catalog definitions remain the
 	// authoritative source for Tencent-first ordering and compatibility fallbacks.
 	applyPGDGMirrorRoute(nil)
+}
+
+func TestClickHouseAPTMirrorSelection(t *testing.T) {
+	mirrors, err := os.ReadFile("assets/clickhouse-deb-mirrors.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://mirrors.tuna.tsinghua.edu.cn/clickhouse/deb/\tpriority:1\n" +
+		"https://mirrors.aliyun.com/clickhouse/deb/\tpriority:2\n"
+	if string(mirrors) != want {
+		t.Fatalf("unexpected ClickHouse APT mirror order or priority: %q", mirrors)
+	}
+
+	m := setupAddKeyTest(t, config.DistroDEB, "d12", "aarch64")
+	for region, uri := range map[string]string{
+		"default": "https://packages.clickhouse.com/deb/",
+		"china":   "mirror+https://repo.pigsty.cc/ext/data/clickhouse-deb-mirrors.txt",
+	} {
+		m.Region = region
+		content, err := m.getModuleContent("click")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources, err := parseAPTList(content)
+		if err != nil || len(sources) != 1 || sources[0].key != aptKey(uri, "stable") ||
+			sources[0].trust["signed-by"] != (signingKey{ID: "clickhouse"}).path(config.DistroDEB) ||
+			!strings.HasSuffix(strings.TrimSpace(content), uri+" stable main") {
+			t.Errorf("region %s generated %q (%v)", region, content, err)
+		}
+	}
+}
+
+func TestClickHouseDNFMirrorOrder(t *testing.T) {
+	m := setupAddKeyTest(t, config.DistroEL, "el10", "x86_64")
+	m.Region = "china"
+	content, err := m.getModuleContent("click")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "baseurl=https://mirrors.aliyun.com/clickhouse/rpm/stable/ https://mirrors.tuna.tsinghua.edu.cn/clickhouse/rpm/stable/"
+	lines := strings.Split(content, "\n")
+	for _, line := range []string{"[clickhouse]", want, "repo_gpgcheck=1", "gpgcheck=0",
+		"gpgkey=file://" + (signingKey{ID: "clickhouse"}).path(config.DistroEL)} {
+		if !slices.Contains(lines, line) {
+			t.Errorf("missing %q in %q", line, content)
+		}
+	}
 }
 
 func TestPXB84ChinaMirrorContract(t *testing.T) {

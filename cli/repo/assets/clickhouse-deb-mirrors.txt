@@ -1,0 +1,2 @@
+https://mirrors.tuna.tsinghua.edu.cn/clickhouse/deb/	priority:1
+https://mirrors.aliyun.com/clickhouse/deb/	priority:2
