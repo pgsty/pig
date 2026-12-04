@@ -199,25 +199,22 @@ func (r *RepoRmData) Text() string {
 	if r.RollbackInfo != nil {
 		return formatRollbackText(r.RollbackInfo, "after backup failure")
 	}
-	var msg string
-	if r.BackupInfo != nil {
-		msg = "No repository files to back up"
-		if len(r.BackupInfo.BackedUpFiles) > 0 {
-			msg = fmt.Sprintf("Backed up %d files to %s", len(r.BackupInfo.BackedUpFiles), r.BackupInfo.BackupDir)
+	var lines []string
+	if r.BackupInfo != nil && len(r.BackupInfo.BackedUpFiles) == 0 {
+		lines = append(lines, "No repository files to back up")
+	}
+	for _, item := range r.RemovedRepos {
+		if item != nil {
+			lines = append(lines, "  - "+item.Text())
 		}
-	} else {
-		successCount := 0
-		for _, item := range r.RemovedRepos {
-			if item != nil && item.Success {
-				successCount++
-			}
-		}
-		msg = fmt.Sprintf("Ensured %d module(s) absent", successCount)
+	}
+	for _, warning := range r.Warnings {
+		lines = append(lines, "Warning: "+warning)
 	}
 	if r.UpdateResult != nil {
-		msg += "\n" + formatCacheUpdateText(r.UpdateResult.Success, r.UpdateResult.Command, r.UpdateResult.Error)
+		lines = append(lines, formatCacheUpdateText(r.UpdateResult.Success, r.UpdateResult.Command, r.UpdateResult.Error))
 	}
-	return msg
+	return strings.Join(lines, "\n")
 }
 
 // Text returns a human-readable representation of RepoUpdateData.

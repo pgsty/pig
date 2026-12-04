@@ -516,79 +516,62 @@ func buildAddReposResult(data *RepoAddData, expandedModules []string) *output.Re
 	return output.OK(message, data)
 }
 
-// backupReposStructured performs backup and returns structured info
+const debMainSources = "/etc/apt/sources.list"
+
+// backupSources lists the exact files moved by replacement or a zero-operand repo rm.
+func backupSources(manager *Manager) ([]string, error) {
+	entries, err := os.ReadDir(manager.RepoDir)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to read repo directory: %w", err)
+	}
+	var files []string
+	for _, entry := range entries {
+		path := filepath.Join(manager.RepoDir, entry.Name())
+		if !entry.IsDir() && path != filepath.Clean(manager.BackupDir) {
+			files = append(files, path)
+		}
+	}
+	if config.OSType == config.DistroDEB {
+		if info, err := os.Stat(debMainSources); err == nil && info.Size() > 0 {
+			files = append(files, debMainSources)
+		}
+	}
+	targets := make(map[string]string, len(files))
+	for _, source := range files {
+		target := backupPathForRepoFile(manager, source)
+		if previous, exists := targets[target]; exists {
+			return nil, fmt.Errorf("repository backup path collision: %s and %s", previous, source)
+		}
+		targets[target] = source
+	}
+	return files, nil
+}
+
 func backupReposStructured(manager *Manager) (*BackupInfo, error) {
 	logrus.Infof("backup repos from %s to %s", manager.RepoDir, manager.BackupDir)
-
-	// Create backup directory
+	files, err := backupSources(manager)
+	if err != nil {
+		return nil, err
+	}
 	if err := runAddRepoCommand([]string{"mkdir", "-p", manager.BackupDir}); err != nil {
 		return nil, err
 	}
-
-	// Scan directory and collect all regular files
-	entries, err := os.ReadDir(manager.RepoDir)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read repo directory: %w", err)
-	}
-
-	var filesToMove []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		fullPath := filepath.Join(manager.RepoDir, entry.Name())
-		if fullPath == filepath.Clean(manager.BackupDir) {
-			continue
-		}
-		filesToMove = append(filesToMove, fullPath)
-	}
-	debSourcesList := ""
-	if config.OSType == config.DistroDEB {
-		const path = "/etc/apt/sources.list"
-		if fileInfo, err := os.Stat(path); err == nil && fileInfo.Size() > 0 {
-			debSourcesList = path
-		}
-	}
-	backupTargets := make(map[string]string, len(filesToMove)+1)
-	for _, source := range append(append([]string(nil), filesToMove...), debSourcesList) {
-		if source == "" {
-			continue
-		}
-		target := backupPathForRepoFile(manager, source)
-		if previous, exists := backupTargets[target]; exists {
-			return nil, fmt.Errorf("repository backup path collision: %s and %s", previous, source)
-		}
-		backupTargets[target] = source
-	}
-
-	backupInfo := &BackupInfo{
-		BackupDir:     manager.BackupDir,
-		BackedUpFiles: make([]string, 0, len(filesToMove)+1),
-	}
-
-	// Move files individually so a partial failure can be rolled back from the
-	// exact set that already reached the backup directory.
-	for _, source := range filesToMove {
+	info := &BackupInfo{BackupDir: manager.BackupDir, BackedUpFiles: make([]string, 0, len(files))}
+	for _, source := range files {
 		target := backupPathForRepoFile(manager, source)
 		logrus.Debugf("mv -f %s %s", filepath.Base(source), target)
 		if err := runAddRepoCommand([]string{"mv", "-f", source, target}); err != nil {
-			return backupInfo, fmt.Errorf("failed to move repo file %s: %w", source, err)
+			return info, fmt.Errorf("failed to move repo file %s: %w", source, err)
 		}
-		backupInfo.BackedUpFiles = append(backupInfo.BackedUpFiles, source)
-	}
-
-	// For debian, also backup sources.list
-	if debSourcesList != "" {
-		if err := runAddRepoCommand([]string{"mv", "-f", debSourcesList, backupPathForRepoFile(manager, debSourcesList)}); err != nil {
-			return backupInfo, err
-		}
-		backupInfo.BackedUpFiles = append(backupInfo.BackedUpFiles, debSourcesList)
-		if err := runAddRepoCommand([]string{"touch", debSourcesList}); err != nil {
-			return backupInfo, err
+		// Record the move before any further command so rollback can restore it.
+		info.BackedUpFiles = append(info.BackedUpFiles, source)
+		if source == debMainSources {
+			if err := runAddRepoCommand([]string{"touch", source}); err != nil {
+				return info, err
+			}
 		}
 	}
-
-	return backupInfo, nil
+	return info, nil
 }
 
 // countRepos counts total number of repos in AddedRepoItems

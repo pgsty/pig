@@ -109,7 +109,7 @@ func commandAvoidsPersistentConfig(cmd *cobra.Command) bool {
 		return true
 	}
 	path := cmd.CommandPath()
-	return path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") ||
+	return path == "pig repo rm" || path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") ||
 		path == "pig sty" || strings.HasPrefix(path, "pig sty ")
 }
 

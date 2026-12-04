@@ -175,7 +175,9 @@ pig repo set                 # set the node, pgsql, and infra repository set
 
 `repo set` is the stronger form of `repo add`: it replaces the selected repository set and refreshes the cache. Use `pig repo add all -r -u` when you want the equivalent explicit flags.
 
-You can recover your old repos from `/etc/apt/sources.list.d/backup` or `/etc/yum.repos.d/backup`.
+With no module names, `pig repo rm` moves current repository files into the backup directory. Named removal deletes the selected files without a backup. Preview with `pig repo rm pgdg --plan` and pass `-y` in scripts.
+
+You can recover backed-up repos from `/etc/apt/sources.list.d/backup` or `/etc/yum.repos.d/backup`.
 
 
 **Install PostgreSQL**

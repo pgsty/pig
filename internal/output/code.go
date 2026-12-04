@@ -57,6 +57,7 @@ func GenericOpFailed(module int) int { return module + CAT_OPERATION + 99 }
 // distinct from parameter errors (exit 2), so automation can tell "retry the
 // identical command with --yes" apart from "arguments invalid, do not retry".
 const (
+	CodeRepoConfirmationRequired = MODULE_REPO + CAT_CONFIRM + 1 // 111001
 	CodePgConfirmationRequired   = MODULE_PG + CAT_CONFIRM + 1   // 131001
 	CodePbConfirmationRequired   = MODULE_PB + CAT_CONFIRM + 1   // 141001
 	CodePtConfirmationRequired   = MODULE_PT + CAT_CONFIRM + 1   // 151001

@@ -2,11 +2,13 @@ package repo
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,27 +48,86 @@ func resolveModulePathForRm(m *Manager, module string) (string, error) {
 	return filePath, nil
 }
 
-// RmRepos removes repository modules and returns a structured Result
-// This function is used for YAML/JSON output modes
-// If modules is empty, it backs up all repositories
-func RmRepos(modules []string, doUpdate bool) *output.Result {
-	startTime := time.Now()
-	requestedModules := modules
-	modules, err := ParseRmModules(modules)
+func prepareRmModules(requested []string) (*Manager, []string, *output.Result) {
+	modules, err := ParseRmModules(requested)
 	if err != nil {
-		return output.Fail(output.CodeRepoInvalidArgs, err.Error())
+		return nil, nil, output.Fail(output.CodeRepoInvalidArgs, err.Error())
 	}
-
-	// Check OS support
 	if config.OSType != config.DistroEL && config.OSType != config.DistroDEB {
-		return output.Fail(output.CodeRepoUnsupportedOS,
+		return nil, nil, output.Fail(output.CodeRepoUnsupportedOS,
 			fmt.Sprintf("unsupported platform: %s %s", config.OSVendor, config.OSVersionFull))
 	}
-
-	// Initialize manager
 	manager, err := newRmRepoManager()
 	if err != nil {
-		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
+		return nil, nil, output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
+	}
+	return manager, modules, nil
+}
+
+// RmCommand builds a retry using the original operands, even for names beginning with a dash.
+func RmCommand(requested []string, update bool, flag string) string {
+	args := []string{"pig", "repo", "rm"}
+	if flag != "" {
+		args = append(args, flag)
+	}
+	if update {
+		args = append(args, "--update")
+	}
+	if len(requested) > 0 {
+		args = append(args, "--")
+		args = append(args, requested...)
+	}
+	return utils.ShellQuoteArgs(args)
+}
+
+// PlanRmRepos reads the same module targets or backup inventory used by RmRepos.
+func PlanRmRepos(requested []string, update bool) (*output.Plan, *output.Result) {
+	manager, modules, failure := prepareRmModules(requested)
+	if failure != nil {
+		return nil, failure
+	}
+	plan := &output.Plan{Command: RmCommand(requested, update, ""), Boundary: "repo:definitions",
+		Confirmation: "required", Affects: []output.Resource{}, Expected: "Named module files are absent."}
+	if len(modules) == 0 {
+		files, err := backupSources(manager)
+		if err != nil {
+			return nil, output.Fail(output.CodeRepoBackupFailed, err.Error())
+		}
+		plan.Confirmation = "none"
+		plan.Expected = "Current repository definitions are moved to " + manager.BackupDir
+		plan.Actions = []output.Action{{Step: 1, Description: "Create the backup directory and move current definitions to " + manager.BackupDir}}
+		for _, file := range files {
+			plan.Affects = append(plan.Affects, output.Resource{Type: "file", Name: file, Impact: "move", Detail: backupPathForRepoFile(manager, file)})
+			if file == debMainSources {
+				plan.Actions = append(plan.Actions, output.Action{Step: 2, Description: "Recreate an empty " + file})
+			}
+		}
+		plan.Risks = []string{"An existing backup with the same name is overwritten."}
+	} else {
+		plan.Actions = []output.Action{{Step: 1, Description: "Delete the named module files without a backup"}}
+		for _, module := range modules {
+			path, err := resolveModulePathForRm(manager, module)
+			if err != nil {
+				return nil, output.Fail(output.CodeRepoInvalidArgs, err.Error())
+			}
+			plan.Affects = append(plan.Affects, output.Resource{Type: "file", Name: path, Impact: "remove"})
+			if warning := retainedDeb822Warning(manager, module); warning != "" && !slices.Contains(plan.Risks, warning) {
+				plan.Risks = append(plan.Risks, warning)
+			}
+		}
+	}
+	if update {
+		plan.Actions = append(plan.Actions, output.Action{Step: len(plan.Actions) + 1, Description: "Refresh package metadata from the remaining repositories"})
+	}
+	return plan, nil
+}
+
+// RmRepos backs up all definitions when called without operands, or deletes named module files.
+func RmRepos(requestedModules []string, doUpdate bool) *output.Result {
+	startTime := time.Now()
+	manager, modules, failure := prepareRmModules(requestedModules)
+	if failure != nil {
+		return failure
 	}
 
 	// Prepare data structure
@@ -83,11 +144,6 @@ func RmRepos(modules []string, doUpdate bool) *output.Result {
 
 	// Remove specified modules
 	for _, module := range modules {
-		module = strings.TrimSpace(module)
-		if module == "" {
-			continue
-		}
-
 		filePath, pathErr := resolveModulePathForRm(manager, module)
 		if pathErr != nil {
 			data.RemovedRepos = append(data.RemovedRepos, &RemovedRepoItem{
@@ -116,6 +172,9 @@ func RmRepos(modules []string, doUpdate bool) *output.Result {
 				FilePath: filePath,
 				Success:  true,
 			})
+			if warning := retainedDeb822Warning(manager, module); warning != "" && !slices.Contains(data.Warnings, warning) {
+				data.Warnings = append(data.Warnings, warning)
+			}
 		}
 	}
 
@@ -126,6 +185,25 @@ func RmRepos(modules []string, doUpdate bool) *output.Result {
 
 	data.DurationMs = time.Since(startTime).Milliseconds()
 	return buildRmReposResult(data, len(modules))
+}
+
+func retainedDeb822Warning(m *Manager, module string) string {
+	if config.OSType != config.DistroDEB || m == nil || m.RepoDir == "" {
+		return ""
+	}
+	candidate := module + ".sources"
+	if strings.HasSuffix(module, ".sources") {
+		candidate = module
+	}
+	deb822Path := filepath.Join(m.RepoDir, candidate)
+	if !isPathWithinBase(m.RepoDir, deb822Path) {
+		return ""
+	}
+	info, err := os.Stat(deb822Path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return fmt.Sprintf("%s remains present; named repo rm only removes .list module files", deb822Path)
 }
 
 // ParseRmModules preserves the distinction between no operands (backup all)

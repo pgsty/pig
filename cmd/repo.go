@@ -18,6 +18,8 @@ var (
 	repoSetAdminIP string
 	repoSetMirror  bool
 	repoRmUpdate   bool
+	repoRmYes      bool
+	repoRmPlan     bool
 
 	repoCacheDir string
 	repoCachePkg string
@@ -164,22 +166,45 @@ var repoSetCmd = &cobra.Command{
 
 var repoRmCmd = &cobra.Command{
 	Use:          "rm [module...]",
-	Short:        "remove repository",
+	Short:        "back up repositories or delete named module files",
+	Long:         "With no modules, move repository definitions to the backup directory. Named modules, including all, are deleted without a backup and require confirmation. Use --plan to preview either operation.",
 	Aliases:      []string{"remove"},
 	SilenceUsage: true,
-	Annotations:  ancsAnn("pig repo rm", "action", "stable", "restricted", true, "medium", "recommended", "root", 2000),
+	Annotations:  ancsAnn("pig repo rm", "action", "stable", "restricted", true, "medium", "required", "root", 2000),
 	Args: func(cmd *cobra.Command, args []string) error {
-		_, err := repo.ParseRmModules(args)
-		return err
+		if _, err := repo.ParseRmModules(args); err != nil {
+			return handleAuxResult(output.Fail(output.CodeRepoInvalidArgs, err.Error()))
+		}
+		return nil
 	},
 	Example: `
   pig repo rm                      # remove (backup) all existing repo to backup dir
-  pig repo rm all --update         # remove node, pgsql, and infra modules; update cache
-  pig repo rm node pigsty -u       # remove module 'node' & 'pigsty' and update repo cache
+  pig repo rm all --plan           # preview removal of node, pgsql, and infra
+  pig repo rm node pigsty -yu      # delete both module files and refresh the cache
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		result := repo.RmRepos(args, repoRmUpdate)
-		return handleAuxResult(result)
+		if repoRmPlan {
+			plan, failure := repo.PlanRmRepos(args, repoRmUpdate)
+			if failure != nil {
+				return handleAuxResult(failure)
+			}
+			return handlePlanOutput(plan)
+		}
+		if len(args) > 0 && !repoRmYes {
+			const warning = "Deleting named repository files requires confirmation"
+			if config.IsStructuredOutput() {
+				return requireStructuredConfirmation(structuredConfirmSpec{
+					Module: "repo", Command: "rm", Boundary: "repo:definitions", Risk: "medium",
+					Code: output.CodeRepoConfirmationRequired, Message: warning,
+					ExecuteCommand: repo.RmCommand(args, repoRmUpdate, "--yes"),
+					PlanCommand:    repo.RmCommand(args, repoRmUpdate, "--plan"),
+				})
+			}
+			if err := requireTextHighRiskConfirmation(false, "Named module files will be deleted without a backup. Use -y in scripts.", repo.RmCommand(args, repoRmUpdate, "")); err != nil {
+				return handleAuxResult(output.Fail(output.CodeRepoConfirmationRequired, err.Error()))
+			}
+		}
+		return handleAuxResult(repo.RmRepos(args, repoRmUpdate))
 	},
 }
 
@@ -304,6 +329,7 @@ func init() {
 	repoSetCmd.Flags().StringVar(&repoSetRegion, "region", "", "region code")
 	repoSetCmd.Flags().StringVarP(&repoSetAdminIP, "admin-ip", "I", repo.DefaultAdminIP, "IPv4 address for ${admin_ip} in repository URLs")
 	repoSetCmd.Flags().BoolVarP(&repoSetMirror, "mirror", "m", false, "prefer China mirrors")
+	addPlanFlags(repoRmCmd, &repoRmPlan, &repoRmYes)
 	repoRmCmd.Flags().BoolVarP(&repoRmUpdate, "update", "u", false, "run apt update or dnf makecache")
 
 	// boot command flags

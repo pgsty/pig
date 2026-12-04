@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -207,6 +208,34 @@ func TestRepoRmRejectsEmptyAndUnsafeOperands(t *testing.T) {
 	for _, args := range [][]string{nil, {"all"}, {"node, infra"}, {"custom.repo"}} {
 		if err := repoRmCmd.ValidateArgs(args); err != nil {
 			t.Errorf("rejected valid operands %q: %v", args, err)
+		}
+	}
+}
+
+func TestNamedRepoRmConfirmationKeepsUpdateAndOperands(t *testing.T) {
+	saveCmdConfigState(t)
+	yes, plan, update := repoRmYes, repoRmPlan, repoRmUpdate
+	t.Cleanup(func() { repoRmYes, repoRmPlan, repoRmUpdate = yes, plan, update })
+	repoRmYes, repoRmPlan, repoRmUpdate = false, false, true
+	config.OutputFormat, config.OSType = config.OUTPUT_JSON, "test"
+	if !commandAvoidsPersistentConfig(repoRmCmd) {
+		t.Fatal("confirmation must not create a config file")
+	}
+	for _, module := range []string{"all", "-testing", "node, infra"} {
+		var runErr error
+		raw := captureStdout(t, func() { runErr = repoRmCmd.RunE(repoRmCmd, []string{module}) })
+		var result output.Result
+		if err := json.Unmarshal([]byte(raw), &result); err != nil {
+			t.Fatal(err)
+		}
+		if utils.ExitCode(runErr) != 7 || result.Code != output.CodeRepoConfirmationRequired || len(result.NextActions) != 2 {
+			t.Fatalf("confirmation for %q: err=%v result=%+v", module, runErr, result)
+		}
+		for i, flag := range []string{"--yes", "--plan"} {
+			want := "pig repo rm " + flag + " --update -- " + utils.ShellQuoteArg(module)
+			if result.NextActions[i].Command != want {
+				t.Errorf("action %d = %q, want %q", i, result.NextActions[i].Command, want)
+			}
 		}
 	}
 }

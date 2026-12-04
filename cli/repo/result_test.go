@@ -403,14 +403,6 @@ func TestRepoMutationDataText(t *testing.T) {
 		t.Errorf("RemovedRepoItem(fail).Text() = %q", got)
 	}
 
-	rmBackupText := (&RepoRmData{
-		BackupInfo: &BackupInfo{BackupDir: "/etc/yum.repos.d/backup", BackedUpFiles: []string{"a.repo", "b.repo"}},
-	}).Text()
-	for _, want := range []string{"2 files", "/etc/yum.repos.d/backup"} {
-		if !strings.Contains(rmBackupText, want) {
-			t.Errorf("RepoRmData(backup).Text() missing %q: %q", want, rmBackupText)
-		}
-	}
 	rmReposText := (&RepoRmData{
 		RemovedRepos: []*RemovedRepoItem{
 			{Module: "pigsty", FilePath: "pigsty.repo", Success: true},
@@ -418,8 +410,8 @@ func TestRepoMutationDataText(t *testing.T) {
 			{Module: "failed", FilePath: "failed.repo", Success: false},
 		},
 	}).Text()
-	if !strings.Contains(rmReposText, "2 module") {
-		t.Errorf("RepoRmData(removed).Text() missing '2 module': %q", rmReposText)
+	if !strings.Contains(rmReposText, "pigsty.repo") || !strings.Contains(rmReposText, "failed.repo") {
+		t.Errorf("RepoRmData(removed).Text() missing filenames: %q", rmReposText)
 	}
 
 	if okUp := (&RepoUpdateData{Command: "dnf makecache", Success: true}).Text(); !strings.Contains(okUp, "successfully") || !strings.Contains(okUp, "dnf makecache") {
