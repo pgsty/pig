@@ -62,6 +62,21 @@ func TestExporterHostValidation(t *testing.T) {
 	}
 }
 
+func TestExporterPortRange(t *testing.T) {
+	for _, port := range []int{-1, 0, 1, 65535, 65536} {
+		opts := &Options{Port: port}
+		invalid := port < 0 || port > 65535
+		if err := opts.ValidatePort(); (err != nil) != invalid {
+			t.Errorf("port %d: %v", port, err)
+		}
+		if invalid {
+			if _, err := opts.fetchBody("/reload", false); err == nil || !strings.Contains(err.Error(), "--port") {
+				t.Errorf("fetch with port %d: %v", port, err)
+			}
+		}
+	}
+}
+
 func TestFilterMetricsAndHelp(t *testing.T) {
 	body := strings.Join([]string{
 		"# HELP go_gc_duration_seconds ignored",

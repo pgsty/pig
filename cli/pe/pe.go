@@ -31,6 +31,9 @@ type Options struct {
 
 var hostNameChars = regexp.MustCompile(`^[\pL\pM\pN_.-]+$`)
 
+// ErrInvalidPort identifies an invalid exporter port without echoing the input.
+var ErrInvalidPort = errors.New("--port must be between 1 and 65535, or 0 for the default")
+
 // ValidateHost accepts a bare host or IP literal. Report the field without copying its value.
 func (opts *Options) ValidateHost() error {
 	if opts == nil || opts.Host == "" || hostNameChars.MatchString(opts.Host) {
@@ -41,6 +44,14 @@ func (opts *Options) ValidateHost() error {
 		return nil
 	}
 	return errors.New("--host must be a hostname or IP address")
+}
+
+// ValidatePort accepts zero for the default exporter port.
+func (opts *Options) ValidatePort() error {
+	if opts != nil && (opts.Port < 0 || opts.Port > 65535) {
+		return ErrInvalidPort
+	}
+	return nil
 }
 
 func unbracketHost(host string) string {
@@ -141,6 +152,9 @@ func FilterMetricHelp(body string) []string {
 
 func (opts *Options) fetchBody(path string, hint bool) ([]byte, error) {
 	if err := opts.ValidateHost(); err != nil {
+		return nil, err
+	}
+	if err := opts.ValidatePort(); err != nil {
 		return nil, err
 	}
 	endpoint := opts.URL(path)
