@@ -7,7 +7,33 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"pig/internal/config"
 )
+
+func TestRPMPostSetupRunsOnlyUserSetup(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("PIG_NO_SUDO", "")
+	calls := filepath.Join(bin, "calls")
+	t.Setenv("PIG_TEST_CALLS", calls)
+	previousUser := config.CurrentUser
+	t.Cleanup(func() { config.CurrentUser = previousUser })
+	config.CurrentUser = "builder"
+	for _, name := range []string{"rpmdev-setuptree", "sudo", "chown"} {
+		script := "#!/bin/sh\necho " + name + " >> \"$PIG_TEST_CALLS\"\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := postSetup(&specConfig{Type: "rpm"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(calls)
+	if err != nil || string(got) != "rpmdev-setuptree\n" {
+		t.Fatalf("RPM setup calls = %q, %v", got, err)
+	}
+}
 
 func TestExtractToDirUsesRootedGoExtractor(t *testing.T) {
 	t.Setenv("PATH", "")

@@ -391,24 +391,11 @@ func extractToDir(tarballPath, targetDir string) error {
 
 // postSetup performs OS-specific post-installation setup
 func postSetup(spec *specConfig) error {
-	targetDir := filepath.Join(config.HomeDir, spec.TargetDir)
-
 	switch spec.Type {
 	case "rpm":
 		// Setup RPM build tree structure (may create additional macros/config)
 		if err := utils.Command([]string{"rpmdev-setuptree"}); err != nil {
 			logrus.Debugf("rpmdev-setuptree failed (non-critical): %v", err)
-		}
-
-		// Fix ownership to current user
-		if config.CurrentUser != "" && config.CurrentUser != "root" {
-			logrus.Debugf("fixing ownership of %s to %s", targetDir, config.CurrentUser)
-			chownCmd := []string{"chown", "-R",
-				fmt.Sprintf("%s:%s", config.CurrentUser, config.CurrentUser),
-				targetDir}
-			if err := utils.SudoCommand(chownCmd); err != nil {
-				logrus.Warnf("Failed to fix ownership: %v", err)
-			}
 		}
 
 	case "deb":

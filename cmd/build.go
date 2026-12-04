@@ -294,7 +294,7 @@ var buildPgrxCmd = &cobra.Command{
 var buildSpecCmd = &cobra.Command{
 	Use:         "spec",
 	Short:       "Initialize building spec repo",
-	Annotations: ancsAnn("pig build spec", "action", "volatile", "safe", true, "low", "none", "root", 60000),
+	Annotations: ancsAnn("pig build spec", "action", "volatile", "safe", true, "low", "none", "current", 60000),
 	Long:        "Download and sync build spec repository via tarball and incremental rsync",
 	Aliases:     []string{"s"},
 	Args:        cobra.NoArgs,

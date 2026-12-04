@@ -460,6 +460,7 @@ func TestAnnotationsSpecificCommands(t *testing.T) {
 		{"pig ext add", "action", "low", "none", "root", "true"},
 		{"pig ext rm", "action", "medium", "recommended", "root", "false"},
 		{"pig repo add", "action", "low", "none", "root", "true"},
+		{"pig build spec", "action", "low", "none", "current", "true"},
 	}
 
 	for _, tt := range tests {
