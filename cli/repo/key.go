@@ -75,6 +75,13 @@ func (key signingKey) path(distro string) string {
 
 func (m *Manager) bindSigningKeys(r *Repository, keys []signingKey) error {
 	if r.Key == "" {
+		if r.Distro == config.DistroDEB && r.Meta["signed-by"] != "" {
+			refs, err := parseAPTSignedByRefs(r.Meta["signed-by"])
+			if err != nil {
+				return fmt.Errorf("repository %q: %w", r.Name, err)
+			}
+			r.Meta["signed-by"] = strings.Join(refs, ",")
+		}
 		return nil
 	}
 	if r.Meta["gpgkey"] != "" || r.Meta["signed-by"] != "" {
@@ -147,6 +154,18 @@ var catalogKeyDefaults = sync.OnceValues(func() (map[catalogSource]*Repository, 
 	bySource[catalogSource{"pigsty-local", legacyLocalURL}] = &Repository{
 		BaseURL: map[string]string{"default": legacyLocalURL},
 		Meta:    map[string]string{"gpgcheck": "0"},
+	}
+	// Cached v1.11.0 catalogs may also retain retired or pre-transition PGDG
+	// definitions; bind them to their canonical PGDG publisher keys.
+	for _, legacy := range []struct {
+		name, url, key string
+	}{
+		{"pgdg14", "https://download.postgresql.org/pub/repos/yum/14/redhat/rhel-$releasever-$basearch", "pgdg-rpm"},
+		{"pgdg14-nonfree", "https://download.postgresql.org/pub/repos/yum/non-free/14/redhat/rhel-$releasever-$basearch", "pgdg-rpm"},
+		{"pgdg19-beta", "https://download.postgresql.org/pub/repos/yum/testing/19/redhat/rhel-$releasever-$basearch", "pgdg-rpm"},
+		{"pgdg-beta", "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 19", "pgdg-apt"},
+	} {
+		bySource[catalogSource{legacy.name, legacy.url}] = &Repository{Key: legacy.key}
 	}
 	return bySource, nil
 })
@@ -324,19 +343,53 @@ func (r *Repository) prepareNativeKeys() error {
 		return fmt.Errorf("use signed-by on APT repositories")
 	}
 	if refs := r.Meta["signed-by"]; refs != "" {
-		for _, path := range strings.Split(refs, ",") {
-			if err := r.prepareLegacyPigstyKey(path); err != nil {
+		for _, ref := range strings.Split(refs, ",") {
+			if aptFingerprintPattern.MatchString(ref) {
+				continue
+			}
+			if err := r.prepareLegacyPigstyKey(ref); err != nil {
 				return err
 			}
-			if err := checkKeyFile(path); err != nil {
+			if err := checkKeyFile(ref); err != nil {
 				return err
 			}
-			if err := checkAPTKeyAccess(path); err != nil {
+			if err := checkAPTKeyAccess(ref); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func parseAPTSignedByRefs(raw string) ([]string, error) {
+	if strings.Contains(raw, "-----BEGIN PGP PUBLIC KEY BLOCK-----") {
+		return nil, fmt.Errorf("inline PGP key blocks require Deb822 .sources format; use an absolute signing key file")
+	}
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+		trimmed = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	}
+	if trimmed == "" {
+		return nil, fmt.Errorf("signing key must name an absolute file or 40-hex OpenPGP fingerprint")
+	}
+	var refs []string
+	for _, part := range strings.Split(trimmed, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("signing key must name an absolute file or 40-hex OpenPGP fingerprint")
+		}
+		for _, token := range strings.Fields(part) {
+			switch {
+			case aptFingerprintPattern.MatchString(token):
+				refs = append(refs, strings.ToUpper(token))
+			case filepath.IsAbs(token):
+				refs = append(refs, token)
+			default:
+				return nil, fmt.Errorf("signing key must name an absolute file or 40-hex OpenPGP fingerprint")
+			}
+		}
+	}
+	return refs, nil
 }
 
 // Let DNF/Yum import keys into the appropriate package or metadata keyring.

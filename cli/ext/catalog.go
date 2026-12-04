@@ -308,7 +308,6 @@ var commonAliases = map[string]string{
 	"kubernetes":          "kubeadm kubelet kubectl",
 	"infra":               "alertmanager ansible blackbox-exporter certbot dnsmasq etcd grafana grafana-plugins grafana-victorialogs-ds grafana-victoriametrics-ds kes mcli nginx nginx-exporter node-exporter openbao pev2 pg-exporter python3-certbot-nginx python3-requests redis restic victoria-logs victoria-metrics victoria-traces vlogscli vmutils",
 	"infra-extra":         "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter",
-	"clickhouse":          "clickhouse-server clickhouse-client clickhouse-common-static",
 	"victoria":            "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
 	"vmetrics":            "victoria-metrics victoria-metrics-cluster vmutils",
 	"vlogs":               "victoria-logs vlogscli vlagent",

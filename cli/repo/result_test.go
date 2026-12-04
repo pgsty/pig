@@ -70,6 +70,12 @@ func TestListReposAndGetRepoInfo(t *testing.T) {
 	if allRes == nil || !allRes.Success || allRes.Data.(*RepoListData).RepoCount <= listData.RepoCount {
 		t.Fatalf("ListRepos(true) did not include unavailable repos: %+v", allRes)
 	}
+	allData := allRes.Data.(*RepoListData)
+	// Structured repo list all returns unfiltered cross-platform repos while keeping
+	// modules scoped to the current host's OS and architecture.
+	if len(allData.Modules["pgdg"]) != len(listData.Modules["pgdg"]) {
+		t.Fatalf("ListRepos(true) modules[pgdg] = %v, want host-scoped %v", allData.Modules["pgdg"], listData.Modules["pgdg"])
+	}
 
 	// On EL9, beta resolves to pgdg20-beta.
 	betaInfo := GetRepoInfo([]string{"beta"})
@@ -97,8 +103,13 @@ func TestListReposAndGetRepoInfo(t *testing.T) {
 		t.Fatalf("macOS ListRepos(false) failed: %+v", macRes)
 	}
 	macData := macRes.Data.(*RepoListData)
-	if macData.RepoCount != 0 || len(macData.Modules["pgdg"]) == 0 || len(macData.Modules["all"]) <= 2 {
-		t.Fatalf("unexpected macOS ListRepos(false): count=%d modules=%v", macData.RepoCount, macData.Modules)
+	if macData.RepoCount != 0 || macData.Repos == nil || len(macData.Modules["pgdg"]) == 0 || len(macData.Modules["all"]) <= 2 {
+		t.Fatalf("unexpected macOS ListRepos(false): count=%d repos=%#v modules=%v", macData.RepoCount, macData.Repos, macData.Modules)
+	}
+	for _, name := range macData.Modules["pgdg"] {
+		if name == "pigsty-pgsql" {
+			t.Fatalf("macOS modules[pgdg] unexpectedly included pigsty-pgsql: %v", macData.Modules["pgdg"])
+		}
 	}
 	macInfo := GetRepoInfo([]string{"pgdg"})
 	if macInfo == nil || !macInfo.Success || len(macInfo.Data.(*RepoInfoData).Repos) == 0 {

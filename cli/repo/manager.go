@@ -140,8 +140,11 @@ func (m *Manager) LoadData(data []byte) error {
 		m.applyRepositoryDefaults(repo)
 
 		available := repo.Available(m.OsDistroCode, m.OsArch)
-		if available {
+		// Native references also appear in cross-platform catalog previews.
+		if available || repo.Key == "" {
 			repo.signingKeyErr = m.bindSigningKeys(repo, keys)
+		}
+		if available {
 			m.List = append(m.List, repo)
 			if _, exists := m.Map[repo.Name]; exists {
 				m.Map[repo.Name] = nil // Ambiguous on this host. Other modules still work.
@@ -243,7 +246,9 @@ func (m *Manager) addDefaultModules() {
 		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgdg"], m.Module["node"])
 	default:
 		m.Module["pigsty"] = []string{"pigsty-infra", "pigsty-pgsql"}
-		m.Module["pgdg"] = append([]string(nil), m.Module["pgsql"]...)
+		m.Module["pgdg"] = slices.DeleteFunc(append([]string(nil), m.Module["pgsql"]...), func(name string) bool {
+			return name == "pigsty-pgsql"
+		})
 		m.Module["all"] = joinUniqueRepos(m.Module["pigsty"], m.Module["pgsql"], m.Module["node"])
 	}
 	if _, exists := m.Module["beta"]; !exists {

@@ -34,7 +34,6 @@
   {"id": "groonga-deb", "fingerprints": ["C97E4649A2051D0CEA1A73F972A7496B45499429", "2701F317CFCCCB975CADE9C2624CF77434839225"], "url": "https://packages.groonga.org/debian/groonga-archive-keyring.asc"},
   {"id": "groonga-rpm", "fingerprints": ["2701F317CFCCCB975CADE9C2624CF77434839225"], "url": "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x2701F317CFCCCB975CADE9C2624CF77434839225"},
   {"id": "groonga-ppa", "fingerprints": ["8678AF29D1B5ABA1A5A651063359E7CECB64A157"], "url": "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x8678AF29D1B5ABA1A5A651063359E7CECB64A157"},
-  {"id": "clickhouse", "fingerprints": ["3A9EA1193A97B548BE1457D48919F6BD2B48D754"], "url": "https://packages.clickhouse.com/rpm/stable/repodata/repomd.xml.key"},
   {"id": "gitlab-metadata", "group": "gitlab", "fingerprints": ["F6403F6544A38863DAA0B6E03F01618A51312F3F"], "url": "https://packages.gitlab.com/gpgkey/gpg.key"},
   {"id": "gitlab-package", "group": "gitlab", "releases": [8, 9, 10], "fingerprints": ["98BFDB87FCF10076416C1E0BAD997ACC82DD593D"], "url": "https://packages.gitlab.com/gitlab/gitlab-ee/gpgkey/gitlab-gitlab-ee-CB947AD886C8E8FD.pub.gpg"},
   {"id": "debian", "system": "/usr/share/keyrings/debian-archive-keyring.gpg"},

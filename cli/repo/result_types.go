@@ -151,6 +151,7 @@ type RepoRmData struct {
 	OSEnv            *OSEnvironment     `json:"os_env" yaml:"os_env"`
 	RequestedModules []string           `json:"requested_modules" yaml:"requested_modules"`
 	RemovedRepos     []*RemovedRepoItem `json:"removed_repos" yaml:"removed_repos"`
+	Warnings         []string           `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	BackupInfo       *BackupInfo        `json:"backup_info,omitempty" yaml:"backup_info,omitempty"`
 	RollbackInfo     *RollbackInfo      `json:"rollback_info,omitempty" yaml:"rollback_info,omitempty"`
 	UpdateResult     *UpdateCacheResult `json:"update_result,omitempty" yaml:"update_result,omitempty"`
@@ -249,7 +250,7 @@ func (r *Repository) ToDetail() *RepoDetail {
 		return nil
 	}
 	content := ""
-	if r.Key == "" || len(r.signingKeys) != 0 {
+	if r.signingKeyErr == nil && (r.Key == "" || len(r.signingKeys) != 0) {
 		content = r.Content("default")
 	}
 	return &RepoDetail{

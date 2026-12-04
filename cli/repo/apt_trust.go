@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -18,6 +17,10 @@ var aptTrustOptions = []string{"trusted", "signed-by", "allow-insecure", "allow-
 // Deb822 Enabled accepts false keywords and portable spellings of numeric zero.
 var aptDisabled = regexp.MustCompile(`(?i)^(no|false|off|without|disable|[+-]?(0x)?0+)$`)
 var aptEnabled = regexp.MustCompile(`(?i)^(yes|true|on|with|enable|\+?(0[bx])?0*1)$`)
+
+// APT Signed-By accepts absolute keyring paths and 40-hex OpenPGP v4 fingerprints
+// with an optional trailing '!' exact-signer qualifier (sources.list(5)).
+var aptFingerprintPattern = regexp.MustCompile(`^[0-9A-Fa-f]{40}!?$`)
 
 type aptSourceKey struct{ uri, suite string }
 
@@ -131,7 +134,12 @@ func aptTrustPolicy(options map[string]string) map[string]string {
 		}
 		if option == "signed-by" && !strings.Contains(value, "-----BEGIN PGP PUBLIC KEY BLOCK-----") {
 			values := strings.Fields(strings.ReplaceAll(value, ",", " "))
-			slices.Sort(values)
+			for i, v := range values {
+				if aptFingerprintPattern.MatchString(v) {
+					values[i] = strings.ToUpper(v)
+				}
+			}
+			// APT compares the normalized sequence in order across matching releases.
 			value = strings.Join(values, ",")
 		} else if option != "signed-by" {
 			switch {

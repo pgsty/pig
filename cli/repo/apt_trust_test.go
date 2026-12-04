@@ -301,3 +301,111 @@ func TestAPTParserRetainedDeb822AndRootList(t *testing.T) {
 	assertRollbackFixture(t, filepath.Join(root, "sources.list"), mainSource)
 	assertRollbackFixture(t, filepath.Join(m.RepoDir, "custom.sources"), deb822)
 }
+
+func TestAPTSignedByFingerprintsAndSubkeyQualifiers(t *testing.T) {
+	const (
+		pgdgFpr    = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+		grafanaSub = "b53ae77badb630a683046005963fa27710458545!"
+		otherFpr   = "9592A7BC7A682E7333376E09E7935D8DB9BD8B20"
+	)
+
+	m := setupAPTTrustTest(t, "d13")
+	root := filepath.Dir(m.RepoDir)
+	keyring := filepath.Join(t.TempDir(), "review.asc")
+	writeRollbackFixture(t, keyring, "armored public key")
+
+	catalog := `- {name: audit-pgdg, module: audit, releases: [13], arch: [aarch64], baseurl: {default: 'http://apt.postgresql.org/pub/repos/apt/ trixie-pgdg main'}, meta: {signed-by: '` + keyring + `, ` + pgdgFpr + `'}}
+- {name: audit-grafana, module: audit, releases: [13], arch: [aarch64], baseurl: {default: 'https://apt.grafana.com stable main'}, meta: {signed-by: '` + keyring + ` ` + grafanaSub + `'}}
+- {name: fpr-only, module: fpronly, releases: [13], arch: [aarch64], baseurl: {default: 'https://fpr.example.org/deb stable main'}, meta: {signed-by: '` + pgdgFpr + `!'}}`
+	writeRollbackFixture(t, filepath.Join(config.ConfigDir, "repo.yml"), catalog)
+	m = freshAPTManager(t, m)
+
+	info := GetRepoInfo([]string{"audit"})
+	if !info.Success {
+		t.Fatal(info)
+	}
+	previews := info.Data.(*RepoInfoData).Repos
+	if len(previews) != 2 {
+		t.Fatalf("expected both repository previews, got %d", len(previews))
+	}
+
+	// Matching retained Deb822 source with lowercase fingerprint should reconcile cleanly.
+	retainedGrafana := "Types: deb\nURIs: https://apt.grafana.com/\nSuites: stable\nComponents: beta\nSigned-By: " + keyring + "\n " + grafanaSub + "\n"
+	writeRollbackFixture(t, filepath.Join(m.RepoDir, "grafana-extra.sources"), retainedGrafana)
+
+	res := ConfigureRepos([]string{"audit", "fpronly"}, AddOptions{Region: "default"})
+	if !res.Success {
+		t.Fatalf("ConfigureRepos rejected valid APT fingerprints: %+v", res)
+	}
+
+	auditBody, err := os.ReadFile(m.getModulePath("audit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, preview := range previews {
+		if preview.Content == "" || !strings.Contains(string(auditBody), preview.Content+"\n") {
+			t.Errorf("repository %s preview differs from its written definition:\n%s\n%s", preview.Name, preview.Content, auditBody)
+		}
+	}
+	for _, want := range []string{
+		"signed-by=" + keyring + "," + pgdgFpr,
+		"signed-by=" + keyring + "," + strings.ToUpper(grafanaSub),
+	} {
+		if !strings.Contains(string(auditBody), want) {
+			t.Fatalf("generated audit.list missing %q:\n%s", want, auditBody)
+		}
+	}
+	fprBody, err := os.ReadFile(m.getModulePath("fpronly"))
+	if err != nil || !strings.Contains(string(fprBody), "signed-by="+pgdgFpr+"!") {
+		t.Fatalf("generated fpronly.list missing exact fingerprint:\n%s (%v)", fprBody, err)
+	}
+
+	// Conflicting fingerprint in retained source must fail closed without dropping fingerprint scope.
+	conflictPath := filepath.Join(m.RepoDir, "pgdg-conflict.list")
+	writeRollbackFixture(t, conflictPath, "deb [signed-by="+keyring+","+otherFpr+"] http://apt.postgresql.org/pub/repos/apt/ trixie-pgdg 18\n")
+	m = freshAPTManager(t, m)
+	if conflict := ConfigureRepos([]string{"audit"}, AddOptions{Region: "default"}); conflict.Success || !strings.Contains(conflict.Message, conflictPath) {
+		t.Fatalf("expected fingerprint mismatch conflict, got: %+v", conflict)
+	}
+	// APT treats Signed-By as an ordered sequence, even for the same keys.
+	writeRollbackFixture(t, conflictPath, "deb [signed-by="+pgdgFpr+","+keyring+"] http://apt.postgresql.org/pub/repos/apt/ trixie-pgdg 19\n")
+	m = freshAPTManager(t, m)
+	conflict := ConfigureRepos([]string{"audit"}, AddOptions{Region: "default"})
+	if conflict.Success || !strings.Contains(conflict.Message, conflictPath) {
+		t.Fatalf("accepted a reordered Signed-By from a retained source: %+v", conflict)
+	}
+	assertRollbackFixture(t, m.getModulePath("audit"), string(auditBody))
+	if err := os.Remove(conflictPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing keyring file alongside a valid fingerprint must still fail closed.
+	missingKey := filepath.Join(t.TempDir(), "absent.asc")
+	badFileCatalog := `- {name: missing-file, module: badfile, releases: [13], arch: [aarch64], baseurl: {default: 'https://missing.example.org/deb stable main'}, meta: {signed-by: '` + missingKey + `,` + pgdgFpr + `'}}`
+	writeRollbackFixture(t, filepath.Join(config.ConfigDir, "repo.yml"), badFileCatalog)
+	m = freshAPTManager(t, m)
+	if bad := ConfigureRepos([]string{"badfile"}, AddOptions{Region: "default"}); bad.Success {
+		t.Fatalf("expected missing keyring file to fail even with valid fingerprint: %+v", bad)
+	}
+
+	// Malformed fingerprints (short key ID, 0x prefix, relative file, trailing comma) must fail closed.
+	for _, invalid := range []string{
+		"ACCC4CF8",
+		"7FCC7D46ACCC4CF8",
+		"0x" + pgdgFpr,
+		"relative/review.asc",
+		keyring + ",",
+	} {
+		badCatalog := `- {name: bad-ref, module: badref, releases: [13], arch: [aarch64], baseurl: {default: 'https://bad.example.org/deb stable main'}, meta: {signed-by: '` + invalid + `'}}`
+		writeRollbackFixture(t, filepath.Join(config.ConfigDir, "repo.yml"), badCatalog)
+		m = freshAPTManager(t, m)
+		if bad := ConfigureRepos([]string{"badref"}, AddOptions{Region: "default"}); bad.Success {
+			t.Fatalf("accepted invalid signed-by reference %q", invalid)
+		}
+	}
+
+	// Exercise real APT parser when available.
+	if out, err := runAPTParser(t, root); err != nil {
+		t.Fatalf("real APT parser rejected generated fingerprint sources: %v\n%s", err, out)
+	}
+}

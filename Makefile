@@ -70,6 +70,7 @@ gr-local:
 release-guard:
 	@test "$(EXACT_TAG)" = "$(VERSION)" || { echo "release requires HEAD at exact tag $(VERSION), got $(EXACT_TAG)" >&2; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "release requires a clean worktree" >&2; exit 1; }
+	python3 bin/repo-keys.py
 	go mod verify
 	go test ./...
 	go vet ./...
@@ -98,10 +99,6 @@ upload: release-guard
 	bin/upload.sh $(VERSION)
 
 # Catalog downloaded by pig repo reload.
-repo-upload-clickhouse-mirrors:
-	rclone copyto --checksum cli/repo/assets/clickhouse-deb-mirrors.txt cos:/repo-1304744452/ext/data/clickhouse-deb-mirrors.txt
-	rclone copyto --checksum cli/repo/assets/clickhouse-deb-mirrors.txt cf:/repo/ext/data/clickhouse-deb-mirrors.txt
-
 repo-copy:
 	cp -p "$(REPO_CATALOG)" "$(REPO_DIR)/ext/data/repo.yml"
 repo-upload: repo-copy
@@ -153,4 +150,4 @@ dc: docs-check
 
 .PHONY: run build clean rel release release-linux build-linux-amd64 build-linux-arm64 linux-amd64 linux-arm64 \
  gr-install gr-snapshot gr-build gr-local gr-release gr-prod-release gr-check release-new \
- upload repo-copy repo-upload repo-upload-clickhouse-mirrors tag docs-guard docs-serve docs-build docs-check d db dc r b c arm amd 2m 2c 2a 2j
+ upload repo-copy repo-upload tag docs-guard docs-serve docs-build docs-check d db dc r b c arm amd 2m 2c 2a 2j

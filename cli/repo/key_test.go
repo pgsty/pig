@@ -70,6 +70,41 @@ func TestLegacyCatalogKeyBinding(t *testing.T) {
 	}
 }
 
+func TestLegacyV1110CatalogKeyInheritance(t *testing.T) {
+	const legacyEL = `- { name: pigsty-local, module: local, releases: [9], arch: [x86_64, aarch64], baseurl: { default: 'file:///www/pigsty' } }
+- { name: pgdg14, module: pgsql, releases: [9], arch: [x86_64, aarch64], baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/14/redhat/rhel-$releasever-$basearch' }, meta: { module_hotfixes: 1 } }
+- { name: pgdg14-nonfree, module: extra, releases: [9], arch: [x86_64], baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/non-free/14/redhat/rhel-$releasever-$basearch' }, meta: { skip_if_unavailable: 1, module_hotfixes: 1 } }
+- { name: pgdg19-beta, module: beta, releases: [9], arch: [x86_64, aarch64], baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/testing/19/redhat/rhel-$releasever-$basearch' }, meta: { module_hotfixes: 1 } }`
+	mEL := setupAddKeyTest(t, config.DistroEL, "el9", "x86_64")
+	if err := mEL.LoadData([]byte(legacyEL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"pgdg14", "pgdg14-nonfree", "pgdg19-beta"} {
+		r := mEL.Map[name]
+		if r == nil || r.Key != "pgdg-rpm" || r.Meta["gpgkey"] == "" || r.Meta["gpgcheck"] != "1" {
+			t.Fatalf("legacy EL entry %s missing inherited signer: %+v", name, r)
+		}
+	}
+	adminIP := "192.0.2.10"
+	res := ConfigureRepos([]string{"local", "pgsql"}, AddOptions{Region: "default", AdminIP: &adminIP})
+	if !res.Success {
+		t.Fatalf("ConfigureRepos with v1.11.0 EL cache failed: %+v", res)
+	}
+	localBody, err := os.ReadFile(mEL.getModulePath("local"))
+	if err != nil || !strings.Contains(string(localBody), "baseurl=file:///www/pigsty") || !strings.Contains(string(localBody), "gpgcheck=0") {
+		t.Fatalf("fixed file URL not preserved in local.repo: %s, %v", localBody, err)
+	}
+
+	const legacyDEB = `- { name: pgdg-beta, module: beta, releases: [12], arch: [x86_64, aarch64], baseurl: { default: 'http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 19' } }`
+	mDEB := setupAddKeyTest(t, config.DistroDEB, "d12", "aarch64")
+	if err := mDEB.LoadData([]byte(legacyDEB)); err != nil {
+		t.Fatal(err)
+	}
+	if r := mDEB.Map["pgdg-beta"]; r == nil || r.Key != "pgdg-apt" || r.Meta["signed-by"] == "" {
+		t.Fatalf("legacy DEB pgdg-beta missing inherited signer: %+v", r)
+	}
+}
+
 func TestUnknownSigningKeyOnlyBlocksSelectedRepositories(t *testing.T) {
 	m := setupAPTTrustTest(t, "d12")
 	const catalog = `- {name: pigsty-local, module: local, releases: [12], arch: [aarch64], baseurl: {default: 'http://${admin_ip}/pigsty ./'}, meta: {trusted: "yes"}}
@@ -237,34 +272,34 @@ func TestExplicitLegacyPigstyPath(t *testing.T) {
 
 func TestAutomaticMetadataKeyImportScope(t *testing.T) {
 	m := setupAddKeyTest(t, config.DistroEL, "el9", "arm64")
-	if result := ConfigureRepos([]string{"click"}, AddOptions{Region: "default"}); !result.Success {
+	if result := ConfigureRepos([]string{"extra"}, AddOptions{Region: "default"}); !result.Success {
 		t.Fatal(result)
 	}
 	cmds := m.refreshCommands()
-	if len(cmds) != 2 || !slices.Contains(cmds[0], "--disablerepo=*") || !slices.Contains(cmds[0], "--enablerepo=clickhouse") ||
-		!slices.Contains(cmds[0], "--setopt=clickhouse.gpgkey="+m.Map["clickhouse"].Meta["gpgkey"]) ||
+	if len(cmds) != 2 || !slices.Contains(cmds[0], "--disablerepo=*") || !slices.Contains(cmds[0], "--enablerepo=timescaledb") ||
+		!slices.Contains(cmds[0], "--setopt=timescaledb.gpgkey="+m.Map["timescaledb"].Meta["gpgkey"]) ||
 		!slices.Equal(cmds[1], []string{"dnf", "makecache"}) {
 		t.Fatalf("refresh: %v", cmds)
 	}
-	path := m.getModulePath("click")
+	path := m.getModulePath("extra")
 	original, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(m.RepoDir, "custom.repo")
-	writeRollbackFixture(t, other, "[clickhouse]\nbaseurl=https://private.example\n")
+	writeRollbackFixture(t, other, "[timescaledb]\nbaseurl=https://private.example\n")
 	if len(m.refreshCommands()) != 1 {
 		t.Fatal("auto-approved duplicate repository ID")
 	}
 	if err := os.Remove(other); err != nil {
 		t.Fatal(err)
 	}
-	writeRollbackFixture(t, path, strings.Replace(string(original), "enabled=1", "enabled=0", 1))
+	writeRollbackFixture(t, path, strings.ReplaceAll(string(original), "enabled=1", "enabled=0"))
 	if len(m.refreshCommands()) != 1 {
 		t.Fatal("auto-enabled disabled repository")
 	}
 	writeRollbackFixture(t, path, string(original))
-	writeRollbackFixture(t, m.Map["clickhouse"].signingKeys[0].path(config.DistroEL), "unreviewed key")
+	writeRollbackFixture(t, m.Map["timescaledb"].signingKeys[0].path(config.DistroEL), "unreviewed key")
 	if len(m.refreshCommands()) != 1 {
 		t.Fatal("auto-approved modified key bytes")
 	}

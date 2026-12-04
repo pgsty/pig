@@ -227,7 +227,7 @@ util, func, admin, stat, sec, fdw, sim, etl
 Common static alias keys (some utility aliases are OS-specific):
 
 ```text
-agensgraph, ansible, babelfish, clickhouse, cloudberry, docker, ferretdb,
+agensgraph, ansible, babelfish, cloudberry, docker, ferretdb,
 hunspell, infra, infra-extra, ivorysql, java-runtime, kafka-stack,
 kube-runtime, kubernetes, node, node-bootstrap, openhalodb, orioledb,
 patroni, percona-core, percona-main, pgedge, pgsql-common, polardb,
@@ -243,7 +243,7 @@ Command: pig install pg18-gis
 
 Actions:
   [1] Resolve package names: postgresql-18-postgis-3 <- pg18-gis, postgresql-18-pgrouting <- pg18-gis, postgresql-18-pointcloud <- pg18-gis, postgresql-18-h3 <- pg18-gis, postgresql-18-q3c <- pg18-gis, postgresql-18-ogr-fdw <- pg18-gis, postgresql-18-geoip <- pg18-gis, postgresql-18-pg-polyline <- pg18-gis, postgresql-18-pg-geohash <- pg18-gis, postgresql-18-mobilitydb <- pg18-gis, postgresql-18-tzf <- pg18-gis
-  [2] Execute: sudo apt-get install postgresql-18-postgis-3 postgresql-18-pgrouting postgresql-18-pointcloud postgresql-18-h3 postgresql-18-q3c postgresql-18-ogr-fdw postgresql-18-geoip postgresql-18-pg-polyline postgresql-18-pg-geohash postgresql-18-mobilitydb postgresql-18-tzf
+  [2] Execute: sudo apt-get -o Acquire::Retries=3 install postgresql-18-postgis-3 postgresql-18-pgrouting postgresql-18-pointcloud postgresql-18-h3 postgresql-18-q3c postgresql-18-ogr-fdw postgresql-18-geoip postgresql-18-pg-polyline postgresql-18-pg-geohash postgresql-18-mobilitydb postgresql-18-tzf
 
 Affects:
 Type     Name                       Impact   Detail
@@ -287,7 +287,6 @@ Take el for examples:
 "percona-core":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18"
 "percona-main":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18,percona-postgis35_18,percona-postgis35_18-client,percona-postgis35_18-utils,percona-pgvector_18,percona-wal2json18,percona-pg_repack18,percona-pgaudit18,percona-pgaudit18_set_user,percona-pg_stat_monitor18,percona-pg_gather"
 "ferretdb":            "ferretdb2"
-"clickhouse":          "clickhouse-server clickhouse-client clickhouse-common-static"
 "victoria":            "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds"
 "vmetrics":            "victoria-metrics victoria-metrics-cluster vmutils"
 "vlogs":               "victoria-logs vlogscli vlagent"
@@ -530,9 +529,9 @@ You can list all available repo / module (repo collection) with `pig repo list`:
 
 ```bash
 vagrant@meta:~$ pig repo list
-✓ Found 23 repositories
+✓ Found 22 repositories
 os_environment: {code: u24, arch: arm64, type: deb, major: 24}
-repo_upstream:  # Available Repo: 23
+repo_upstream:  # Available Repo: 22
   - { name: pigsty-local   ,description: 'Pigsty Local'       ,module: local    ,releases: [11,12,13,22,24,26] ,arch: [x86_64, aarch64] ,baseurl: 'http://${admin_ip}/pigsty ./' }
   - { name: pigsty-pgsql   ,description: 'Pigsty PgSQL'       ,module: pgsql    ,releases: [11,12,13,22,24,26] ,arch: [x86_64, aarch64] ,baseurl: 'https://repo.pigsty.io/apt/pgsql/${distro_codename} ${distro_codename} main' }
   - { name: pigsty-infra   ,description: 'Pigsty Infra'       ,module: infra    ,releases: [11,12,13,22,24,26] ,arch: [x86_64, aarch64] ,baseurl: 'https://repo.pigsty.io/apt/infra/ generic main' }
@@ -555,11 +554,9 @@ repo_upstream:  # Available Repo: 23
   - { name: kubernetes     ,description: 'Kubernetes'         ,module: kube     ,releases: [11,12,13,22,24,26] ,arch: [x86_64, aarch64] ,baseurl: 'https://pkgs.k8s.io/core:/stable:/v1.36/deb/ /' }
   - { name: gitlab-ee      ,description: 'Gitlab EE'          ,module: gitlab   ,releases: [11,12,13,22,24]    ,arch: [x86_64, aarch64] ,baseurl: 'https://packages.gitlab.com/gitlab/gitlab-ee/${distro_name}/ ${distro_codename} main' }
   - { name: gitlab-ce      ,description: 'Gitlab CE'          ,module: gitlab   ,releases: [11,12,13,22,24]    ,arch: [x86_64, aarch64] ,baseurl: 'https://packages.gitlab.com/gitlab/gitlab-ce/${distro_name}/ ${distro_codename} main' }
-  - { name: clickhouse     ,description: 'ClickHouse'         ,module: click    ,releases: [11,12,13,22,24,26] ,arch: [x86_64, aarch64] ,baseurl: 'https://packages.clickhouse.com/deb/ stable main' }
-repo_modules:   # Available Modules: 21
+repo_modules:   # Available Modules: 20
   - all       : pigsty-infra, pigsty-pgsql, pgdg, base, updates, backports, security
   - beta      : pgdg-beta
-  - click     : clickhouse
   - docker    : docker-ce
   - extra     : timescaledb
   - gitlab    : gitlab-ee, gitlab-ce

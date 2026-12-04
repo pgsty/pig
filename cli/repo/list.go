@@ -21,7 +21,7 @@ func ListRepos(showAll bool) *output.Result {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to get repo manager: %v", err))
 	}
 
-	var repos []*RepoSummary
+	repos := make([]*RepoSummary, 0)
 	if showAll {
 		for _, r := range rm.Data {
 			if r == nil {
