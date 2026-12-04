@@ -918,11 +918,13 @@ func (o *forkCLIOptions) syncCommon(parent *forkCLIOptions) {
 func newPgForkCommand() *cobra.Command {
 	opts := &forkCLIOptions{}
 	cmd := &cobra.Command{
-		Use:          "fork <name>|<command>",
+		Use:          "fork [name|command]",
 		Short:        "Manage local disposable PostgreSQL physical forks",
 		Args:         forkArgs(opts),
 		SilenceUsage: true,
-		Annotations:  ancsAnn("pig postgres fork", "action", "volatile", "unsafe", false, "critical", "required", "dbsu", 600000),
+		Annotations: mergeAnn(ancsAnn("pig postgres fork", "action", "volatile", "unsafe", false, "critical", "required", "dbsu", 600000), map[string]string{
+			"args.name|command.required_unless": "--list", "args.name|command.desc": "Fork name or subcommand. Omit with --list.",
+		}),
 		Long: `Manage local disposable PostgreSQL physical forks.
 
 Use "pig pg fork init <name>" to create a managed fork under /pg/data-<name>.
@@ -943,7 +945,7 @@ The shorthand "pig pg fork <name>" is kept as an alias for init. An explicit
 			return runFork(cmd, buildInstanceOptions(opts, args[0]))
 		},
 	}
-	setPgForkUseLine(cmd, "pig pg fork <name>|<command>")
+	setPgForkUseLine(cmd, "pig pg fork [name|command] (omit with --list)")
 	addForkCommonFlags(cmd, opts)
 	addPgForkFlags(cmd, opts)
 	cmd.AddCommand(newPgForkInitCommand(opts))
@@ -1014,11 +1016,13 @@ func newPgForkListCommand() *cobra.Command {
 func newPgForkStartCommand(parentOpts *forkCLIOptions) *cobra.Command {
 	opts := &forkCLIOptions{}
 	cmd := &cobra.Command{
-		Use:          "start <name>",
+		Use:          "start [name]",
 		Short:        "Start a PostgreSQL fork",
 		Args:         forkTargetArgs(opts),
 		SilenceUsage: true,
-		Annotations:  ancsAnn("pig postgres fork start", "action", "volatile", "unsafe", true, "medium", "none", "dbsu", 10000),
+		Annotations: mergeAnn(ancsAnn("pig postgres fork start", "action", "volatile", "unsafe", true, "medium", "none", "dbsu", 10000), map[string]string{
+			"args.name.required_unless": "--dst-data", "args.name.desc": "Managed fork name. Omit with --dst-data.",
+		}),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.syncCommon(parentOpts)
 			if len(args) > 0 {
@@ -1042,11 +1046,13 @@ func newPgForkStartCommand(parentOpts *forkCLIOptions) *cobra.Command {
 func newPgForkStopCommand(parentOpts *forkCLIOptions) *cobra.Command {
 	opts := &forkCLIOptions{}
 	cmd := &cobra.Command{
-		Use:          "stop <name>",
+		Use:          "stop [name]",
 		Short:        "Stop a PostgreSQL fork",
 		Args:         forkTargetArgs(opts),
 		SilenceUsage: true,
-		Annotations:  ancsAnn("pig postgres fork stop", "action", "volatile", "unsafe", true, "high", "recommended", "dbsu", 10000),
+		Annotations: mergeAnn(ancsAnn("pig postgres fork stop", "action", "volatile", "unsafe", true, "high", "recommended", "dbsu", 10000), map[string]string{
+			"args.name.required_unless": "--dst-data", "args.name.desc": "Managed fork name. Omit with --dst-data.",
+		}),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.syncCommon(parentOpts)
 			if len(args) > 0 {
@@ -1070,12 +1076,14 @@ func newPgForkStopCommand(parentOpts *forkCLIOptions) *cobra.Command {
 func newPgForkRemoveCommand(parentOpts *forkCLIOptions) *cobra.Command {
 	opts := &forkCLIOptions{}
 	cmd := &cobra.Command{
-		Use:          "rm <name>",
+		Use:          "rm [name]",
 		Aliases:      []string{"remove", "delete"},
 		Short:        "Remove a PostgreSQL fork",
 		Args:         forkTargetArgs(opts),
 		SilenceUsage: true,
-		Annotations:  ancsAnn("pig postgres fork rm", "action", "volatile", "unsafe", false, "critical", "required", "dbsu", 30000),
+		Annotations: mergeAnn(ancsAnn("pig postgres fork rm", "action", "volatile", "unsafe", false, "critical", "required", "dbsu", 30000), map[string]string{
+			"args.name.required_unless": "--dst-data", "args.name.desc": "Managed fork name. Omit with --dst-data.",
+		}),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.syncCommon(parentOpts)
 			if len(args) > 0 {

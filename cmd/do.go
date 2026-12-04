@@ -106,11 +106,13 @@ var doPgsqlRmCmd = &cobra.Command{
 }
 
 var doPgsqlUserCmd = &cobra.Command{
-	Use:         "pgsql-user <cls> <username>",
-	Short:       "create/update pgsql user",
-	Annotations: ancsAnn("pig do pgsql-user", "action", "volatile", "unsafe", false, "low", "recommended", "root", 60000),
-	Aliases:     []string{"pg-user", "pu"},
-	Long:        `pig do pgsql-user <cls> <username>`,
+	Use:   "pgsql-user <cls> <username> [ansible-args...]",
+	Short: "create/update pgsql user",
+	Annotations: mergeAnn(ancsAnn("pig do pgsql-user", "action", "volatile", "unsafe", false, "low", "recommended", "root", 60000), map[string]string{
+		"args.ansible-args.desc": "Additional ansible-playbook arguments. Use -- before native flags.",
+	}),
+	Aliases: []string{"pg-user", "pu"},
+	Long:    "Apply the Inventory declaration and pass trailing arguments to ansible-playbook. Put native flags after --.",
 	Example: `
   pig do pgsql-user pg-meta dbuser_meta
   pig do pg-user    pg-meta dbuser_view
@@ -120,11 +122,13 @@ var doPgsqlUserCmd = &cobra.Command{
 }
 
 var doPgsqlDbCmd = &cobra.Command{
-	Use:         "pgsql-db <cls> <dbname>",
-	Short:       "create/update pgsql database",
-	Annotations: ancsAnn("pig do pgsql-db", "action", "volatile", "unsafe", false, "low", "recommended", "root", 60000),
-	Aliases:     []string{"pg-db", "pd"},
-	Long:        `pig do pgsql-db <cls> <dbname>`,
+	Use:   "pgsql-db <cls> <dbname> [ansible-args...]",
+	Short: "create/update pgsql database",
+	Annotations: mergeAnn(ancsAnn("pig do pgsql-db", "action", "volatile", "unsafe", false, "low", "recommended", "root", 60000), map[string]string{
+		"args.ansible-args.desc": "Additional ansible-playbook arguments. Use -- before native flags.",
+	}),
+	Aliases: []string{"pg-db", "pd"},
+	Long:    "Apply the Inventory declaration and pass trailing arguments to ansible-playbook. Put native flags after --.",
 	Example: `
   pig do pgsql-db pg-meta meta
   pig do pg-db    pg-test test`,

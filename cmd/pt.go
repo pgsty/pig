@@ -31,7 +31,7 @@ var (
 // patroniCmd is deliberately a runnable parent. Once pflag encounters the
 // first non-option token, every remaining token belongs to patronictl.
 var patroniCmd = &cobra.Command{
-	Use:         "patroni [options] <command> [arguments...]",
+	Use:         "patroni [command] [arguments...]",
 	Aliases:     []string{"pt"},
 	Short:       "Run patronictl with Pigsty service and config helpers",
 	GroupID:     "pigsty",

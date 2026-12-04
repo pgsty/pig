@@ -21,7 +21,7 @@ import (
 var pitrOpts *pitr.Options
 
 var pitrCmd = &cobra.Command{
-	Use:     "pitr",
+	Use:     "pitr [-- pgbackrest-options...]",
 	Short:   "Point-in-time recovery using pgBackRest",
 	GroupID: "pigsty",
 	Long: `Perform PITR with pgBackRest restore and conservative PostgreSQL stop/start handling.

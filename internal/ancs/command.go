@@ -31,11 +31,13 @@ type CommandSchema struct {
 
 // Argument represents a positional command argument parsed from cmd.Use.
 type Argument struct {
-	Name     string `json:"name" yaml:"name"`                     // Argument name
-	Required bool   `json:"required" yaml:"required"`             // true if <arg>, false if [arg]
-	Variadic bool   `json:"variadic" yaml:"variadic"`             // true if arg... (accepts multiple values)
-	Desc     string `json:"desc,omitempty" yaml:"desc,omitempty"` // Description (from Annotations)
-	Type     string `json:"type,omitempty" yaml:"type,omitempty"` // Type hint (from Annotations)
+	Name           string `json:"name" yaml:"name"`                                           // Argument name
+	Required       bool   `json:"required" yaml:"required"`                                   // true if <arg>, false if [arg]
+	Variadic       bool   `json:"variadic" yaml:"variadic"`                                   // true if arg... (accepts multiple values)
+	Desc           string `json:"desc,omitempty" yaml:"desc,omitempty"`                       // Description (from Annotations)
+	Type           string `json:"type,omitempty" yaml:"type,omitempty"`                       // Type hint (from Annotations)
+	AfterDash      bool   `json:"after_dash,omitempty" yaml:"after_dash,omitempty"`           // Native arguments require --
+	RequiredUnless string `json:"required_unless,omitempty" yaml:"required_unless,omitempty"` // Alternative CLI flag
 }
 
 // Flag represents a command flag with its metadata.
@@ -87,6 +89,7 @@ func FromCommand(cmd *cobra.Command) *CommandSchema {
 	// Enrich arguments with desc and type from Annotations
 	if cmd.Annotations != nil {
 		for i := range cs.Args {
+			cs.Args[i].RequiredUnless = cmd.Annotations["args."+cs.Args[i].Name+".required_unless"]
 			if desc, ok := cmd.Annotations["args."+cs.Args[i].Name+".desc"]; ok {
 				cs.Args[i].Desc = desc
 			}
@@ -113,13 +116,14 @@ func FromCommand(cmd *cobra.Command) *CommandSchema {
 
 // parseArgsFromUse extracts arguments from a Cobra Use string.
 // Patterns:
-//   - <arg>    → required, not variadic
-//   - <arg...> → required, variadic
-//   - [arg]    → optional, not variadic
-//   - [arg...] → optional, variadic
+//   - <arg>             → required, not variadic
+//   - <arg...> / <arg>... → required, variadic
+//   - [arg]             → optional, not variadic
+//   - [arg...] / [arg]... → optional, variadic
+//   - <a>|<b>           → single alternation argument (a|b)
 //
 // Arguments are returned in their original order as they appear in the Use string.
-var useArgPattern = regexp.MustCompile(`<([^>]+)>|\[([^\]]+)\]`)
+var useArgPattern = regexp.MustCompile(`<([^>]+)>(\.\.\.)?|\[([^\]]+)\](\.\.\.)?`)
 
 func parseArgsFromUse(use string) []Argument {
 	var args []Argument
@@ -130,45 +134,38 @@ func parseArgsFromUse(use string) []Argument {
 		return args
 	}
 
-	argPart := strings.Join(parts[1:], " ")
+	argPart := strings.ReplaceAll(strings.Join(parts[1:], " "), ">|<", "|")
 
 	// Find all arguments in order
 	for _, match := range useArgPattern.FindAllStringSubmatch(argPart, -1) {
-		var name string
-		var required bool
+		name, trailingDots := match[1], match[2]
+		required := name != ""
 
-		if match[1] != "" {
-			// Required argument: <arg>
-			name = match[1]
-			required = true
-		} else if match[2] != "" {
-			// Optional argument: [arg]
-			name = match[2]
-			required = false
-		} else {
-			continue
+		if !required {
+			name, trailingDots = match[3], match[4]
 		}
-
-		variadic := strings.HasSuffix(name, "...")
-		if variadic {
-			name = strings.TrimSuffix(name, "...")
-		}
+		name, afterDash := strings.CutPrefix(name, "-- ")
+		variadic := trailingDots == "..." || strings.HasSuffix(name, "...")
+		name = strings.TrimSuffix(name, "...")
 
 		args = append(args, Argument{
-			Name:     name,
-			Required: required,
-			Variadic: variadic,
+			Name:      name,
+			Required:  required,
+			Variadic:  variadic,
+			AfterDash: afterDash,
 		})
 	}
 
 	return args
 }
 
-// inferArgsFromValidator provides a minimal placeholder when a command defines
-// argument validation but does not include args in the Use string.
-// This avoids returning an empty args list in structured output.
+// inferArgsFromValidator provides a minimal placeholder only when a pure
+// built-in Cobra positional-count validator rejects zero arguments and the
+// command omitted placeholders from its Use string. Zero-arg validators,
+// cobra.MatchAll flag guards, cobra.ArbitraryArgs, and custom validators must
+// not be turned into required positional arguments when Use declares none.
 func inferArgsFromValidator(cmd *cobra.Command) []Argument {
-	if cmd == nil || cmd.Args == nil || isNoArgsValidator(cmd.Args) {
+	if !isBuiltinRequiredArgsValidator(cmd) {
 		return nil
 	}
 	return []Argument{
@@ -180,21 +177,22 @@ func inferArgsFromValidator(cmd *cobra.Command) []Argument {
 	}
 }
 
-func isNoArgsValidator(fn cobra.PositionalArgs) bool {
-	if fn == nil {
-		return true
-	}
-	fnPtr := reflect.ValueOf(fn).Pointer()
-	noArgsPtr := reflect.ValueOf(cobra.NoArgs).Pointer()
-	if fnPtr == noArgsPtr {
-		return true
-	}
-	fnName := runtime.FuncForPC(fnPtr)
-	noArgsName := runtime.FuncForPC(noArgsPtr)
-	if fnName == nil || noArgsName == nil {
+func isBuiltinRequiredArgsValidator(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.Args == nil {
 		return false
 	}
-	return fnName.Name() == noArgsName.Name()
+	fnPtr := reflect.ValueOf(cmd.Args).Pointer()
+	fnInfo := runtime.FuncForPC(fnPtr)
+	if fnInfo == nil {
+		return false
+	}
+	name := fnInfo.Name()
+	for _, count := range []string{"ExactArgs", "MinimumNArgs", "RangeArgs"} {
+		if strings.HasPrefix(name, "github.com/spf13/cobra."+count+".") {
+			return cmd.Args(cmd, nil) != nil
+		}
+	}
+	return false
 }
 
 // extractFlags extracts flags from a Cobra command.

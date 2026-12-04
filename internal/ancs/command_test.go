@@ -1,6 +1,7 @@
 package ancs
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -146,6 +147,23 @@ func TestFromCommand_ArgsFallbackWhenUseMissing(t *testing.T) {
 	if cs.Args[0].Name != "args" || !cs.Args[0].Required || !cs.Args[0].Variadic {
 		t.Errorf("unexpected inferred arg: %+v", cs.Args[0])
 	}
+
+	for _, zeroArgCmd := range []*cobra.Command{
+		{Use: "exact0", Args: cobra.ExactArgs(0)},
+		{Use: "matchall0", Args: cobra.MatchAll(cobra.ExactArgs(0), func(*cobra.Command, []string) error { return nil })},
+		{Use: "arbitrary", Args: cobra.ArbitraryArgs},
+		{Use: "custom0", Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 0 {
+				return fmt.Errorf("no args")
+			}
+			return nil
+		}},
+	} {
+		got := FromCommand(zeroArgCmd)
+		if len(got.Args) != 0 {
+			t.Errorf("%s: expected 0 inferred args, got %+v", zeroArgCmd.Use, got.Args)
+		}
+	}
 }
 
 // =============================================================================
@@ -158,6 +176,8 @@ func TestParseArgsFromUse(t *testing.T) {
 		expected []Argument
 	}{
 		{"add <name...>", []Argument{{Name: "name", Required: true, Variadic: true}}},
+		{"set <key=value>...", []Argument{{Name: "key=value", Required: true, Variadic: true}}},
+		{"fork <name>|<command>", []Argument{{Name: "name|command", Required: true, Variadic: false}}},
 		{"info <name>", []Argument{{Name: "name", Required: true, Variadic: false}}},
 		{"list [query]", []Argument{{Name: "query", Required: false, Variadic: false}}},
 		{"status", []Argument{}},

@@ -320,7 +320,7 @@ var (
 )
 
 var pbRestoreCmd = &cobra.Command{
-	Use:         "restore",
+	Use:         "restore [-- pgbackrest-options...]",
 	Aliases:     []string{"r"}, // B01: "rt" (=restart elsewhere) and "pitr" (=the orchestrator) removed
 	Short:       "Restore from backup (low-level primitive)",
 	Annotations: ancsAnn("pig pgbackrest restore", "action", "volatile", "unsafe", false, "critical", "required", "dbsu", 600000),
