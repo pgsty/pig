@@ -146,9 +146,9 @@ func aptTrustPolicy(options map[string]string) map[string]string {
 	return policy
 }
 
-func (m *Manager) readAPTSources() ([]aptSource, error) {
-	paths := []string{filepath.Join(filepath.Dir(m.RepoDir), "sources.list")}
-	entries, err := os.ReadDir(m.RepoDir)
+func aptSourceCandidates(dir string) ([]string, error) {
+	paths := []string{filepath.Join(filepath.Dir(dir), "sources.list")}
+	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read APT sources directory: %w", err)
 	}
@@ -158,8 +158,16 @@ func (m *Manager) readAPTSources() ([]aptSource, error) {
 			continue
 		}
 		if strings.HasSuffix(name, ".list") || strings.HasSuffix(name, ".sources") {
-			paths = append(paths, filepath.Join(m.RepoDir, name))
+			paths = append(paths, filepath.Join(dir, name))
 		}
+	}
+	return paths, nil
+}
+
+func (m *Manager) readAPTSources() ([]aptSource, error) {
+	paths, err := aptSourceCandidates(m.RepoDir)
+	if err != nil {
+		return nil, err
 	}
 	var sources []aptSource
 	for _, path := range paths {

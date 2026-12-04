@@ -6,6 +6,7 @@ package repo
 import (
 	"bufio"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"pig/internal/config"
@@ -160,19 +161,12 @@ func GetRepoStatus() *output.Result {
 		return output.Fail(output.CodeRepoUnsupportedOS, fmt.Sprintf("unsupported platform: %s %s", config.OSVendor, config.OSVersionFull))
 	}
 
-	var repoDir string
-	var repoPattern string
-
-	switch osType {
-	case config.DistroEL:
-		repoDir = "/etc/yum.repos.d"
-		repoPattern = "/etc/yum.repos.d/*.repo"
-	case config.DistroDEB:
+	repoDir := "/etc/yum.repos.d"
+	if osType == config.DistroDEB {
 		repoDir = "/etc/apt/sources.list.d"
-		repoPattern = "/etc/apt/sources.list.d/*.list"
 	}
 
-	repoFiles, err := listRepoFiles(repoPattern)
+	repoFiles, err := listRepoFiles(osType, repoDir)
 	if err != nil {
 		return output.Fail(output.CodeRepoManagerError, fmt.Sprintf("failed to list repo files: %v", err))
 	}
@@ -190,8 +184,28 @@ func GetRepoStatus() *output.Result {
 	return output.OK(message, data)
 }
 
-func listRepoFiles(pattern string) ([]string, error) {
-	return filepath.Glob(pattern)
+func listRepoFiles(osType, repoDir string) ([]string, error) {
+	if osType == config.DistroEL {
+		return filepath.Glob(filepath.Join(repoDir, "*.repo"))
+	}
+	paths, err := aptSourceCandidates(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() {
+			files = append(files, path)
+		}
+	}
+	return files, nil
 }
 
 func getActiveRepos(osType string) ([]string, error) {
