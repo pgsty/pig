@@ -158,6 +158,9 @@ func TestInitResultRechecksBeforeOverwrite(t *testing.T) {
 	bin := t.TempDir()
 	for _, name := range []string{"rm", "mkdir", "initdb"} {
 		script := "#!/bin/sh\nif [ \"$1\" = --show ]; then exit \"$PIG_TEST_INIT_SHOW_EXIT\"; fi\nprintf '%s\\n' \"${0##*/}\" >> \"$PIG_TEST_INIT_COMMANDS\"\n"
+		if name == "initdb" {
+			script += "exit \"${PIG_TEST_INIT_EXIT:-0}\"\n"
+		}
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -233,6 +236,32 @@ func TestInitResultRechecksBeforeOverwrite(t *testing.T) {
 			t.Fatalf("attempted to replace data after preflight failed: %v", err)
 		}
 	})
+	t.Run("settings and external WAL checked before removal", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "commands")
+		t.Setenv("PIG_TEST_INIT_COMMANDS", marker)
+		stubCtlResultChecks(t, true, true, false, 0)
+		for _, args := range [][]string{{"-c", "invalid=private"}, {"--set=invalid=private"}, {"-Xrelative"}, {"--waldir="}, {"--waldir", bin}, {"--pwfile", filepath.Join(bin, "missing")}} {
+			result := InitResult(&Config{PgData: t.TempDir(), DbSU: dbsu}, &InitOptions{Force: true, Yes: true, ExtraArgs: args})
+			if result.Success || !strings.Contains(result.Message, "preserved") || strings.Contains(result.Detail, "private") {
+				t.Fatalf("unexpected preflight result: %+v", result)
+			}
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("preflight attempted removal: %v", err)
+		}
+	})
+	t.Run("reports completed removal on native failure", func(t *testing.T) {
+		t.Setenv("PIG_TEST_INIT_COMMANDS", filepath.Join(t.TempDir(), "commands"))
+		t.Setenv("PIG_TEST_INIT_EXIT", "41")
+		stubCtlResultChecks(t, true, true, false, 0)
+		cfg, opts := &Config{PgData: t.TempDir(), DbSU: dbsu}, &InitOptions{Force: true, Yes: true, ExtraArgs: []string{"-U", "dbadmin"}}
+		if result := InitResult(cfg, opts); result.Success || !result.Data.(*PgInitResultData).Force || !strings.Contains(result.Detail, "previous data directory was removed") {
+			t.Fatalf("structured result: %+v", result)
+		}
+		if err := InitDB(cfg, opts); err == nil || !strings.Contains(err.Error(), "previous data directory was removed") {
+			t.Fatalf("text error: %v", err)
+		}
+	})
 	t.Run("text mode restarted", func(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "commands")
 		t.Setenv("PIG_TEST_INIT_COMMANDS", marker)
@@ -270,6 +299,27 @@ func TestStopResultAlreadyStoppedReturnsOK(t *testing.T) {
 	data, ok := result.Data.(*PgStopResultData)
 	if result == nil || !result.Success || !ok || !data.Already || data.StoppedPID != 0 || data.Mode != "fast" {
 		t.Fatalf("StopResult on stopped server = %+v (data=%+v), want idempotent already:true mode=fast", result, data)
+	}
+}
+
+func TestExternalWALDirPreflight(t *testing.T) {
+	dbsu := withCurrentUserAsDBSU(t)
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "wal")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExternalWALDir(dbsu, link); err != nil {
+		t.Fatalf("empty WAL directory through symlink: %v", err)
+	}
+	if err := checkExternalWALDir(dbsu, filepath.Join(target, "new", "wal")); err != nil {
+		t.Fatalf("creatable directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "segment"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExternalWALDir(dbsu, link); err == nil {
+		t.Fatal("accepted symlink to a populated WAL directory")
 	}
 }
 

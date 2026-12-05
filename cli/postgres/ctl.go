@@ -774,12 +774,15 @@ func prepareInitDB(cfg *Config, opts *InitOptions) (*initDBOperation, *output.Re
 		// Native --show checks the selected installation and arguments before
 		// replacing PGDATA. Its output can include configuration values.
 		probe := append([]string{pg.Initdb(), "--show"}, args[1:]...)
-		if err := utils.DBSUCommandQuiet(dbsu, probe); err != nil {
+		if err := runPrivateInitDB(dbsu, probe, nil); err != nil {
 			code := classifyCtlError(err, output.CodePgInitFailed)
 			if exit, ok := errors.AsType[*exec.ExitError](err); errors.Is(err, os.ErrNotExist) || (ok && exit.ExitCode() == 127) {
 				code = output.CodePgNotFound
 			}
 			return fail(code, "initdb preflight failed; existing data directory preserved", err.Error())
+		}
+		if err := checkInitReplacementInputs(pg.BinPath, dbsu, opts.ExtraArgs); err != nil {
+			return fail(classifyCtlError(err, output.CodePgInitFailed), "initdb preflight failed; existing data directory preserved", err.Error())
 		}
 	}
 	return &initDBOperation{dbsu: dbsu, dataDir: dataDir, createDir: !exists || initialized,
@@ -787,6 +790,11 @@ func prepareInitDB(cfg *Config, opts *InitOptions) (*initDBOperation, *output.Re
 }
 
 func (op *initDBOperation) run() (removed bool, err error) {
+	defer func() {
+		if removed && err != nil {
+			err = fmt.Errorf("previous data directory was removed; restore from a backup to recover it: %w", err)
+		}
+	}()
 	if !config.IsStructuredOutput() {
 		for _, warning := range op.settings.Warnings {
 			utils.PrintWarn("%s", warning)
@@ -809,17 +817,19 @@ func (op *initDBOperation) run() (removed bool, err error) {
 	if op.privateArgs {
 		// initdb can echo server settings in its diagnostics. Keep the native
 		// input channel for interactive password prompts.
-		cmd, err := utils.BuildDBSUCommand(op.dbsu, op.args)
-		if err != nil {
-			return removed, err
-		}
+		var stdin io.Reader
 		if !config.IsStructuredOutput() && os.Getenv("PIG_NON_INTERACTIVE") == "" {
-			cmd.Stdin = os.Stdin
+			stdin = os.Stdin
 		}
-		return removed, cmd.Run()
+		err = runPrivateInitDB(op.dbsu, op.args, stdin)
+	} else {
+		utils.PrintHint(op.args)
+		err = utils.DBSUCommand(op.dbsu, op.args)
 	}
-	utils.PrintHint(op.args)
-	return removed, utils.DBSUCommand(op.dbsu, op.args)
+	if err != nil {
+		return removed, fmt.Errorf("initdb failed: %w", err)
+	}
+	return removed, nil
 }
 
 func normalizeStopMode(mode string) (string, error) {
