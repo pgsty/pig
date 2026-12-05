@@ -5,6 +5,7 @@ import (
 	"errors"
 	"go.yaml.in/yaml/v4"
 	"sort"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -256,7 +257,43 @@ func (d *Document) scalarSpan(node *yaml.Node) byteSpan {
 	if content, ok := d.styled[node]; ok {
 		return byteSpan{start: start, end: content.end}
 	}
-	return byteSpan{start: start, end: d.scanScalarEnd(start, d.scalarFlow[node])}
+	end := d.scanScalarEnd(start, d.scalarFlow[node])
+	if node.Style == 0 && node.Anchor == "" && end > start && len(node.Value) > end-start {
+		if remaining, ok := strings.CutPrefix(node.Value, string(d.source[start:end])); ok {
+			end = d.plainContinuationEnd(end, remaining, d.scalarFlow[node])
+		}
+	}
+	return byteSpan{start: start, end: end}
+}
+
+// Match physical continuation lines against the parser's folded scalar value.
+// A single line break folds to a space; further blank lines preserve newlines.
+func (d *Document) plainContinuationEnd(end int, remaining string, flow bool) int {
+	for remaining != "" {
+		next := end
+		for next < len(d.source) && strings.IndexByte(" \t\r\n", d.source[next]) >= 0 {
+			next++
+		}
+		breaks := bytes.Count(d.source[end:next], []byte{'\n'})
+		if breaks == 0 || next == len(d.source) {
+			break
+		}
+		separator := " "
+		if breaks > 1 {
+			separator = strings.Repeat("\n", breaks-1)
+		}
+		lineEnd := d.scanPlainEnd(next, flow)
+		rest, ok := strings.CutPrefix(remaining, separator)
+		if !ok || lineEnd == next {
+			break
+		}
+		remaining, ok = strings.CutPrefix(rest, string(d.source[next:lineEnd]))
+		if !ok {
+			break
+		}
+		end = lineEnd
+	}
+	return end
 }
 
 func (d *Document) scanScalarEnd(start int, flow bool) int {
@@ -316,13 +353,13 @@ func (d *Document) validateScalarSpan(node, parent *yaml.Node, span byteSpan) er
 	if node.Value == "" && len(raw) == 0 {
 		return nil
 	}
-	if node.Style == 0 {
-		if bytes.ContainsAny(raw, "\r\n") || string(raw) != node.Value {
+	if node.Style == 0 && !bytes.ContainsAny(raw, "\r\n") {
+		if string(raw) != node.Value {
 			return errors.New("plain scalar source span does not match its semantic value")
 		}
 		return nil
 	}
-	if node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+	if node.Style == 0 || node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 		if node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 && parseBlockScalarHeaderIndent(raw) > 0 && parent != nil {
 			// Explicit indentation is relative to the owning collection. Reparse
 			// with a key at that column to preserve the original interpretation.

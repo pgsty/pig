@@ -222,6 +222,11 @@ func (e *Editor) Delete(path Path) (err error) {
 	if err := editableContainer(ref.node); err != nil {
 		return fmt.Errorf("delete %s: %w", path.String(), err)
 	}
+	if ref.parent.Style&yaml.FlowStyle == 0 && ref.entry == 0 && bytes.HasPrefix(bytes.TrimSpace(e.base.source[ref.entrySpan.start:ref.keySpan.start]), []byte("-")) {
+		// The line also introduces the list item. Dropping it would merge its
+		// remaining keys into the previous item or change the collection type.
+		return fmt.Errorf("delete %s: compact mapping shares its first line with its parent: %w", path.String(), ErrProtectedNode)
+	}
 	if err := e.stageChange("delete", path, ref.entrySpan, nil, finalIdentifier(path)); err != nil {
 		return fmt.Errorf("delete %s: %w", path.String(), err)
 	}

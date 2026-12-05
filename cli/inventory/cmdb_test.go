@@ -362,13 +362,14 @@ func TestCMDBDumpRoundTripsMultiDigitIntegersFloatsAndSpecialStrings(t *testing.
 	raw, err := json.Marshal(map[string]any{
 		"all": map[string]any{
 			"vars": map[string]any{
-				"pg_version": 18,
-				"pg_port":    5432,
-				"ratio":      0.25,
-				"huge":       1.5e20,
-				"eq":         "=",
-				"merge":      "<<",
-				"exp_str":    "1e1",
+				"pg_version":  18,
+				"pg_port":     5432,
+				"ratio":       0.25,
+				"huge":        1.5e20,
+				"eq":          "=",
+				"merge":       "<<",
+				"exp_str":     "1e1",
+				"description": strings.Repeat("long text with spaces ", 12) + "end",
 			},
 			"children": map[string]any{
 				"pg-meta": map[string]any{
@@ -388,7 +389,7 @@ func TestCMDBDumpRoundTripsMultiDigitIntegersFloatsAndSpecialStrings(t *testing.
 		t.Fatalf("prepareCMDBDump failed: %v", err)
 	}
 	yamlText := string(body)
-	for _, want := range []string{"pg_version: 18\n", "pg_port: 5432\n", "pg_seq: 10\n", "ratio: 0.25\n"} {
+	for _, want := range []string{"pg_version: 18\n", "pg_port: 5432\n", "pg_seq: 10\n", "ratio: 0.25\n", "description: " + strings.Repeat("long text with spaces ", 12) + "end\n"} {
 		if !strings.Contains(yamlText, want) {
 			t.Fatalf("expected clean scalar %q in exported YAML:\n%s", want, yamlText)
 		}

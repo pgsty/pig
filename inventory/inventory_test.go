@@ -504,6 +504,53 @@ func TestCommentIndexAndUncomment(t *testing.T) {
 	}
 }
 
+func TestMultilinePlainScalarEditsPreserveNeighbours(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		for _, tc := range []struct{ layout, after string }{
+			{"note: first  line\n      second\n\n      last # keep", "note: changed # keep"},
+			{"note: [first  line\n      second\n\n      last, other]", "note: [changed, other]"},
+		} {
+			source := "all:\n  vars:\n    " + tc.layout + "\n    sibling: intact\n"
+			doc, err := Parse("fold.yml", []byte(strings.ReplaceAll(source, "\n", newline)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := AllVars("note")
+			if strings.Contains(tc.layout, "[") {
+				path = append(path, Index(0))
+			}
+			value, ok := doc.Lookup(path)
+			if !ok || value.Scalar == nil || value.Scalar.Value != "first  line second\nlast" {
+				t.Fatalf("folded value = %+v", value)
+			}
+			editor := doc.Edit()
+			if err := editor.Set(path, "changed"); err != nil {
+				t.Fatal(err)
+			}
+			result, _, err := editor.Commit()
+			want := strings.ReplaceAll(strings.Replace(source, tc.layout, tc.after, 1), "\n", newline)
+			if err != nil || string(result.Bytes()) != want {
+				t.Fatalf("edited source = %q, %v; want %q", result.Bytes(), err, want)
+			}
+		}
+	}
+}
+
+func TestDeleteCompactMappingFirstKeyPreservesSequence(t *testing.T) {
+	source := []byte("all:\n  vars:\n    rows:\n      - id: first\n      - id: second\n        keep: true\n")
+	doc, err := Parse("compact.yml", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutation := doc.Mutate()
+	if err := mutation.Delete(append(AllVars("rows"), Index(1), Key("id"))); !errors.Is(err, ErrProtectedNode) {
+		t.Fatalf("compact deletion: %v", err)
+	}
+	if !bytes.Equal(mutation.Document().Bytes(), source) {
+		t.Fatal("refused deletion changed the sequence")
+	}
+}
+
 func TestBlockPlainScalarWithCommasIsReplacedCompletely(t *testing.T) {
 	source := []byte("all:\n  vars:\n    modules: node,infra,pgsql # keep\n")
 	doc, err := Parse("commas.yml", source)

@@ -1,7 +1,6 @@
 package inventorycli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -309,16 +308,8 @@ func canonicalCMDBYAML(source []byte) ([]byte, error) {
 		return nil, err
 	}
 	clearGeneratedYAMLStyle(&document)
-	var buffer bytes.Buffer
-	encoder := yaml.NewEncoder(&buffer)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&document); err != nil {
-		return nil, err
-	}
-	if err := encoder.Close(); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
+	// Keep generated plain scalars on one line for the lossless Inventory reader.
+	return yaml.Dump(&document, yaml.WithV3Defaults(), yaml.WithIndent(2), yaml.WithLineWidth(-1))
 }
 
 func clearGeneratedYAMLStyle(node *yaml.Node) {
