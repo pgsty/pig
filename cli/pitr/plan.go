@@ -141,9 +141,19 @@ func Plan(opts *Options) (*output.Plan, error) {
 	return BuildPlan(state, opts), nil
 }
 
+func withSelectedStanza(opts *Options, cfg *pgbackrest.Config) *Options {
+	if opts == nil || cfg == nil || opts.Stanza != "" || cfg.Stanza == "" {
+		return opts
+	}
+	pinned := *opts
+	pinned.Stanza = cfg.Stanza
+	return &pinned
+}
+
 // BuildPlan constructs a structured execution plan for PITR.
 // The plan content must remain consistent with actual execution steps (NFR9).
 func BuildPlan(state *SystemState, opts *Options) *output.Plan {
+	opts = withSelectedStanza(opts, statePBConfig(state))
 	return &output.Plan{
 		Command:       buildCommand(opts),
 		Boundary:      buildPITRBoundary(state),

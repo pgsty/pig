@@ -41,7 +41,8 @@ func UpgradeResult(cfg *Config, opts *UpgradeOptions) *output.Result {
 }
 
 func DeleteResult(cfg *Config, opts *DeleteOptions) *output.Result {
-	if stanzas, err := RequireExplicitStanza(cfg); err != nil {
+	target, stanzas, err := ConfirmationConfig(cfg)
+	if err != nil {
 		return AmbiguousStanzaResult(cfg, stanzas, err)
 	}
 	if opts == nil || !opts.Yes {
@@ -49,7 +50,7 @@ func DeleteResult(cfg *Config, opts *DeleteOptions) *output.Result {
 			WithDetail("Use --yes to confirm deletion of stanza and ALL its backups. This operation is IRREVERSIBLE.")
 	}
 	data := PbStanzaResultData{Operation: "delete", Force: true, Deleted: true}
-	return runStanzaResult(cfg, data, []string{"--force"}, output.CodePbStanzaDeleteFailed, "Stanza deleted successfully")
+	return runStanzaResult(target, data, []string{"--force"}, output.CodePbStanzaDeleteFailed, "Stanza deleted successfully")
 }
 
 // pbConfigErrorResult classifies configuration-resolution failures via the
@@ -61,6 +62,9 @@ func pbConfigErrorResult(err error, fallbackCode int, fallbackMessage string) *o
 	if errors.Is(err, ErrConfigNotFound) {
 		return output.Fail(output.CodePbConfigNotFound, "pgBackRest configuration not found").
 			WithDetail(err.Error())
+	}
+	if _, ok := errors.AsType[ambiguousStanzas](err); ok {
+		return output.Fail(output.CodePbAmbiguousStanza, "Multiple stanzas configured, explicit --stanza required").WithDetail(err.Error())
 	}
 	if errors.Is(err, ErrStanzaNotFound) {
 		return output.Fail(output.CodePbStanzaNotFound, "pgBackRest stanza not found").
@@ -86,7 +90,7 @@ func isStanzaExistsMessage(message string) bool {
 }
 
 func runStanzaResult(cfg *Config, data PbStanzaResultData, args []string, failCode int, success string) *output.Result {
-	effCfg, err := GetEffectiveConfig(cfg)
+	effCfg, err := getEffectiveConfig(cfg, data.Operation == "delete")
 	if err != nil {
 		return pbConfigErrorResult(err, failCode, "Failed to get pgBackRest configuration")
 	}

@@ -53,11 +53,7 @@ func Delete(cfg *Config, opts *DeleteOptions) error {
 	if opts == nil {
 		return fmt.Errorf("delete options are required")
 	}
-	if _, err := RequireExplicitStanza(cfg); err != nil {
-		return err
-	}
-
-	effCfg, err := GetEffectiveConfig(cfg)
+	effCfg, err := GetTargetConfig(cfg)
 	if err != nil {
 		return err
 	}

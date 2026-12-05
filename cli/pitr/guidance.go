@@ -85,7 +85,7 @@ func pitrFailureNextActions(state *SystemState, opts *Options, patroniWasStopped
 		actions = append(actions, postgresLogInspectAction(dataDir, sideRestore))
 	}
 	actions = append(actions, output.NextAction{
-		Command:  buildCommandWith(opts, false, true),
+		Command:  buildCommandWith(withSelectedStanza(opts, statePBConfig(state)), false, true),
 		Reason:   "After fixing the failure, rerun PITR to restore a clean target state before starting Patroni",
 		Required: false,
 	})

@@ -235,10 +235,14 @@ func ExecuteResult(opts *Options) *output.Result {
 		return output.Fail(output.CodePITRInvalidArgs, err.Error())
 	}
 	if !opts.Plan && !opts.Yes {
+		cfg, _, err := pgbackrest.ConfirmationConfig(pgbackrestConfigFromPITR(opts))
+		if err != nil {
+			return output.Fail(output.CodePITRPrecheckFailed, err.Error())
+		}
 		return output.Fail(output.CodePITRConfirmationRequired, "pitr requires explicit confirmation").
 			WithDetail("structured output mode does not prompt interactively; rerun with --yes to execute or --plan to preview").
 			WithData(map[string]output.OperationMeta{"operation": ConfirmationOperation()}).
-			WithNextActions(ConfirmationNextActions(opts)...)
+			WithNextActions(ConfirmationNextActions(withSelectedStanza(opts, cfg))...)
 	}
 	quiet := *opts
 	quiet.Quiet = true

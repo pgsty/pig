@@ -269,6 +269,10 @@ The retention policy is configured in pgbackrest.conf:
 		if config.IsStructuredOutput() && pbExpirePlan {
 			return handlePlanOutput(pgbackrest.BuildExpirePlan(pbConfig, opts))
 		}
+		target, _, err := pgbackrest.ConfirmationConfig(pbConfig)
+		if err != nil {
+			return handleAuxResult(output.Fail(output.CodePbAmbiguousStanza, err.Error()))
+		}
 		if pbExpireSet != "" && !pbExpirePlan {
 			if config.IsStructuredOutput() && !pbExpireYes {
 				return requireStructuredConfirmation(structuredConfirmSpec{
@@ -278,8 +282,8 @@ The retention policy is configured in pgbackrest.conf:
 					Command:        "expire",
 					Boundary:       "pb:pgbackrest-only",
 					Risk:           "high",
-					ExecuteCommand: pgbackrest.ExpireCommand(pbConfig, opts, false, true),
-					PlanCommand:    pgbackrest.ExpireCommand(pbConfig, opts, true, false),
+					ExecuteCommand: pgbackrest.ExpireCommand(target, opts, false, true),
+					PlanCommand:    pgbackrest.ExpireCommand(target, opts, true, false),
 				})
 			}
 			if err := requireTextHighRiskConfirmation(pbExpireYes,
@@ -294,7 +298,7 @@ The retention policy is configured in pgbackrest.conf:
 			"plan": pbExpirePlan,
 			"yes":  pbExpireYes,
 		}, nil, func() error {
-			return pbExpireCommandExec(pbConfig, opts)
+			return pbExpireCommandExec(target, opts)
 		})
 	},
 }
@@ -423,6 +427,11 @@ IMPORTANT: PostgreSQL must be stopped before restore.`,
 			return handlePlanOutput(pgbackrest.BuildRestorePlan(pbConfig, opts))
 		}
 
+		target, _, err := pgbackrest.ConfirmationConfig(pbConfig)
+		if err != nil {
+			return handleAuxResult(output.Fail(output.CodePbAmbiguousStanza, err.Error()))
+		}
+
 		// Structured output mode: use RestoreResult
 		if config.IsStructuredOutput() {
 			if !pbRestoreYes {
@@ -433,19 +442,19 @@ IMPORTANT: PostgreSQL must be stopped before restore.`,
 					Command:        "restore",
 					Boundary:       "pb:pgbackrest-only",
 					Risk:           "critical",
-					ExecuteCommand: pgbackrest.RestoreCommand(pbConfig, opts, false, true),
-					PlanCommand:    pgbackrest.RestoreCommand(pbConfig, opts, true, false),
+					ExecuteCommand: pgbackrest.RestoreCommand(target, opts, false, true),
+					PlanCommand:    pgbackrest.RestoreCommand(target, opts, true, false),
 					ExtraActions: []output.NextAction{
 						{Command: "pig pitr ... --plan", Reason: "use top-level recovery orchestration for managed PostgreSQL/Patroni clusters", Required: false},
 					},
 				})
 			}
-			result := pgbackrest.RestoreResult(pbConfig, opts)
+			result := pgbackrest.RestoreResult(target, opts)
 			return handleAuxResult(result)
 		}
 
 		// Text mode: use original Restore function
-		return runtimeCommandError(cmd, pgbackrest.Restore(pbConfig, opts))
+		return runtimeCommandError(cmd, pgbackrest.Restore(target, opts))
 	},
 }
 
@@ -772,13 +781,11 @@ explicitly: auto-detection never selects a deletion target.`,
 			return handlePlanOutput(pgbackrest.BuildDeletePlan(pbConfig, opts))
 		}
 
+		target, stanzas, err := pgbackrest.ConfirmationConfig(pbConfig)
+		if err != nil {
+			return handleAuxResult(pgbackrest.AmbiguousStanzaResult(pbConfig, stanzas, err))
+		}
 		if config.IsStructuredOutput() {
-			// Ambiguity is checked before the confirmation gate so the gate
-			// never suggests a delete command pinned to an auto-detected
-			// stanza the user did not name.
-			if stanzas, err := pgbackrest.RequireExplicitStanza(pbConfig); err != nil {
-				return handleAuxResult(pgbackrest.AmbiguousStanzaResult(pbConfig, stanzas, err))
-			}
 			if !pbDeleteYes {
 				return requireStructuredConfirmation(structuredConfirmSpec{
 					Module:         "pb",
@@ -787,18 +794,18 @@ explicitly: auto-detection never selects a deletion target.`,
 					Command:        "delete",
 					Boundary:       "pb:pgbackrest-only",
 					Risk:           "critical",
-					ExecuteCommand: pgbackrest.DeleteCommand(pbConfig, false, true),
-					PlanCommand:    pgbackrest.DeleteCommand(pbConfig, true, false),
+					ExecuteCommand: pgbackrest.DeleteCommand(target, false, true),
+					PlanCommand:    pgbackrest.DeleteCommand(target, true, false),
 					ExtraActions: []output.NextAction{
 						{Command: "pig pb info", Reason: "inspect backup inventory before deletion", Required: false},
 					},
 				})
 			}
-			result := pgbackrest.DeleteResult(pbConfig, opts)
+			result := pgbackrest.DeleteResult(target, opts)
 			return handleAuxResult(result)
 		}
 
-		return pgbackrest.Delete(pbConfig, opts)
+		return pgbackrest.Delete(target, opts)
 	},
 }
 

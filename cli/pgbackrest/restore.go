@@ -51,7 +51,7 @@ var (
 
 // Restore performs point-in-time recovery (PITR).
 func Restore(cfg *Config, opts *RestoreOptions) error {
-	effCfg, err := GetEffectiveConfig(cfg)
+	effCfg, err := GetTargetConfig(cfg)
 	if err != nil {
 		return err
 	}

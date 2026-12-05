@@ -1,6 +1,7 @@
 package pgbackrest
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -25,18 +26,19 @@ var expireDryRun = func(cfg *Config, opts *ExpireOptions) (string, error) {
 // planConfig resolves the effective config for plan display so plans show the
 // stanza and data directory execution would actually use. Resolution itself
 // only reads the config file (any further plan-time work, like the expire
-// dry-run, is the plan builder's own documented behavior). On failure the raw
-// config is returned with resolved=false and plans degrade to placeholders.
-func planConfig(cfg *Config) (*Config, bool) {
-	eff, err := GetEffectiveConfig(cfg)
+// dry-run, is the plan builder's own documented behavior). On failure, the
+// plan retains caller-selected flags and the error explains the unresolved target.
+func planConfig(cfg *Config) (*Config, error) {
+	eff, err := GetTargetConfig(cfg)
 	if err != nil {
-		if cfg == nil {
-			return &Config{}, false
-		}
-		clone := *cfg
-		return &clone, false
+		return cfg.withDefaults(), err
 	}
-	return eff, true
+	return eff, nil
+}
+
+func blockedStanzaPlan(command, confirmation string, err error) *output.Plan {
+	return &output.Plan{Command: command, Boundary: pgBackRestBoundary, Confirmation: confirmation,
+		Preconditions: []output.Check{{Name: "stanza selection", Status: "blocked", Detail: err.Error()}}}
 }
 
 // commandConfig merges the user-provided config with the resolved stanza so
@@ -70,8 +72,11 @@ func BuildRestorePlan(cfg *Config, opts *RestoreOptions) *output.Plan {
 		return &output.Plan{Command: "pig pb restore --plan", Boundary: pgBackRestBoundary, Confirmation: "required",
 			Preconditions: []output.Check{{Name: "recovery target", Status: "blocked", Detail: err.Error()}}}
 	}
-	effCfg, resolved := planConfig(cfg)
+	effCfg, configErr := planConfig(cfg)
 	cmdCfg := commandConfig(cfg, effCfg)
+	if _, ambiguous := errors.AsType[ambiguousStanzas](configErr); ambiguous {
+		return blockedStanzaPlan(buildRestoreCommand(cmdCfg, opts, true, false), "required", configErr)
+	}
 	normalizedTime := normalizeTime(opts.Time)
 	// Commands render from the same normalization pass as the displayed
 	// target, so a time-only input crossing midnight between two normalize
@@ -132,7 +137,7 @@ func BuildRestorePlan(cfg *Config, opts *RestoreOptions) *output.Plan {
 			{Command: infoCommand(cmdCfg), Reason: "inspect available backup sets", Required: false},
 		},
 	}
-	if !resolved {
+	if configErr != nil {
 		plan.Preconditions = append(plan.Preconditions, unresolvedConfigCheck())
 	}
 	return plan
@@ -144,7 +149,7 @@ func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
 	if opts == nil {
 		opts = &ExpireOptions{}
 	}
-	effCfg, resolved := planConfig(cfg)
+	effCfg, configErr := planConfig(cfg)
 	cmdCfg := commandConfig(cfg, effCfg)
 	target := "retention policy"
 	confirmation := "recommended"
@@ -152,6 +157,9 @@ func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
 	if targeted {
 		target = "backup set " + opts.Set
 		confirmation = "required"
+	}
+	if _, ambiguous := errors.AsType[ambiguousStanzas](configErr); ambiguous {
+		return blockedStanzaPlan(buildExpireCommand(cmdCfg, opts, true, false), confirmation, configErr)
 	}
 	plan := &output.Plan{
 		Command:      buildExpireCommand(cmdCfg, opts, true, false),
@@ -179,18 +187,19 @@ func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
 			{Command: infoCommand(cmdCfg), Reason: "verify retained backup sets", Required: false},
 		},
 	}
-	if !resolved {
+	if configErr != nil {
 		plan.Preconditions = append(plan.Preconditions, unresolvedConfigCheck())
 		return plan
 	}
 	if out, err := expireDryRun(effCfg, opts); err == nil {
-		var records []string
-		for _, match := range expireRecord.FindAllStringSubmatch(out, -1) {
-			records = append(records, match[1])
+		var partial bool
+		plan.DryRunOutput, partial = expirePreview(out)
+		check := output.Check{Name: "dry run", Status: "ok", Detail: "native pgbackrest expire --dry-run completed"}
+		if partial {
+			check.Status = "partial"
+			check.Detail = "native dry run completed with warnings or unrecognized expiration records; review the native preview before applying"
 		}
-		plan.DryRunOutput = strings.Join(records, "\n")
-		plan.Verifications = append(plan.Verifications, output.Check{
-			Name: "dry run", Status: "ok", Detail: "native pgbackrest expire --dry-run completed; recognized expiry records appear in dry_run_output"})
+		plan.Verifications = append(plan.Verifications, check)
 	} else {
 		plan.Verifications = append(plan.Verifications, output.Check{
 			Name: "dry run", Status: "unavailable", Detail: commandFailure("expire", err).Error()})
@@ -203,15 +212,9 @@ func BuildDeletePlan(cfg *Config, opts *DeleteOptions) *output.Plan {
 	if opts == nil {
 		opts = &DeleteOptions{}
 	}
-	effCfg, resolved := planConfig(cfg)
-	// Never pin an auto-detected stanza into delete commands when the config
-	// defines several: an agent replaying the suggested command must not
-	// delete a stanza the user never named.
-	stanzas, ambiguityErr := RequireExplicitStanza(cfg)
+	effCfg, configErr := planConfig(cfg)
+	stanzas, ambiguous := errors.AsType[ambiguousStanzas](configErr)
 	cmdCfg := commandConfig(cfg, effCfg)
-	if ambiguityErr != nil {
-		cmdCfg = commandConfig(cfg, nil)
-	}
 	plan := &output.Plan{
 		Command:      buildDeleteCommand(cmdCfg, true, false),
 		Boundary:     pgBackRestBoundary,
@@ -238,10 +241,10 @@ func BuildDeletePlan(cfg *Config, opts *DeleteOptions) *output.Plan {
 			{Command: infoCommand(cmdCfg), Reason: "inspect backup inventory before deletion", Required: false},
 		},
 	}
-	if !resolved {
+	if configErr != nil && !ambiguous {
 		plan.Preconditions = append(plan.Preconditions, unresolvedConfigCheck())
 	}
-	if ambiguityErr != nil {
+	if ambiguous {
 		// A blocked plan must not read as "this will delete <first stanza>".
 		ambiguousDetail := "ambiguous: " + strings.Join(stanzas, ", ")
 		for i := range plan.Affects {
@@ -255,7 +258,7 @@ func BuildDeletePlan(cfg *Config, opts *DeleteOptions) *output.Plan {
 			}
 		}
 		plan.Preconditions = append(plan.Preconditions, output.Check{
-			Name: "stanza selection", Status: "blocked", Detail: ambiguityErr.Error()})
+			Name: "stanza selection", Status: "blocked", Detail: configErr.Error()})
 		plan.NextActions = deletePlanPreviewActions(cfg, stanzas)
 	}
 	return plan
@@ -425,8 +428,31 @@ const expireLabel = `\d{8}-\d{6}F(?:_\d{8}-\d{6}[DI])?`
 
 const archiveID = `\d+(?:\.\d+)?-\d+`
 
-const walSegment = `[0-9A-F]{24}`
+const walSegment = `[0-9A-F]{16}(?:[0-9A-F]{8})?`
 
 var expireRecord = regexp.MustCompile(`(?m)\bINFO:[ \t]+(?:\[DRY-RUN\] )?((?:repo\d+: )?(?:` +
 	`(?:expire (?:full|diff|incr|adhoc|time-based) backup(?: set)?|remove expired backup):? ` + expireLabel + `(?:, ` + expireLabel + `)*|` +
-	`(?:` + archiveID + ` )?remove archive, start = ` + walSegment + `, stop = ` + walSegment + `))[ \t]*$`)
+	`(?:` + archiveID + ` )?remove archive, start = ` + walSegment + `, stop = ` + walSegment + `|` +
+	archiveID + ` remove (?:archive path [0-9A-F]{16}|history file [0-9A-F]{8}\.history)|` +
+	`remove expired backup history (?:path [0-9]{4}|manifest ` + expireLabel + `\.manifest\.gz)))[ \t]*$`)
+
+// Native archive removal logs can contain a private repository path. Keep only the archive ID.
+var expireArchivePath = regexp.MustCompile(`\bINFO:[ \t]+(?:\[DRY-RUN\] )?((?:repo\d+: )?remove archive path) [^\r\n]*/(` + archiveID + `)[ \t]*$`)
+var expireCommandLog = regexp.MustCompile(`\bINFO:[ \t]+(?:\[DRY-RUN\] )?expire command (?:begin|end)\b`)
+var expireNotice = regexp.MustCompile(`\bWARN:|\bINFO:[ \t]+(?:\[DRY-RUN\] )?(?:repo\d+: )?(?:` + archiveID + ` )?(?:remove|expire) `)
+
+func expirePreview(out string) (string, bool) {
+	var records []string
+	partial := false
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if m := expireRecord.FindStringSubmatch(line); m != nil {
+			records = append(records, m[1])
+		} else if m := expireArchivePath.FindStringSubmatch(line); m != nil {
+			records = append(records, m[1]+" "+m[2])
+		} else if expireNotice.MatchString(line) && !expireCommandLog.MatchString(line) {
+			partial = true
+		}
+	}
+	return strings.Join(records, "\n"), partial
+}

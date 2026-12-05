@@ -54,7 +54,7 @@ func preCheck(opts *Options) (*SystemState, error) {
 
 	infos, err := pitrLoadPgBackRestInfo(pbConfig, opts.Set)
 	if err != nil {
-		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: fmt.Errorf("check available backups: %w", opts.commandError(err))}
+		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: fmt.Errorf("check available backups: %w", err)}
 	}
 	if err := validatePgBackRestPreflight(infos, opts); err != nil {
 		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: err}
@@ -79,7 +79,7 @@ func preCheck(opts *Options) (*SystemState, error) {
 func effectivePgBackRestConfigFromPITR(opts *Options, dbsu string) (*pgbackrest.Config, error) {
 	pbConfig := pgbackrestConfigFromPITR(opts)
 	pbConfig.DbSU = dbsu
-	return pgbackrest.GetEffectiveConfig(pbConfig)
+	return pgbackrest.GetTargetConfig(pbConfig)
 }
 
 func pgbackrestConfigFromPITR(opts *Options) *pgbackrest.Config {

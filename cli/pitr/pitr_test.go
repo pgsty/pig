@@ -20,6 +20,32 @@ import (
 	"pig/internal/utils"
 )
 
+func TestPITRRequiresOneRecoveryStanza(t *testing.T) {
+	cfg := writePITRTestConfig(t, "[first]\npg1-path=/data/first\n[second]\npg1-path=/data/second\n")
+	opts := &Options{Default: true, ConfigPath: cfg}
+	if _, err := Plan(opts); err == nil || !strings.Contains(err.Error(), "--stanza") {
+		t.Fatalf("ambiguous recovery target: %v", err)
+	}
+	if r := ExecuteResult(opts); r.Code != output.CodePITRPrecheckFailed || len(r.NextActions) != 0 {
+		t.Fatalf("ambiguous confirmation suggested an execution: %+v", r)
+	}
+	opts.Stanza = "second"
+	target, err := effectivePgBackRestConfigFromPITR(opts, "")
+	if err != nil || target.Stanza != "second" {
+		t.Fatalf("selected recovery target: %+v, %v", target, err)
+	}
+	opts.Stanza = ""
+	plan := BuildPlan(&SystemState{PBConfig: target}, opts)
+	if !strings.Contains(plan.Command, "-s second") || !strings.Contains(plan.NextActions[0].Command, "-s second") || opts.Stanza != "" {
+		t.Fatalf("PITR replay did not pin selected stanza: %+v", plan)
+	}
+	opts.ConfigPath = writePITRTestConfig(t, "[single]\npg1-path=/data/single\n")
+	r := ExecuteResult(opts)
+	if r.Code != output.CodePITRConfirmationRequired || len(r.NextActions) == 0 || !strings.Contains(r.NextActions[0].Command, "-s single") || opts.Stanza != "" {
+		t.Fatalf("single stanza confirmation failed to pin its target: %+v", r)
+	}
+}
+
 func TestBuildPlanBasic(t *testing.T) {
 	state := &SystemState{
 		PatroniActive: true,
@@ -1821,7 +1847,7 @@ func TestPITRQuietScopesNativeOutput(t *testing.T) {
 		"pgbackrest": `for action in "$@"; do :; done
 case "$action" in
 info)
-  if [ "$PIG_TEST_BACKUP" = info-failed ]; then echo native-info-stderr >&2; exit 41; fi
+  if [ "$PIG_TEST_BACKUP" = info-failed ]; then echo 'permission denied: native-info-stderr' >&2; exit 41; fi
   echo '[{"name":"review","status":{"code":0},"backup":[{"label":"20260101-010101F"}]}]' ;;
 restore)
   echo "$@" > "$PIG_TEST_RESTORE"
@@ -1860,7 +1886,7 @@ exec "$@"`,
 		{config.OUTPUT_JSON, "missing", output.CodePITRNoBackup, "exit status 42"},
 		{config.OUTPUT_YAML, "missing", output.CodePITRNoBackup, "exit status 42"},
 		{config.OUTPUT_JSON, "start-failed", output.CodePITRStartFailed, "exit status 43"},
-		{config.OUTPUT_JSON, "info-failed", output.CodePITRPrecheckFailed, "exit status 41"},
+		{config.OUTPUT_JSON, "info-failed", output.CodePITRPrecheckFailed, "pgbackrest info: permission denied: exit status 41"},
 	} {
 		t.Run(tc.format+"/"+tc.outcome, func(t *testing.T) {
 			config.OutputFormat = tc.format
@@ -2241,7 +2267,7 @@ func TestPITRFailureResultRestoreFailureSurfacesPatroniStoppedGuidance(t *testin
 	if !strings.Contains(result.Detail, "Patroni remains stopped") || !strings.Contains(result.Detail, "partially restored") {
 		t.Fatalf("restore failure detail should explain stopped Patroni and dirty PGDATA, got %q", result.Detail)
 	}
-	for _, want := range []string{"systemctl status patroni", "pig pb log show", "pig pitr -d -U postgres --yes"} {
+	for _, want := range []string{"systemctl status patroni", "pig pb log show", "pig pitr -d -s pg-prod -U postgres --yes"} {
 		if !containsNextAction(result.NextActions, want) {
 			t.Fatalf("restore failure next_actions missing %q: %+v", want, result.NextActions)
 		}
@@ -2264,7 +2290,7 @@ func TestPITRFailureResultStartFailureAttachesLogAction(t *testing.T) {
 	if !strings.Contains(result.Detail, "PostgreSQL failed to start") || !strings.Contains(result.Detail, "Patroni remains stopped") {
 		t.Fatalf("start failure detail should explain stopped Patroni and start failure, got %q", result.Detail)
 	}
-	for _, want := range []string{"systemctl status patroni", "pig pg log show", "pig pitr -d -U postgres --yes"} {
+	for _, want := range []string{"systemctl status patroni", "pig pg log show", "pig pitr -d -s pg-prod -U postgres --yes"} {
 		if !containsNextAction(result.NextActions, want) {
 			t.Fatalf("start failure next_actions missing %q: %+v", want, result.NextActions)
 		}

@@ -73,7 +73,7 @@ func RestoreResult(cfg *Config, opts *RestoreOptions) *output.Result {
 	}
 
 	// Get effective config (validates config file exists, auto-detects stanza)
-	effCfg, err := GetEffectiveConfig(cfg)
+	effCfg, err := GetTargetConfig(cfg)
 	if err != nil {
 		return pbConfigErrorResult(err, output.CodePbRestoreFailed, "Failed to get pgBackRest configuration")
 	}

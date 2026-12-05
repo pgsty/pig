@@ -31,6 +31,12 @@ var (
 	ErrStanzaNotFound = errors.New("pgBackRest stanza not found")
 )
 
+type ambiguousStanzas []string
+
+func (names ambiguousStanzas) Error() string {
+	return fmt.Sprintf("%d stanzas configured (%s): specify --stanza explicitly", len(names), strings.Join(names, ", "))
+}
+
 // Config holds pgBackRest configuration.
 type Config struct {
 	ConfigPath string // pgBackRest config file path
@@ -71,6 +77,10 @@ var (
 // GetStanza extracts the first non-global stanza name from config file.
 // It looks for section headers like [pg-meta] and skips [global*] sections.
 func GetStanza(configPath, dbsu string) (string, error) {
+	return detectStanza(configPath, dbsu, false)
+}
+
+func detectStanza(configPath, dbsu string, requireSingle bool) (string, error) {
 	stanzas, err := ListStanzaNames(configPath, dbsu)
 	if err != nil {
 		return "", err
@@ -79,6 +89,9 @@ func GetStanza(configPath, dbsu string) (string, error) {
 		return "", fmt.Errorf("%w: no stanza defined in %s", ErrStanzaNotFound, configPath)
 	}
 	if len(stanzas) > 1 {
+		if requireSingle {
+			return "", ambiguousStanzas(stanzas)
+		}
 		logrus.Warnf("multiple stanzas found: %v, using first: %s", stanzas, stanzas[0])
 		logrus.Warnf("use --stanza to specify a different stanza")
 	}
@@ -153,6 +166,15 @@ func readConfigFile(configPath, dbsu string) (string, error) {
 // GetEffectiveConfig returns merged config with defaults and auto-detection.
 // Priority: explicit flags > auto-detected values > defaults
 func GetEffectiveConfig(cfg *Config) (*Config, error) {
+	return getEffectiveConfig(cfg, false)
+}
+
+// GetTargetConfig resolves exactly one stanza for recovery or backup deletion.
+func GetTargetConfig(cfg *Config) (*Config, error) {
+	return getEffectiveConfig(cfg, true)
+}
+
+func getEffectiveConfig(cfg *Config, requireSingle bool) (*Config, error) {
 	if cfg == nil {
 		return nil, errors.New("pgBackRest configuration is required")
 	}
@@ -164,8 +186,17 @@ func GetEffectiveConfig(cfg *Config) (*Config, error) {
 	}
 
 	if result.Stanza == "" {
-		stanza, err := GetStanza(result.ConfigPath, result.DbSU)
+		var stanza string
+		var err error
+		if requireSingle {
+			stanza, err = detectStanza(result.ConfigPath, result.DbSU, true)
+		} else {
+			stanza, err = GetStanza(result.ConfigPath, result.DbSU)
+		}
 		if err != nil {
+			if _, ambiguous := errors.AsType[ambiguousStanzas](err); ambiguous {
+				return nil, err
+			}
 			return nil, fmt.Errorf("cannot detect stanza: %w (use --stanza to specify)", err)
 		}
 		result.Stanza = stanza
@@ -193,21 +224,32 @@ func checkConfigExists(configPath, dbsu string) error {
 
 // RequireExplicitStanza returns the configured stanza names and an error when
 // cfg does not name a stanza explicitly while the config file defines more
-// than one. Destructive stanza-scoped commands (pb delete) call this so
-// auto-detection can never silently pick the first stanza as a deletion
-// target. Config read failures return nil: they surface with a precise error
-// through the normal resolution flow instead.
+// than one. Commands call this before prompting. The execution path resolves
+// its own target and reports any configuration read failure.
 func RequireExplicitStanza(cfg *Config) ([]string, error) {
 	if cfg != nil && cfg.Stanza != "" {
 		return nil, nil
 	}
 	effective := cfg.withDefaults()
 	stanzas, err := ListStanzaNames(effective.ConfigPath, effective.DbSU)
-	if err != nil || len(stanzas) <= 1 {
+	if err != nil {
 		return nil, nil
 	}
-	return stanzas, fmt.Errorf("%d stanzas configured (%s): specify --stanza explicitly to select the deletion target",
-		len(stanzas), strings.Join(stanzas, ", "))
+	if len(stanzas) > 1 {
+		return stanzas, ambiguousStanzas(stanzas)
+	}
+	return stanzas, nil
+}
+
+// ConfirmationConfig pins a unique discovered stanza before a prompt so later
+// steps cannot switch targets if the file changes. Missing configs are diagnosed
+// by execution as usual.
+func ConfirmationConfig(cfg *Config) (*Config, []string, error) {
+	names, err := RequireExplicitStanza(cfg)
+	if err != nil || len(names) != 1 {
+		return cfg, names, err
+	}
+	return commandConfig(cfg, &Config{Stanza: names[0]}), nil, nil
 }
 
 // buildPgBackRestArgs builds the argument list for pgbackrest command.
@@ -292,7 +334,14 @@ func commandFailure(command string, err error) error {
 		return errPgBackRestMissing
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return fmt.Errorf("pgbackrest %s: %w", command, exit)
+		switch {
+		case utils.IsPermissionError(err, ""):
+			return fmt.Errorf("pgbackrest %s: permission denied: %w", command, exit)
+		case IsBackupNotFoundError(err.Error()):
+			return fmt.Errorf("pgbackrest %s: backup not found: %w", command, exit)
+		default:
+			return fmt.Errorf("pgbackrest %s: %w", command, exit)
+		}
 	}
 	return fmt.Errorf("could not run pgbackrest %s", command)
 }

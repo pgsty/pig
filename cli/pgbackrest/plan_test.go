@@ -174,12 +174,30 @@ func TestBuildExpirePlanEmbedsDryRunOutput(t *testing.T) {
 	}
 	found := false
 	for _, check := range plan.Verifications {
-		if check.Name == "dry run" && check.Status == "ok" {
+		if check.Name == "dry run" && check.Status == "partial" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected ok dry-run verification, got %+v", plan.Verifications)
+		t.Fatalf("expected partial dry-run verification for a native warning, got %+v", plan.Verifications)
+	}
+}
+
+func TestExpirePreviewRedactsPathsAndIdentifiesUnknownRecords(t *testing.T) {
+	logs := []string{
+		"repo1: 18-1 remove archive, start = 0000000100000000, stop = 0000000100000001",
+		"repo1: 18-1 remove history file 00000002.history",
+		"repo1: remove expired backup history path 2024",
+		"repo1: remove expired backup history manifest 20240101-120000F.manifest.gz",
+	}
+	native := "INFO: [DRY-RUN] expire command begin 2.59.3: --dry-run\nINFO: [DRY-RUN] " + strings.Join(logs, "\nINFO: [DRY-RUN] ")
+	native += "\nINFO: [DRY-RUN] repo1: remove archive path /private/repository/archive/demo/18-1\nINFO: [DRY-RUN] expire command end: completed successfully (3ms)"
+	want := strings.Join(logs, "\n") + "\nrepo1: remove archive path 18-1"
+	if preview, partial := expirePreview(native); partial || preview != want {
+		t.Fatalf("preview = %q, partial = %v", preview, partial)
+	}
+	if preview, partial := expirePreview(native + "\nINFO: repo1: remove unrecognized private-value"); !partial || preview != want {
+		t.Fatalf("unknown record: preview = %q, partial = %v", preview, partial)
 	}
 }
 
@@ -316,6 +334,30 @@ func TestBuildDeletePlanSingleStanzaPins(t *testing.T) {
 	execCmd := plan.NextActions[0].Command
 	if !strings.Contains(execCmd, "--stanza pg-meta") || !strings.Contains(execCmd, "--yes") {
 		t.Fatalf("execute next action should pin stanza and carry --yes: %q", execCmd)
+	}
+}
+
+func TestRecoveryAndExpirationRequireUnambiguousStanza(t *testing.T) {
+	cfg := &Config{ConfigPath: writeTestConfig(t, "[first]\npg1-path=/data/first\n[second]\npg1-path=/data/second\n")}
+	opts := &RestoreOptions{Default: true, Yes: true}
+	for _, plan := range []*output.Plan{BuildRestorePlan(cfg, opts), BuildExpirePlan(cfg, &ExpireOptions{})} {
+		if len(plan.NextActions) != 0 || len(plan.Affects) != 0 || len(plan.Preconditions) != 1 || plan.Preconditions[0].Status != "blocked" {
+			t.Fatalf("ambiguous plan suggests an operation: %+v", plan)
+		}
+	}
+	if result := RestoreResult(cfg, opts); result.Code != output.CodePbAmbiguousStanza {
+		t.Fatalf("ambiguous restore: %+v", result)
+	}
+	if err := Restore(cfg, opts); err == nil || !strings.Contains(err.Error(), "--stanza") {
+		t.Fatalf("text restore with two stanzas: %v", err)
+	}
+	if err := Expire(cfg, &ExpireOptions{}); err == nil || !strings.Contains(err.Error(), "--stanza") {
+		t.Fatalf("expire with two stanzas: %v", err)
+	}
+	cfg.Stanza = "second"
+	plan := BuildRestorePlan(cfg, opts)
+	if !strings.Contains(plan.Command, "--stanza second") || plan.Affects[0].Name != "/data/second" {
+		t.Fatalf("explicit restore target: %+v", plan)
 	}
 }
 

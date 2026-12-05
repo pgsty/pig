@@ -130,7 +130,7 @@ func Expire(cfg *Config, opts *ExpireOptions) error {
 	if opts == nil {
 		return fmt.Errorf("expire options are required")
 	}
-	effCfg, err := GetEffectiveConfig(cfg)
+	effCfg, err := GetTargetConfig(cfg)
 	if err != nil {
 		return err
 	}
