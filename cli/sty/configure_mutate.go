@@ -319,11 +319,16 @@ func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old,
 	if err := globals.Set("pg_version", major, insertAfterExisting(globals, "node_repo_modules")...); err != nil {
 		return err
 	}
-	if old == 0 {
-		return nil
-	}
 	if mode == "fat" {
-		return rewriteFatInstancePackages(m, scopes, old, major)
+		if old == 0 {
+			old = pgver.DefaultMajor
+		}
+		return rewriteScopedPGPackages(m, scopes, old, major, "pg_extensions", "pg_packages")
+	}
+	if old == 0 {
+		// A template without all.vars.pg_version inherits Pigsty's default.
+		return rewriteScopedPGPackages(m, scopes, pgver.DefaultMajor, major,
+			"repo_packages", "repo_extra_packages", "pg_extensions", "pg_packages", "node_packages", "node_default_packages")
 	}
 	var pinned []inventory.Path
 	for _, scope := range scopes {
@@ -340,16 +345,14 @@ func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old,
 // Pigsty accepts comma- or whitespace-separated package aliases in each scalar.
 var pgPackagePrefix = regexp.MustCompile(`(^|[,[:space:]\p{Z}\x{85}])pg[0-9]+-`)
 
-// The fat repository caches every supported major. Only instance package
-// declarations follow the requested cluster major.
-func rewriteFatInstancePackages(m *inventory.Mutation, scopes []pgScope, old, major int) error {
+func rewriteScopedPGPackages(m *inventory.Mutation, scopes []pgScope, old, major int, keys ...string) error {
 	from, to := fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major)
 	replacePrefix := func(match string) string { return strings.Replace(match, from, to, 1) }
 	for _, scope := range scopes {
 		if scope.major != major {
 			continue
 		}
-		for _, key := range []string{"pg_extensions", "pg_packages"} {
+		for _, key := range keys {
 			value, ok := scope.vars.LookupKey(key)
 			if !ok {
 				continue
@@ -647,8 +650,10 @@ func ensureLocaleSettings(mutation *inventory.Mutation) error {
 	}
 	anchor := "pg_version"
 	for _, locale := range locales {
-		if err := globals.Set(locale.key, "C.UTF-8", inventory.AfterKey(anchor), inventory.WithInlineComment(locale.comment)); err != nil {
-			return err
+		if _, exists := globals.Lookup(locale.key); !exists {
+			if err := globals.Set(locale.key, "C.UTF-8", inventory.AfterKey(anchor), inventory.WithInlineComment(locale.comment)); err != nil {
+				return err
+			}
 		}
 		anchor = locale.key
 	}
@@ -665,6 +670,9 @@ func replacePasswordsInMutation(mutation *inventory.Mutation) ([]string, error) 
 		"haproxy_admin_password",
 		"minio_secret_key",
 		"etcd_root_password",
+		"mysql_root_password",
+		"mysql_monitor_password",
+		"mysql_cluster_password",
 	}
 	generated := make([]string, 0, len(prefixKeys)+7)
 	for _, key := range prefixKeys {

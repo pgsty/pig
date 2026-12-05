@@ -865,6 +865,29 @@ func TestMutateTemplateProxyInsertion(t *testing.T) {
 	}
 }
 
+func TestMutateTemplateImplicitPGVersionPreservesPinsAndExplicitLocale(t *testing.T) {
+	content := `all:
+  children:
+    pinned:
+      vars:
+        pg_version: 18
+        pg_extensions: [pg18-gis]
+  vars:
+    repo_packages: [pg18-core, vendor-pg18-addon]
+    pg_locale: C # explicit
+    pg_lc_collate: POSIX
+`
+	got, _, _, err := mutateTemplate(content, mutationOptions{Mode: "ha/simu", PGVersion: 15, LocaleAvailable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"pg_version: 15", "pg_extensions: [pg18-gis]", "pg15-core", "vendor-pg18-addon", "pg_locale: C # explicit", "pg_lc_collate: POSIX", "pg_lc_ctype: C.UTF-8"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+}
+
 func TestMutateTemplateLocaleNeedsPgVersionLine(t *testing.T) {
 	content := `all:
   vars:
@@ -1017,6 +1040,9 @@ func TestMutateTemplatePasswordGeneration(t *testing.T) {
     haproxy_admin_password: pigsty
     minio_secret_key: S3User.MinIO
     etcd_root_password: Etcd.Root
+    mysql_root_password: demo-root
+    mysql_monitor_password: demo-monitor
+    mysql_cluster_password: demo-cluster
     sample_token: DBUser.Meta
 `
 	got, generated, _, err := mutateTemplate(content, mutationOptions{
@@ -1030,8 +1056,8 @@ func TestMutateTemplatePasswordGeneration(t *testing.T) {
 	if len(generated) == 0 {
 		t.Fatal("expected generated secrets metadata")
 	}
-	if len(generated) != 9 {
-		t.Fatalf("generated identifiers = %v, want eight keys plus DBUser.Meta", generated)
+	if len(generated) != 12 || strings.Contains(got, ": demo-") {
+		t.Fatalf("expected eleven rotated password keys plus the DBUser.Meta token, got identifiers %v", generated)
 	}
 	for _, token := range []string{"DBUser.Meta", "S3User.Backup", "Vibe.Coding"} {
 		if strings.Contains(got, token) {
