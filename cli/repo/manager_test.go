@@ -203,6 +203,10 @@ func TestEmbeddedELCatalogFollowsPigstyRepoOptions(t *testing.T) {
 		t.Fatalf("appstream content missing PostgreSQL exclusion:\n%s", appstream.Content())
 	}
 
+	if epel := m.Map["epel"]; epel == nil || !strings.Contains(epel.Content(), "\nexcludepkgs=pgbouncer\n") {
+		t.Fatal("EPEL must yield pgbouncer to the PostgreSQL repositories")
+	}
+
 	docker := m.Map["docker-ce"]
 	if docker == nil {
 		t.Fatal("docker-ce repository not loaded")
@@ -212,6 +216,31 @@ func TestEmbeddedELCatalogFollowsPigstyRepoOptions(t *testing.T) {
 	}
 	if got := docker.Meta["skip_if_unavailable"]; got != "1" {
 		t.Fatalf("docker-ce skip_if_unavailable = %q, want 1", got)
+	}
+}
+
+func TestEmbeddedELRepositoryPriorities(t *testing.T) {
+	for _, version := range []string{"8", "9", "10"} {
+		for _, arch := range []string{"x86_64", "aarch64"} {
+			t.Run("el"+version+"/"+arch, func(t *testing.T) {
+				withELConfig(t, GetMajorVersionFromCode("el"+version), version, version+".0")
+				config.OSArch = arch
+				m := newELManager(version)
+				m.OsArch = arch
+				if err := m.LoadData(nil); err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]string{"pigsty-local": "1", "pigsty-pgsql": "10", "pigsty-infra": "20"}
+				for _, name := range m.Module["pgdg"] {
+					want[name] = "40"
+				}
+				for _, r := range m.List {
+					if got := r.Meta["priority"]; got != want[r.Name] {
+						t.Errorf("%s priority = %q, want %q", r.Name, got, want[r.Name])
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -274,6 +303,9 @@ func TestEmbeddedDEBCatalogModulesArePlatformFiltered(t *testing.T) {
 	if err := d11.LoadData(nil); err != nil {
 		t.Fatalf("LoadData(d11) returned error: %v", err)
 	}
+	if pgdg := d11.Map["pgdg"]; pgdg == nil || pgdg.Key != "pgdg-apt" || !strings.Contains(pgdg.Content(), "https://apt-archive.postgresql.org/pub/repos/apt/ bullseye-pgdg main") {
+		t.Fatal("Debian 11 needs the signed PGDG archive")
+	}
 	if len(d11.Module["beta"]) != 0 {
 		t.Fatalf("Debian 11 beta module = %v, want empty", d11.Module["beta"])
 	}
@@ -289,7 +321,11 @@ func TestEmbeddedEL7CatalogIsAvailableWithoutModuleHotfixes(t *testing.T) {
 	if len(m.List) != 17 || len(m.Map) != 17 {
 		t.Fatalf("EL7 repository count: list=%d map=%d, want 17", len(m.List), len(m.Map))
 	}
+	wantPriority := map[string]string{"pigsty-local": "1", "pigsty-pgsql": "11", "pigsty-infra": "12"}
 	for _, repository := range m.List {
+		if got := repository.Meta["priority"]; got != wantPriority[repository.Name] {
+			t.Errorf("EL7 %s priority = %q, want %q", repository.Name, got, wantPriority[repository.Name])
+		}
 		if !slices.Contains(repository.Releases, 7) {
 			t.Fatalf("non-EL7 repository loaded for EL7: %+v", repository)
 		}

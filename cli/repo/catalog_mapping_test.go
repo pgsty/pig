@@ -142,7 +142,8 @@ func TestUbuntuRepoReleasePolicy(t *testing.T) {
 
 	assertReleases("base", "Ubuntu Basic", "deb", "x86_64", []int{22, 24, 26})
 	assertReleases("base", "Ubuntu Basic", "deb", "aarch64", []int{22, 24, 26})
-	assertReleases("pgdg", "PGDG", "deb", "x86_64", []int{11, 12, 13, 22, 24, 26})
+	assertReleases("pgdg", "PGDG", "deb", "x86_64", []int{12, 13, 22, 24, 26})
+	assertReleases("pgdg", "PGDG Archive", "deb", "x86_64", []int{11})
 	assertReleases("haproxyu", "Haproxy Ubuntu", "deb", "x86_64", []int{24, 26})
 	assertReleases("timescaledb", "TimescaleDB", "deb", "x86_64", []int{11, 12, 13, 22, 24, 26})
 	assertReleases("redis", "Redis", "deb", "x86_64", []int{11, 12, 22, 24, 26})
@@ -190,7 +191,7 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 	assertRepo("docker-ce", "Docker CE", "rpm", "x86_64", []int{7, 8, 9, 10}, "")
 	assertRepo("timescaledb", "TimescaleDB", "rpm", "aarch64", []int{7, 8, 9, 10}, "")
 	assertRepo("grafana", "Grafana", "rpm", "x86_64", []int{7, 8, 9, 10}, "")
-	assertRepo("pigsty-pgsql", "Pigsty PGSQL", "rpm", "aarch64", []int{7, 8, 9, 10}, "")
+	assertRepo("pigsty-pgsql", "Pigsty PGSQL", "rpm", "aarch64", []int{8, 9, 10}, "")
 	assertRepo("base", "EL 7 Base", "rpm", "x86_64", []int{7}, "https://archive.kernel.org/centos-vault/7.9.2009/os/$basearch/")
 	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "x86_64", []int{9, 10}, "")
 	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "aarch64", []int{9, 10}, "")
@@ -237,12 +238,17 @@ func TestEmbeddedEL7SpecialGroupBetweenELAndDEB(t *testing.T) {
 		t.Fatalf("repository group order must be shared EL, special EL7, then DEB: el=%d special=%d deb=%d", elStart, specialStart, debStart)
 	}
 
-	var special []Repository
-	if err := yaml.Unmarshal([]byte(catalog[specialStart:debStart]), &special); err != nil {
-		t.Fatalf("failed to parse special EL7 group: %v", err)
+	var shared []Repository
+	if err := yaml.Unmarshal([]byte(catalog[elStart:specialStart]), &shared); err != nil {
+		t.Fatalf("failed to parse shared EL group: %v", err)
 	}
-	if len(special) != 6 {
-		t.Fatalf("special EL7 group contains %d repositories, want 6", len(special))
+	var el []Repository
+	if err := yaml.Unmarshal([]byte(catalog[elStart:debStart]), &el); err != nil {
+		t.Fatalf("failed to parse EL catalog: %v", err)
+	}
+	special := el[len(shared):]
+	if len(special) != 10 {
+		t.Fatalf("special EL7 group contains %d repositories, want 10", len(special))
 	}
 	for _, r := range special {
 		if len(r.Releases) != 1 || r.Releases[0] != 7 {
@@ -253,10 +259,6 @@ func TestEmbeddedEL7SpecialGroupBetweenELAndDEB(t *testing.T) {
 		}
 	}
 
-	var shared []Repository
-	if err := yaml.Unmarshal([]byte(catalog[elStart:specialStart]), &shared); err != nil {
-		t.Fatalf("failed to parse shared EL group: %v", err)
-	}
 	sharedEL7 := make(map[string]bool)
 	for _, r := range shared {
 		if slices.Contains(r.Releases, 7) {
@@ -267,8 +269,7 @@ func TestEmbeddedEL7SpecialGroupBetweenELAndDEB(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"pigsty-local", "pigsty-infra", "pigsty-pgsql", "nginx", "docker-ce",
-		"pgdg-common", "pgdg15", "pgdg-extras", "pgdg15-nonfree",
+		"pigsty-local", "nginx", "docker-ce", "pgdg-extras", "pgdg15-nonfree",
 		"timescaledb", "grafana",
 	} {
 		if !sharedEL7[name] {
