@@ -71,8 +71,8 @@ Examples:
 		// Plan mode: show plan without executing install.
 		if installPlan {
 			plan, err := install.BuildInstallPlan(pgVer, args, ext.PackagePlanOptions{Target: target, Yes: installYes, NoTranslation: installNoTranslation})
-			if err != nil && output.StatusCodeOf(err, 0) != 0 {
-				return handleExtProbeError(err)
+			if err != nil {
+				return handleAuxResult(output.Fail(output.StatusCodeOf(err, output.GenericOpFailed(output.MODULE_EXT)), err.Error()))
 			}
 			return handlePlanOutput(plan)
 		}

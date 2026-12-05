@@ -2,6 +2,7 @@ package ext
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/csv"
 	"fmt"
 	"os"
@@ -43,6 +44,7 @@ func ReloadCatalog(paths ...string) (err error) {
 func NewExtensionCatalog(paths ...string) (*ExtensionCatalog, error) {
 	ec := &ExtensionCatalog{DataPath: "embedded"}
 	var data []byte
+	explicitPaths := len(paths)
 	var defaultCsvPath string
 	if config.ConfigDir != "" {
 		defaultCsvPath = filepath.Join(config.ConfigDir, "extension.csv")
@@ -51,8 +53,14 @@ func NewExtensionCatalog(paths ...string) (*ExtensionCatalog, error) {
 		}
 	}
 
-	for _, path := range paths {
+	for i, path := range paths {
 		if fileData, err := os.ReadFile(path); err == nil {
+			// git show v1.11.0:cli/ext/assets/extension.csv | sha256sum
+			// Only supersede the unmodified official cache loaded by default.
+			if i >= explicitPaths && fmt.Sprintf("%x", sha256.Sum256(fileData)) == "9a901fd39aa7bb0f997a9086329a81f9425dd5773a96e6dc01b2fd47661d1a82" {
+				logrus.Debug("using embedded catalog in place of the v1.11.0 cache")
+				continue
+			}
 			logrus.Debugf("check extension csv data file: %s", path)
 			data = fileData
 			ec.DataPath = path

@@ -376,6 +376,17 @@ func TestEmbeddedCatalogPG19ContribAndActiveAvailabilityWindow(t *testing.T) {
 		}
 	})
 
+	for _, platform := range []struct{ typ, code string }{{config.DistroEL, "el9"}, {config.DistroDEB, "u24"}} {
+		t.Run(platform.code+"_pg18", func(t *testing.T) {
+			t.Cleanup(withCategoryAliasTestEnv(t, platform.typ, platform.code, "amd64", ec.Extensions))
+			names := []string{"pg_plan_advice", "pg_stash_advice"}
+			res := ResolveExtensionPackages(18, names, false)
+			if !slices.Equal(res.NoPackage, names) || len(res.Packages) != 0 {
+				t.Fatalf("PG18 resolved PG19-only modules: %+v", res)
+			}
+		})
+	}
+
 	postgisAvail := buildExtensionAvailData(ec.ExtNameMap["postgis"])
 	for _, entry := range postgisAvail.Matrix {
 		if entry.PG < 15 || entry.PG > 19 {

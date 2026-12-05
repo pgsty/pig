@@ -156,6 +156,11 @@ func (e *Extension) Availability(distroCode string) string {
 
 // PackageName returns the package name of the extension according to the OS type
 func (e *Extension) PackageName(pgVer int) string {
+	// A shared server/contrib package exists even when this extension does not.
+	// The published extension version list covers the active major window.
+	if e.Contrib && pgver.IsActive(pgVer) && len(e.PgVer) > 0 && !slices.Contains(e.PgVer, strconv.Itoa(pgVer)) {
+		return ""
+	}
 	if e.Pkg == "openhalo" {
 		if (config.OSType == config.DistroEL || config.OSType == config.DistroDEB) &&
 			openHaloAvailableOn(config.OSCode) && (pgVer == 0 || pgVer == 19) {
