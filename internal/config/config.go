@@ -244,7 +244,10 @@ func InitConfigWithOptions(inventory, pigstyHome string, options InitOptions) er
 	}
 
 	// setup pigsty home
-	PigstyHome = findPigstyHome(pigstyHome)
+	PigstyHome, err = findPigstyHome(pigstyHome)
+	if err != nil {
+		return fmt.Errorf("failed to resolve Pigsty home: %w", err)
+	}
 
 	// setup inventory and retain its value-free provenance/status descriptor
 	PigstyInventorySource = resolveInventorySource(inventory, PigstyHome)
@@ -315,40 +318,23 @@ func readDefaultConfig() error {
 	return nil
 }
 
-func findPigstyHome(pigstyHome string) string {
-	var pigstyHomePath string
-	if pigstyHome != "" {
-		if !filepath.IsAbs(pigstyHome) {
-			cwd, err := os.Getwd()
-			if err != nil {
-				logrus.Warnf("failed to get current working directory: %v", err)
-				cwd = "."
-			}
-			pigstyHome = filepath.Join(cwd, pigstyHome)
+func findPigstyHome(selected string) (string, error) {
+	if selected == "" {
+		selected = viper.GetString("home")
+	}
+	if selected != "" {
+		// Commands that require an existing deployment validate this path themselves.
+		path, err := ExpandHomePathE(selected)
+		if err != nil {
+			return "", err
 		}
-		pigstyHomePath = filepath.Clean(pigstyHome)
-		if !validatePigstyHome(pigstyHomePath) {
-			logrus.Debugf("pigsty home from cli arg does not contain ansible.cfg: %s", pigstyHomePath)
-		}
-		logrus.Debugf("pigsty home from cli arg: %s", pigstyHomePath)
-		return pigstyHomePath
+		return filepath.Abs(path)
 	}
-
-	// if pigstyHomePath is not set or not valid, use home from config
-	pigstyHomePath = viper.GetString("home")
-	if validatePigstyHome(pigstyHomePath) {
-		logrus.Debugf("pigsty home from config: %s", pigstyHomePath)
-		return pigstyHomePath
+	defaultHome := filepath.Join(HomeDir, "pigsty")
+	if validatePigstyHome(defaultHome) {
+		return defaultHome, nil
 	}
-
-	pigstyHomePath = filepath.Join(HomeDir, "pigsty")
-	if validatePigstyHome(pigstyHomePath) {
-		logrus.Debugf("pigsty home from default: %s", pigstyHomePath)
-		return pigstyHomePath
-	}
-
-	logrus.Debugf("pigsty home not found")
-	return ""
+	return "", nil
 }
 
 func validatePigstyHome(pigstyHomePath string) bool {

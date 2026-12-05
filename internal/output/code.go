@@ -353,6 +353,7 @@ const (
 // System module specific codes (MODULE_SYSTEM = 990000)
 const (
 	CodeSystemInvalidArgs   = MODULE_SYSTEM + CAT_PARAM + 1     // Invalid command/flag/arguments
+	CodeSystemConfigInvalid = MODULE_SYSTEM + CAT_CONFIG + 1    // PIG configuration initialization failed
 	CodeSystemCommandFailed = MODULE_SYSTEM + CAT_OPERATION + 1 // Unclassified command execution failure
 )
 

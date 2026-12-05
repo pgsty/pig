@@ -711,6 +711,13 @@ func TestEmitStructuredExecutionErrorText(t *testing.T) {
 	}
 }
 
+func TestUnhandledExecutionConfigFailure(t *testing.T) {
+	err := fmt.Errorf("%w: failed to read configuration", errConfigInit)
+	if got := unhandledExecutionCode(err); got != output.CodeSystemConfigInvalid || output.ExitCode(got) != 8 {
+		t.Fatalf("configuration error code = %d, exit = %d", got, output.ExitCode(got))
+	}
+}
+
 func TestEmitStructuredExecutionErrorNonUsage(t *testing.T) {
 	origFormat := config.OutputFormat
 	defer func() {

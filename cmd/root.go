@@ -56,6 +56,8 @@ func commandModulePreRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+var errConfigInit = errors.New("failed to initialize PIG configuration")
+
 func initAllForCommand(cmd *cobra.Command) error {
 	if debug {
 		logLevel = "debug"
@@ -70,7 +72,7 @@ func initAllForCommand(cmd *cobra.Command) error {
 		return nil
 	}
 	if err := config.InitConfigWithOptions(inventory, pigstyHome, commandInitOptions(cmd)); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errConfigInit, err)
 	}
 	if configuredLicense := config.GetLicense(); configuredLicense != "" {
 		license.InitLicense(configuredLicense)
@@ -228,8 +230,10 @@ func Execute() {
 		if shouldLogExecutionError(err) {
 			logrus.WithError(err).Error("command execution failed")
 		}
-		// Preserve subprocess exit codes using ExitCode helper
-		os.Exit(utils.ExitCode(err))
+		if _, coded := errors.AsType[*utils.ExitCodeError](err); coded {
+			os.Exit(utils.ExitCode(err))
+		}
+		os.Exit(output.ExitCode(unhandledExecutionCode(err)))
 	}
 }
 
@@ -253,15 +257,21 @@ func emitStructuredExecutionError(err error, args []string) (int, bool) {
 		return 0, false
 	}
 
-	code := output.CodeSystemCommandFailed
-	if isUsageExecutionError(err) {
-		code = output.CodeSystemInvalidArgs
-	}
-	result := output.Fail(code, err.Error())
+	result := output.Fail(unhandledExecutionCode(err), err.Error())
 	if printErr := output.Print(result); printErr != nil {
 		return 0, false
 	}
 	return result.ExitCode(), true
+}
+
+func unhandledExecutionCode(err error) int {
+	if errors.Is(err, errConfigInit) {
+		return output.CodeSystemConfigInvalid
+	}
+	if isUsageExecutionError(err) {
+		return output.CodeSystemInvalidArgs
+	}
+	return output.CodeSystemCommandFailed
 }
 
 func shouldLogExecutionError(err error) bool {

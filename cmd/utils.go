@@ -354,7 +354,7 @@ func wrapSilentExitSilence(cmd *cobra.Command) {
 
 func structuredParamError(module int, command, message, detail string, args []string, params map[string]interface{}) error {
 	if !config.IsStructuredOutput() {
-		return fmt.Errorf("%s", detail)
+		return &utils.ExitCodeError{Code: output.ExitCode(output.GenericParamError(module)), Err: errors.New(detail)}
 	}
 	data := &legacyCommandData{
 		Command: command,

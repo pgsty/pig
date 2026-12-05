@@ -135,12 +135,39 @@ func TestFindPigstyHomeKeepsExplicitInvalidHome(t *testing.T) {
 		viper.Reset()
 	}()
 
-	root := t.TempDir()
-	HomeDir = filepath.Join(root, "user")
+	HomeDir = t.TempDir()
+	t.Setenv("PIGSTY_INVENTORY", "")
+	t.Setenv("PIGSTY_HOME", "")
 	viper.Reset()
-	explicit := filepath.Join(root, "not-installed-yet")
-	if got := findPigstyHome(explicit); got != explicit {
-		t.Fatalf("explicit home = %q, want %q", got, explicit)
+	viper.SetEnvPrefix("PIGSTY")
+	viper.AutomaticEnv()
+	installed := filepath.Join(HomeDir, "pigsty")
+	if err := os.Mkdir(installed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installed, "ansible.cfg"), []byte("[defaults]\ninventory=production.yml\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := findPigstyHome(""); err != nil || got != installed {
+		t.Fatalf("discovered home = %q, %v", got, err)
+	}
+	viper.SetDefault("home", "~/from-config")
+	for _, tc := range []struct{ flag, env, want string }{
+		{"", "", "from-config"},
+		{"", "~/from-env", "from-env"},
+		{"~/from-flag", "~/from-env", "from-flag"},
+	} {
+		t.Setenv("PIGSTY_HOME", tc.env)
+		got, err := findPigstyHome(tc.flag)
+		if err != nil || got != filepath.Join(HomeDir, tc.want) {
+			t.Fatalf("selected home = %q, %v; want %s", got, err, tc.want)
+		}
+		if src := resolveInventorySource("", got); src.Type != InventorySourceMissing || src.Path != filepath.Join(got, "pigsty.yml") {
+			t.Fatalf("selected inventory = %+v", src)
+		}
+		if src := resolveInventorySource(filepath.Join(installed, "other.yml"), got); src.Tier != InventorySourceFlag || src.Path != filepath.Join(installed, "other.yml") {
+			t.Fatalf("explicit inventory = %+v", src)
+		}
 	}
 }
 

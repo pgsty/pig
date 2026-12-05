@@ -44,26 +44,25 @@ printf 'query_result_42 %s\n' "$2"
 	}
 	const dsn = "postgresql://user:" + marker + "@localhost/db"
 	for _, tc := range []struct {
-		args     []string
-		want     string
-		code     int
-		textExit int
+		args []string
+		want string
+		code int
 	}{
-		{[]string{"pg", "psql", "-c", sql}, "query_result_42 postgres", 0, 0},
-		{[]string{"pg", "psql", "sales-2026 订单", "-c", sql}, "query_result_42 sales-2026 订单", 0, 0},
-		{[]string{"pg", "psql", dsn}, "database name", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "psql", "dbname=" + marker}, "database name", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "ps", "-u", "password=" + marker}, "username", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "ps", "-d", dsn}, "database name", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "kill", "--plan", "-d", dsn}, "database name", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "kill", "-u", dsn, "--pid", "-1"}, "invalid pid", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "kill", "-s", marker}, "invalid session state", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pg", "kill", "-q", "'" + marker}, "invalid query pattern", output.GenericParamError(output.MODULE_PG), 1},
-		{[]string{"pe", "get", "--host", "user:" + marker + "@localhost"}, "--host", output.GenericParamError(output.MODULE_PE), 1},
-		{[]string{"pe", "reload", "--port", "65536"}, "--port", output.GenericParamError(output.MODULE_PE), 2},
-		{[]string{"pe", "reload", "-p", "99999999999999999999"}, "--port", output.GenericParamError(output.MODULE_PE), 2},
-		{[]string{"pe", "reload", "--port=" + marker}, "--port", output.GenericParamError(output.MODULE_PE), 2},
-		{[]string{"pe", "get", "-p"}, "--port", output.GenericParamError(output.MODULE_PE), 2},
+		{[]string{"pg", "psql", "-c", sql}, "query_result_42 postgres", 0},
+		{[]string{"pg", "psql", "sales-2026 订单", "-c", sql}, "query_result_42 sales-2026 订单", 0},
+		{[]string{"pg", "psql", dsn}, "database name", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "psql", "dbname=" + marker}, "database name", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "ps", "-u", "password=" + marker}, "username", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "ps", "-d", dsn}, "database name", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "kill", "--plan", "-d", dsn}, "database name", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "kill", "-u", dsn, "--pid", "-1"}, "invalid pid", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "kill", "-s", marker}, "invalid session state", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pg", "kill", "-q", "'" + marker}, "invalid query pattern", output.GenericParamError(output.MODULE_PG)},
+		{[]string{"pe", "get", "--host", "user:" + marker + "@localhost"}, "--host", output.GenericParamError(output.MODULE_PE)},
+		{[]string{"pe", "reload", "--port", "65536"}, "--port", output.GenericParamError(output.MODULE_PE)},
+		{[]string{"pe", "reload", "-p", "99999999999999999999"}, "--port", output.GenericParamError(output.MODULE_PE)},
+		{[]string{"pe", "reload", "--port=" + marker}, "--port", output.GenericParamError(output.MODULE_PE)},
+		{[]string{"pe", "get", "-p"}, "--port", output.GenericParamError(output.MODULE_PE)},
 	} {
 		for _, format := range []string{"text", "json", "yaml"} {
 			t.Run(strings.Join(tc.args[:2], "/")+"/"+tc.want+"/"+format, func(t *testing.T) {
@@ -75,9 +74,6 @@ printf 'query_result_42 %s\n' "$2"
 				err := child.Run()
 				both := stdout.String() + stderr.String()
 				wantExit := output.ExitCode(tc.code)
-				if format == "text" {
-					wantExit = tc.textExit
-				}
 				if child.ProcessState == nil || child.ProcessState.ExitCode() != wantExit || strings.Contains(both, marker) || !strings.Contains(both, tc.want) {
 					t.Fatalf("unexpected output or exit: %v\n%s", err, both)
 				}
