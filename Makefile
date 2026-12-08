@@ -3,7 +3,7 @@
 # Mtime     :   2026-08-14
 # Copyright (C) 2018-2026 Ruohang Feng
 #==============================================================#
-VERSION=v1.12.0
+VERSION=v1.12.1
 PIG_VERSION:=$(patsubst v%,%,$(VERSION))
 PIGSTY_VERSION:=4.7.0
 GORELEASER_VERSION:=v2.20.3

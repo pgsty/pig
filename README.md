@@ -2,7 +2,7 @@
 
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
-[![Version: v1.12.0](https://img.shields.io/badge/version-v1.12.0-slategray?style=flat)](#pig-1120)
+[![Version: v1.12.1](https://img.shields.io/badge/version-v1.12.1-slategray?style=flat)](#pig-1121)
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Extensions: 632](https://img.shields.io/badge/extensions-632-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
@@ -13,17 +13,17 @@
 Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's catalog lists [632 extensions](https://pigsty.io/ext/list).
 
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
-Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of 2,818 catalogued PostgreSQL extensions.
+Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
 
-## PIG 1.12.0
+## PIG 1.12.1
 
-PostgreSQL 19 joins the supported versions. A fresh host still defaults to PostgreSQL 18, and PostgreSQL 20 testing is opt-in. The catalog adds seven extensions and updates 98 existing version entries.
+The December 8 catalog refresh updates 30 extension versions, including Citus 15.0.0, MobilityDB 1.3.3, and TimescaleDB 2.32.2. Packages now cover all 26 PostgreSQL 19 combinations marked missing in v1.12.0. Use `pig ext avail <name>` to check a specific platform. [Release notes](https://pig.pgsty.com/release/pig-1.12.1/)
 
-Upgrade PIG before running `pig repo reload` on v1.11.0 hosts. Back up any custom catalog first, then re-add the repository modules you use to apply their publisher keys. Scripts that delete named repository definitions now need `-y`. Preview the affected files with `pig repo rm <module> --plan`. See the [repository upgrade instructions](https://pig.pgsty.com/repo/#repo-reload) and [release notes](https://pig.pgsty.com/release/).
+If you use a cached extension catalog, back up any local edits before running `pig ext reload` under the account that uses it. Hosts upgrading from v1.11.0 should follow the [repository and catalog migration instructions](https://pig.pgsty.com/release/pig-1.12.0/#upgrade).
 
 ## Current catalog snapshot
 
-The bundled extension catalog contains **632 entries**, including packaged SQL utilities. The entries map to **525** distinct package names when PostgreSQL contrib modules are included, and the package view used for availability reports covers **462** non-contrib package families. The full PGEXT.CLOUD directory contains **2,818** ecosystem entries, including packaged, source-only, and provider-specific extensions.
+The bundled extension catalog contains **632 entries**, including packaged SQL utilities. The entries map to **525** distinct package names when PostgreSQL contrib modules are included, and the package view used for availability reports covers **462** non-contrib package families. The December 8 PGEXT.CLOUD snapshot contains **2,914** ecosystem entries, including packaged, source-only, and provider-specific extensions.
 
 Use `pig ext avail` to check package availability for your platform and PostgreSQL major. Run `pig ext reload` to use a newer catalog in place of the bundled **632-entry** snapshot.
 
