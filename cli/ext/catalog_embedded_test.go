@@ -468,7 +468,7 @@ func TestInfraAliasIncludesKESAndOpenBao(t *testing.T) {
 	}
 }
 
-func TestEmbeddedCatalogPgpoolAdmVsPgVariablesDEBPG19(t *testing.T) {
+func TestEmbeddedCatalogPgpoolAdmAndPgVariablesDEBPG19(t *testing.T) {
 	ec := loadEmbeddedCatalogForTest(t)
 	pgpoolAdm := ec.ExtNameMap["pgpool_adm"]
 	pgVariables := ec.ExtNameMap["pg_variables"]
@@ -477,6 +477,9 @@ func TestEmbeddedCatalogPgpoolAdmVsPgVariablesDEBPG19(t *testing.T) {
 	}
 	if !slices.Contains(pgpoolAdm.DebPg, "19") {
 		t.Fatalf("expected pgpool_adm deb_pg to include 19, got %v", pgpoolAdm.DebPg)
+	}
+	if !slices.Contains(pgVariables.DebPg, "19") {
+		t.Fatalf("expected pg_variables deb_pg to include 19, got %v", pgVariables.DebPg)
 	}
 
 	pgpoolMatrix := pgpoolAdm.GetPkgMatrix()
@@ -490,11 +493,11 @@ func TestEmbeddedCatalogPgpoolAdmVsPgVariablesDEBPG19(t *testing.T) {
 			if !pgpoolAdm.Available(19) {
 				t.Errorf("pgpool_adm Available(19) = false on %s/%s, want true", osCode, arch)
 			}
-			if cell := pgVarsMatrix.Get(osCode, arch, 19); cell == nil || cell.State != PkgMiss {
-				t.Errorf("pg_variables %s/%s PG19 cell = %+v, want PkgMiss", osCode, arch, cell)
+			if cell := pgVarsMatrix.Get(osCode, arch, 19); cell == nil || cell.State != PkgAvail || cell.Org != OrgPigsty {
+				t.Errorf("pg_variables %s/%s PG19 cell = %+v, want an available Pigsty package", osCode, arch, cell)
 			}
-			if pgVariables.Available(19) {
-				t.Errorf("pg_variables Available(19) = true on %s/%s, want false", osCode, arch)
+			if !pgVariables.Available(19) {
+				t.Errorf("pg_variables Available(19) = false on %s/%s, want true", osCode, arch)
 			}
 		}
 	}
