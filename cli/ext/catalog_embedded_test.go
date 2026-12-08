@@ -400,9 +400,9 @@ func TestEmbeddedCatalogPG19ContribAndActiveAvailabilityWindow(t *testing.T) {
 		t.Fatalf("expected postgis availability table to show n/a for el8 PG 19 slots")
 	}
 
-	// Verify refreshed embedded matrix carries live PG 19 availability on supported OSes and none on el8.
+	// IvorySQL ships its own PG19 kernel on both EL8 architectures.
 	pg19ByOS := make(map[string]int)
-	el8PG19NA := 0
+	el8IvorySQL := make(map[string]bool)
 	for _, item := range ec.Extensions {
 		for _, entry := range item.GetPkgMatrix() {
 			if entry == nil || entry.PG != 19 {
@@ -411,13 +411,20 @@ func TestEmbeddedCatalogPG19ContribAndActiveAvailabilityWindow(t *testing.T) {
 			if entry.State == PkgAvail {
 				pg19ByOS[entry.OS]++
 			}
-			if entry.OS == "el8" && entry.State == PkgNA {
-				el8PG19NA++
+			if entry.OS == "el8" {
+				if item.Pkg == "ivorysql" {
+					if entry.State != PkgAvail || entry.Org != OrgPigsty {
+						t.Errorf("expected Pigsty IvorySQL on EL8 %s, got %+v", entry.Arch, entry)
+					}
+					el8IvorySQL[entry.Arch] = true
+				} else if entry.State != PkgNA {
+					t.Errorf("expected %s to be N/A on EL8 %s PG19, got %s", item.Name, entry.Arch, entry.State)
+				}
 			}
 		}
 	}
-	if pg19ByOS["el8"] != 0 || el8PG19NA == 0 {
-		t.Fatalf("expected el8 PG19 slots to be N/A only, got avail=%d na=%d", pg19ByOS["el8"], el8PG19NA)
+	if !el8IvorySQL["amd64"] || !el8IvorySQL["arm64"] {
+		t.Fatalf("missing EL8 PG19 IvorySQL architecture in %v", el8IvorySQL)
 	}
 	for _, osCode := range []string{"el9", "el10", "d12", "d13", "u22", "u24", "u26"} {
 		if pg19ByOS[osCode] < 500 {

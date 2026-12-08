@@ -147,7 +147,7 @@ func TestResolveRPMBuildSpecAndPG(t *testing.T) {
 	}{
 		{pkg: "openhalo", wantSpec: "openhalodb-19", wantPG: "19"},
 		{pkg: "openhalodb-19", wantSpec: "openhalodb-19", wantPG: "19"},
-		{pkg: "ivorysql", wantSpec: "ivorysql", wantPG: "18"},
+		{pkg: "ivorysql", wantSpec: "ivorysql", wantPG: "19"},
 		{pkg: "babelfish-18", wantSpec: "babelfish", wantPG: "18"},
 		{pkg: "pgedge-17", wantSpec: "pgedge", wantPG: "17"},
 		{pkg: "orioledb-16", wantSpec: "orioledb", wantPG: "16"},
