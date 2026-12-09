@@ -139,6 +139,35 @@ Update status only with evidence. Run `bin/check_design.py` from the companion r
 of its checks. It validates metadata, bilingual pairing, anchors, and selected content rules;
 factual accuracy, evidence quality, and status still require review.
 
+## Release SOP
+
+1. Push the release commit to `main` and wait for its CI. Run `make tag` at that commit, push the
+   annotated tag, and wait for the GitHub Release workflow. Use its published assets and checksums.
+2. From a clean checkout of the tag, download the release's four archives, two RPMs, two DEBs and
+   `checksums.txt` into an empty, ignored `dist/`. Verify all eight files with
+   `(cd dist && shasum -a 256 -c checksums.txt)`. Run `make upload` to archive them under
+   `~/pgsty/repo/pkg/pig/vX.Y.Z/` and upload that directory to both mirrors. Download and verify
+   the public files against the GitHub manifest before switching any defaults.
+3. Update the default version, pinned usage example and date in each regional installer. Keep the
+   regional URL and script behavior in sync within each pair.
+
+   | Region | Repository installer | Website installer | Public installer URLs |
+   | --- | --- | --- | --- |
+   | China | `../repo/bin/pig.cc` | `../pigsty.cc/static/pig` | `https://repo.pigsty.cc/pig`, `https://pigsty.cc/pig` |
+   | Global | `../repo/bin/pig.io` | `../pigsty.io/static/pig` | `https://repo.pigsty.io/pig`, `https://pigsty.io/pig` |
+
+   Run `bash -n` on all four scripts. Write `X.Y.Z` and a newline to `../repo/pkg/pig/latest`
+   (`pig update` reads the version without a leading `v`). Use `rclone copyto --checksum` to copy
+   the matching installer to `/pig` and the pointer to `/pkg/pig/latest` under each storage root,
+   `cos:/repo-1304744452` for China and `cf:/repo` for global. Refresh both paths with
+   `../repo/bin/cdn-purge --url /pig /pkg/pig/latest --wait`.
+4. Commit each site's `static/pig` separately. On site deployment, verify the four public installer
+   URLs above and both mirrors' `/pkg/pig/latest` without cache-busting parameters. Exercise a
+   default install and an upgrade from the previous release on Linux, then check `pig version`.
+5. Publish the bilingual release notes and official checksums in `../pig.pgsty.com`, set
+   `version` and `source_version` in `hugo.yaml`, run `make docs-check`, and verify both live
+   release and download pages. Report any site or mirror still serving an older version.
+
 ## Validation
 
 Run `git diff --check` for every change. For Go code or embedded-asset changes, run focused tests
