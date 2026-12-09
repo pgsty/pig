@@ -1,6 +1,6 @@
 module pig
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/gofrs/uuid/v5 v5.5.1

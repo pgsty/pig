@@ -551,7 +551,7 @@ RUN pig repo set && pig install -y -v 18 pgsql pg_duckdb timescaledb postgis pgv
 
 **Build Extension**
 
-You can even build RPM / DEB packages directly with the `pig build` subcommand. Source builds use Go 1.27.4 or later for the PIG CLI, and the default cargo-pgrx version is 0.20.1.
+You can even build RPM / DEB packages directly with the `pig build` subcommand. Source builds use Go 1.27.5 or later for the PIG CLI, and the default cargo-pgrx version is 0.20.1.
 
 Build targets are explicit extension or package names. Debug packages are produced by default; pass `--nodbg` when they are not wanted. `pig build proxy` installs or verifies Xray, while `pig build proxy client --from ./client.uri` configures an HTTP/SOCKS client and `pig build proxy server --host ... --target ... --export ./client.uri` configures a VLESS/REALITY server. The legacy `id@host:port` client form remains available.
 
