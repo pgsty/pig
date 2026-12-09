@@ -68,6 +68,11 @@ func SupportsOS(osCode string, ver int) bool {
 	}
 }
 
+// SupportsKernelOS includes private kernels built independently of PGDG.
+func SupportsKernelOS(osCode string, major int, kernel string) bool {
+	return SupportsOS(osCode, major) || (kernel == "ivorysql" && osCode == "el8" && major == 19)
+}
+
 // DefaultPGTDEMajor selects the preferred kernel recipe on the target OS.
 func DefaultPGTDEMajor(osCode string) int {
 	if SupportsOS(osCode, 19) {

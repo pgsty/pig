@@ -144,7 +144,7 @@ func (e *Extension) Availability(distroCode string) string {
 
 	filtered := make([]string, 0, len(vers))
 	for _, v := range vers {
-		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pgver.SupportsOS(distroCode, verInt) {
+		if verInt, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pgver.SupportsKernelOS(distroCode, verInt, e.Pkg) {
 			filtered = append(filtered, strconv.Itoa(verInt))
 		}
 	}
@@ -180,6 +180,9 @@ func (e *Extension) PackageName(pgVer int) string {
 		if pattern == "" && e.Contrib {
 			pattern = "postgresql-$v"
 		}
+	}
+	if e.Pkg == "ivorysql" && pgVer > 0 && pgver.SupportsKernelOS(config.OSCode, pgVer, e.Pkg) {
+		return strings.ReplaceAll(pattern, "$v", strconv.Itoa(pgVer))
 	}
 	return platformPackagePattern(pattern, config.OSCode, pgVer)
 }
@@ -446,7 +449,7 @@ func (e *Extension) AvailableByMetadata(pgVer int) bool {
 	if e == nil {
 		return false
 	}
-	if config.OSType != config.DistroMAC && !pgver.SupportsOS(config.OSCode, pgVer) {
+	if config.OSType != config.DistroMAC && !pgver.SupportsKernelOS(config.OSCode, pgVer, e.Pkg) {
 		return false
 	}
 	verStr := strconv.Itoa(pgVer)

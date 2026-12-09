@@ -34,6 +34,9 @@ type categoryAliasSpec struct {
 // registered static aliases can authorize removal of a protected bundle.
 func (a *packageAliases) lookup(pgVer int, alias string) (string, packageSource) {
 	if pattern, ok := a.static[alias]; ok {
+		if alias == "ivorysql" || alias == "ivorysqldb" {
+			return ivorySQLGroup(config.OSCode, pgVer), packageExplicitAlias
+		}
 		return platformPackagePattern(strings.TrimSpace(pattern), config.OSCode, pgVer), packageExplicitAlias
 	}
 	spec, ok := parseCategoryAlias(alias, pgVer)

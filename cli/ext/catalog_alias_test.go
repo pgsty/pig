@@ -288,8 +288,8 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 				"openhalodb":  "openhalodb-19",
 				"openhalo-19": "openhalodb-19",
 				"openhalo19":  "openhalodb-19",
-				"ivorysql":    "ivorysql-$v ivorysql-$v-contrib",
-				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
+				"ivorysql":    "ivorysql-$v",
+				"ivorysqldb":  "ivorysql-$v",
 				"babelfish":   "babelfish-$v",
 				"babelfishpg": "babelfish-$v",
 				"cloudberry":  "cloudberry cloudberry-backup cloudberry-pxf",
@@ -304,8 +304,8 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 				"openhalodb":  "openhalodb-19",
 				"openhalo-19": "openhalodb-19",
 				"openhalo19":  "openhalodb-19",
-				"ivorysql":    "ivorysql-$v ivorysql-$v-contrib",
-				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
+				"ivorysql":    "ivorysql-$v",
+				"ivorysqldb":  "ivorysql-$v",
 				"babelfish":   "babelfish-$v",
 				"babelfishpg": "babelfish-$v",
 				"cloudberry":  "cloudberry cloudberry-backup cloudberry-pxf",
@@ -623,7 +623,7 @@ func TestPlatformAliasesPreservesCompatibilityForkAliases(t *testing.T) {
 				"agens":       "agensgraph-$v",
 				"polar":       "polardb-$v",
 				"openhalo":    "openhalodb-19",
-				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
+				"ivorysqldb":  "ivorysql-$v",
 				"babelfishpg": "babelfish-$v",
 			} {
 				if got := aliases[key]; got != want {
@@ -851,4 +851,35 @@ func TestPGTDEMixedPackageOperations(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestIvorySQLPackagesByMajor(t *testing.T) {
+	ec := loadEmbeddedCatalogForTest(t)
+	for _, tc := range []struct {
+		code, name string
+		major      int
+		want       string
+	}{
+		{"el8", "ivorysql", 19, "ivorysql-19"}, {"el8", "ivorysql_ora", 19, "ivorysql-19"},
+		{"el9", "ivorysql18", 19, "ivorysql-18 ivorysql-18-contrib"}, {"d13", "ivorysql19", 18, "ivorysql-19"},
+		{"d13", "ivorysqldb", 18, "ivorysql-18 ivorysql-18-contrib"}, {"el8", "pg19", 19, ""}, {"d11", "ivorysql19", 18, ""},
+	} {
+		t.Run(tc.code+"/"+tc.name, func(t *testing.T) {
+			family := config.DistroEL
+			if strings.HasPrefix(tc.code, "d") {
+				family = config.DistroDEB
+			}
+			t.Cleanup(withResolveAliasTestEnv(t, family, "", tc.code, "amd64", ec))
+			got := ResolveExtensionPackages(tc.major, []string{tc.name}, false)
+			if !slices.Equal(got.Packages, strings.Fields(tc.want)) {
+				t.Fatalf("got %v, want %s", got.Packages, tc.want)
+			}
+			if tc.want != "" {
+				blocked := checkRemovalSafety(tc.major, got)
+				if (len(blocked) > 0) != (tc.name == "ivorysql_ora") {
+					t.Errorf("unexpected removal decision: %v", blocked)
+				}
+			}
+		})
+	}
 }

@@ -191,6 +191,16 @@ func validateKernelPackage(name string, major, explicitPG int) error {
 	return nil
 }
 
+func ivorySQLGroup(osCode string, major int) string {
+	if major < 15 || major > 19 || !pgver.SupportsKernelOS(osCode, major, "ivorysql") {
+		return ""
+	}
+	if major == 18 {
+		return "ivorysql-18 ivorysql-18-contrib"
+	}
+	return fmt.Sprintf("ivorysql-%d", major)
+}
+
 // A versioned alias with no package on this OS stays recognized as unavailable.
 func platformPackagePattern(pattern, osCode string, major int) string {
 	if major == 0 || !strings.Contains(pattern, "$v") {

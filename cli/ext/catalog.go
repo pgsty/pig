@@ -314,8 +314,8 @@ var commonAliases = map[string]string{
 	"agens":               "agensgraph-$v",
 	"polardb":             "polardb-$v",
 	"polar":               "polardb-$v",
-	"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
-	"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
+	"ivorysql":            "ivorysql-$v",
+	"ivorysqldb":          "ivorysql-$v",
 	"babelfish":           "babelfish-$v",
 	"babelfishpg":         "babelfish-$v",
 	"orioledb":            "orioledb-$v",
@@ -380,6 +380,12 @@ func platformAliases(distroCode string) map[string]string {
 		aliases = map[string]string{}
 	}
 
+	if _, ok := aliases["ivorysql"]; ok {
+		for _, major := range []int{18, 19} {
+			name := fmt.Sprintf("ivorysql%d", major)
+			aliases[name] = ivorySQLGroup(osCode, major)
+		}
+	}
 	if openHaloAvailableOn(osCode) {
 		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
 			aliases[alias] = OpenHaloPackage

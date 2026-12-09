@@ -30,8 +30,8 @@ var protectedRemovalRules = []protectedRemovalRule{
 	{"postgresql$v", postgresRemovalAliases + " pgsql-client", "pg$v-client"},
 	{"pgedge-$v", "pgedge", "pgedge -v $v"},
 	{"orioledb-$v", "orioledb-server", "orioledb-server -v $v"},
-	{"ivorysql-$v", "ivorysql ivorysqldb ivorysql5 ivorysql-5", "ivorysql -v $v"},
-	{"ivorysql-$v-contrib", "ivorysql ivorysqldb", "ivorysql -v $v"},
+	{"ivorysql-$v", "ivorysql ivorysqldb ivorysql18 ivorysql19 ivorysql5 ivorysql-5", "ivorysql -v $v"},
+	{"ivorysql-$v-contrib", "ivorysql ivorysqldb ivorysql18", "ivorysql -v $v"},
 	{"babelfish-$v", "babelfish babelfishpg", "babelfish -v $v"},
 	{OpenHaloPackage, "openhalo openhalodb openhalo-19 openhalo19", "openhalo-19"},
 	{"openhalodb-$v", "", ""}, // Other kernel majors stay protected if a cached catalog references them.
@@ -122,7 +122,9 @@ func removalAliasTarget(alias string, pgVer int) (string, int) {
 	switch alias {
 	case "openhalo", "openhalodb", "openhalo-19", "openhalo19":
 		return alias, openHaloMajor
-	case "percona-core", "percona-main", "ivorysql5", "ivorysql-5":
+	case "ivorysql19":
+		return alias, 19
+	case "percona-core", "percona-main", "ivorysql5", "ivorysql-5", "ivorysql18":
 		return alias, 18 // These existing aliases explicitly pin PG 18.
 	default:
 		return alias, pgVer
