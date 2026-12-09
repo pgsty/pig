@@ -267,8 +267,8 @@ func applyTemplateRegion(mutation *inventory.Mutation, globals *inventory.Mappin
 
 // Resolve the major and check the template before IP selection or external preflight.
 func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*templateMutationResult, error) {
-	if mode == "fat" && requested != 0 && (requested < 15 || requested > 18) {
-		return nil, commandFailedf(output.CodeStyConfigureInvalidArgs, "template fat does not support PostgreSQL %d (supported majors: 15 16 17 18)", requested)
+	if err := validateTemplateMajor(mode, requested); err != nil {
+		return nil, err
 	}
 	mutation := doc.Mutate()
 	globals := mutation.AllVars()
@@ -383,6 +383,32 @@ func configureTemplatePGVersion(globals *inventory.MappingEditor, mode string) i
 	return templateVersion
 }
 
+// Pigsty's named templates have narrower package sets than a custom inventory.
+func validateTemplateMajor(mode string, requested int) error {
+	if requested == 0 {
+		return nil
+	}
+	var supported []int
+	switch mode {
+	case "demo/kernel":
+		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s defines per-cluster PostgreSQL majors and does not accept -v", mode)
+	case "fat", "rich", "vibe", "docker", "supabase", "app/supa", "fork/pgsql", "demo/demo", "demo/saas":
+		supported = []int{15, 16, 17, 18}
+	case "ha/citus", "build/oss":
+		supported = []int{15, 16, 17, 18, 19}
+	case "app/jumpserver":
+		supported = []int{16, 17, 18, 19}
+	case "pg19":
+		supported = []int{19}
+	default:
+		return nil
+	}
+	if !slices.Contains(supported, requested) {
+		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s does not support PostgreSQL %d (supported majors: %v)", mode, requested, supported)
+	}
+	return nil
+}
+
 // Empty lists denote kernels bound to the major declared in the installed template.
 var forkTemplateMajors = map[string][]int{
 	"agens": {}, "ivory": {}, "pgtde": {}, "polar": {},
@@ -421,8 +447,8 @@ func validateKernelPGVersion(scopes []pgScope, mode, kernel string, requested, t
 		return nil
 	}
 	supported := forkTemplateMajors[kernel]
-	if kernel == "pgtde" && templateVersion == 19 {
-		// Pigsty started selecting TDE packages by major with the PG19 template.
+	if (kernel == "pgtde" || kernel == "ivory") && templateVersion == 19 {
+		// These PG19 templates can also select the PG18 kernel bundle.
 		supported = []int{18, 19}
 	} else if len(supported) == 0 {
 		supported = declaredKernelMajors(scopes, kernel, templateVersion)

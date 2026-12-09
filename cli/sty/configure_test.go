@@ -433,7 +433,7 @@ func TestConfigureCitusKeepsTemplateMajor(t *testing.T) {
 	for _, tc := range []struct {
 		file, input, requested, preset, extra string
 	}{
-		{"ha/citus", "ha/citus", "20", "17", ""},
+		{"fork/citus", "fork/citus", "20", "17", ""},
 		{"citus", "citus", "20", "18", ""},
 		{"fork/sharded", "fork/sharded", "20", "18", "    pg_mode: citus\n"},
 		{"custom", "custom", "20", "18", "  children: {shard: {vars: {pg_mode: citus}, hosts: {10.10.10.10: {}}}}\n"},
@@ -490,7 +490,7 @@ func TestConfigurePG19FollowsEffectiveMajor(t *testing.T) {
 		wantExtensions, repo string
 	}{
 		{"pg19", 19, 0, "[]", "pgsql"},
-		{"pg19", 19, 20, "[]", "pgsql"},
+		{"pg19", 19, 19, "[]", "pgsql"},
 		{"pg18", 18, 19, "[timescaledb]", "pgsql,beta"},
 		{"meta", 18, 20, "[timescaledb]", "pgsql,beta"},
 		{"meta", 19, 0, "[]", "pgsql,beta"},
@@ -587,7 +587,7 @@ func TestMutateTemplateBetaPGRepoModuleOrderVariants(t *testing.T) {
     pg_packages: [ pg18-main ]
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
-		Mode:      "supabase",
+		Mode:      "custom",
 		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
@@ -618,7 +618,7 @@ func TestMutateTemplateBetaPGRepoModuleMissingWarns(t *testing.T) {
     pg_packages: [ pg18-main ]
 `
 	got, _, warnings, err := mutateTemplate(content, mutationOptions{
-		Mode:      "rich",
+		Mode:      "custom",
 		PGVersion: pgver.BetaMajor,
 	})
 	if err != nil {
@@ -672,7 +672,7 @@ func TestConfigureForkPGVersions(t *testing.T) {
 		{"fork/oriole", "oriole", 18, 17, 17}, {"fork/oriole", "oriole", 18, 19, 0}, {"fork/pgedge", "pgedge", 18, 15, 15},
 		{"fork/mongo", "", 18, 15, 0}, {"fork/pgtde", "pgtde", 18, 19, 0}, {"fork/polar", "polar", 17, 20, 0},
 		{"fork/pgtde", "pgtde", 19, 0, 19}, {"pgtde", "pgtde", 19, 18, 18}, {"fork/pgtde", "pgtde", 19, 17, 0},
-		{"fork/pgsql", "", 18, 19, 19}, {"fork/custom", "", 16, 17, 0},
+		{"fork/pgsql", "", 18, 19, 0}, {"fork/custom", "", 16, 17, 0},
 		{"fork/mongo", "", 18, 0, 18}, {"fork/mongo", "", 18, 19, 19},
 		{"fat", "", 18, 15, 15}, {"fat", "", 18, 19, 0},
 	} {
@@ -713,7 +713,7 @@ func TestMutateTemplatePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 		mode   string
 		locked int
 	}{
-		{mode: "pg19", locked: 19},
+		{mode: "pg17", locked: 17},
 		{mode: betaPGMode(), locked: pgver.BetaMajor},
 		{mode: "pg21", locked: 21},
 	} {
@@ -1182,7 +1182,7 @@ func TestMutateRepresentativePigstyTemplates(t *testing.T) {
 		{mode: "ha/trio", opts: mutationOptions{Mode: "ha/trio", PrimaryIP: "192.168.10.10", Region: "default", PGVersion: 17, CPUCount: 8}},
 		{mode: "app/dify", opts: mutationOptions{Mode: "app/dify", PrimaryIP: "192.168.10.10", Region: "china", PGVersion: 17, CPUCount: 2}},
 		{mode: "build/oss", opts: mutationOptions{Mode: "build/oss", PrimaryIP: "192.168.10.10", Region: "default", PGVersion: 17, CPUCount: 8}},
-		{mode: "demo/kernel", opts: mutationOptions{Mode: "demo/kernel", PrimaryIP: defaultPrimaryIP, Region: "default", PGVersion: 17, CPUCount: 8}},
+		{mode: "demo/kernel", opts: mutationOptions{Mode: "demo/kernel", PrimaryIP: defaultPrimaryIP, Region: "default", CPUCount: 8}},
 	}
 	for _, tt := range cases {
 		t.Run(strings.ReplaceAll(tt.mode, "/", "_"), func(t *testing.T) {
@@ -1312,8 +1312,8 @@ func TestMutateDemoKernelKeepsClusterSpecificPGVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, warnings, err := mutateTemplate(string(source), mutationOptions{
-		Mode: "demo/kernel", PrimaryIP: defaultPrimaryIP, PGVersion: 16, CPUCount: 8,
+	got, _, _, err := mutateTemplate(string(source), mutationOptions{
+		Mode: "demo/kernel", PrimaryIP: defaultPrimaryIP, CPUCount: 8,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1333,12 +1333,8 @@ func TestMutateDemoKernelKeepsClusterSpecificPGVersions(t *testing.T) {
 			t.Fatalf("cluster-specific %s changed: before=%+v after=%+v", path.String(), beforeValue, afterValue)
 		}
 	}
-	value, ok := after.Lookup(inventory.AllVars("pg_version"))
-	if !ok || value.Scalar == nil || fmt.Sprint(value.Scalar.Value) != "16" {
-		t.Fatalf("all.vars.pg_version was not upserted: %+v", value)
-	}
-	if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, "\n"), "/pg_version") {
-		t.Fatalf("expected path-specific pg_version override warnings, got %v", warnings)
+	if _, _, _, err := mutateTemplate(string(source), mutationOptions{Mode: "demo/kernel", PGVersion: 16}); output.StatusCodeOf(err, 0) != output.CodeStyConfigureInvalidArgs {
+		t.Fatalf("demo/kernel accepted a global version override: %v", err)
 	}
 }
 
@@ -2222,21 +2218,24 @@ func TestConfigureOSPGWarningEL8PG19(t *testing.T) {
 	goosFn = func() string { return "linux" }
 	config.OSCode = "el8"
 
-	if got := configureOSPGWarning(19); got == "" || !strings.Contains(got, "el8") || !strings.Contains(got, "15,16,17,18") {
+	if got := configureOSPGWarning("meta", 19); got == "" || !strings.Contains(got, "el8") || !strings.Contains(got, "15,16,17,18") {
 		t.Fatalf("el8 configureOSPGWarning(19) = %q, want EL8 PG19 warning", got)
 	}
-	if got := configureOSPGWarning(18); got != "" {
+	if got := configureOSPGWarning("fork/ivory", 19); got != "" {
+		t.Errorf("unexpected warning for IvorySQL on EL8: %s", got)
+	}
+	if got := configureOSPGWarning("meta", 18); got != "" {
 		t.Fatalf("el8 configureOSPGWarning(18) = %q, want empty", got)
 	}
 
 	config.OSCode = "el9"
-	if got := configureOSPGWarning(19); got != "" {
+	if got := configureOSPGWarning("meta", 19); got != "" {
 		t.Fatalf("el9 configureOSPGWarning(19) = %q, want empty", got)
 	}
 
 	goosFn = func() string { return "darwin" }
 	config.OSCode = "el8"
-	if got := configureOSPGWarning(19); got != "" {
+	if got := configureOSPGWarning("meta", 19); got != "" {
 		t.Fatalf("darwin configureOSPGWarning(19) = %q, want empty", got)
 	}
 }
@@ -2346,5 +2345,28 @@ func TestConfigureCitusPG19(t *testing.T) {
 	got := string(result.Document.Bytes())
 	if result.EffectivePGVersion != 19 || !strings.Contains(got, "[pg19-main, citus]") || !strings.Contains(got, "pg_libs: citus") {
 		t.Fatalf("Citus on PG19: %s", got)
+	}
+}
+
+func TestPigstyNamedTemplateVersionBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		mode      string
+		good, bad int
+	}{
+		{"rich", 18, 19}, {"app/supa", 18, 20}, {"ha/citus", 19, 20}, {"build/oss", 19, 20}, {"pg19", 19, 18},
+		{"app/jumpserver", 19, 15}, {"fork/ivory", 18, 17}, {"demo/kernel", 0, 18},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			doc, err := inventory.Parse("template.yml", []byte("all:\n  vars: {pg_version: 19}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := preparePGTemplate(doc, tc.mode, tc.good); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := preparePGTemplate(doc, tc.mode, tc.bad); output.StatusCodeOf(err, 0) != output.CodeStyConfigureInvalidArgs {
+				t.Fatalf("accepted %s PG%d: %v", tc.mode, tc.bad, err)
+			}
+		})
 	}
 }

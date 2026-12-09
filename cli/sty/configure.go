@@ -118,7 +118,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		return output.Fail(output.CodeStyConfigureFailed, err.Error())
 	}
 	warnings = append(warnings, mutationResult.Warnings...)
-	if warning := configureOSPGWarning(prepared.EffectivePGVersion); warning != "" {
+	if warning := configureOSPGWarning(mode, prepared.EffectivePGVersion); warning != "" {
 		warnings = append(warnings, warning)
 	}
 	candidate := mutationResult.Document

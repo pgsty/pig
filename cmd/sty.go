@@ -96,9 +96,9 @@ and build/ in that order. Relative paths such as ha/full select that template
 directly. The conf/ prefix and .yml suffix are optional.
 
 PostgreSQL major versions: %s. PG 19 omits optional TimescaleDB
-packages, preload libraries, and database extensions. Citus templates warn
-and keep their original major for PG 20. Kernel forks reject unsupported
-majors. OpenHalo defaults to PG 19 and Babelfish to PG 18.
+packages, preload libraries, and database extensions. ha/citus accepts PG 15–19.
+Named templates reject unsupported majors. demo/kernel uses per-cluster majors
+and rejects --version. OpenHalo defaults to PG 19 and Babelfish to PG 18.
 
 Use --skip without --ip to keep the placeholder primary IP and skip the admin
 SSH/sudo preflight. The --ip flag accepts up to %d comma-separated IPv4 addresses

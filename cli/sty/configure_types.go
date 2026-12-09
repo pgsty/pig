@@ -296,12 +296,16 @@ func configureBetaWarning(home, mode string, pgVersion int) string {
 	return fmt.Sprintf("PG%d is a beta major, template conf/%s.yml is not tuned for it", pgVersion, mode)
 }
 
-func configureOSPGWarning(pgVersion int) string {
+func configureOSPGWarning(mode string, pgVersion int) string {
 	if pgVersion <= 0 || goosFn() != "linux" {
 		return ""
 	}
 	osCode := strings.TrimSpace(config.OSCode)
-	if osCode == "" || pgver.SupportsOS(osCode, pgVersion) {
+	kernel := templateKernel(mode)
+	if kernel == "ivory" {
+		kernel = "ivorysql"
+	}
+	if osCode == "" || pgver.SupportsKernelOS(osCode, pgVersion, kernel) {
 		return ""
 	}
 	return fmt.Sprintf("PostgreSQL %d packages are not available on local OS %s (supported: %s); ignore this warning if configuring remote targets on another OS",
