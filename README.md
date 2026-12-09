@@ -17,7 +17,7 @@ Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of Postg
 
 ## PIG 1.12.2
 
-This checkout is being prepared for release. The bundled catalog records pgvector 1.0.0 for RPM and 0.8.7 for DEB, and pg_search 0.28.0 for both. PIG can now resolve and display IvorySQL 19 on EL8. The repository catalog adds the PGDG 19 non-free repository for EL9 and EL10 on x86_64.
+The bundled catalog records pgvector 1.0.0 for RPM and 0.8.7 for DEB, and pg_search 0.28.0 for both. PIG can now resolve and display IvorySQL 19 on EL8. The repository catalog adds the PGDG 19 non-free repository for EL9 and EL10 on x86_64. [Full v1.12.2 release notes](https://pig.pgsty.com/release/pig-1.12.2/)
 
 If you use a cached extension catalog, back up any local edits before running `pig ext reload` under the account that uses it. Hosts upgrading from v1.11.0 should follow the [repository and catalog migration instructions](https://pig.pgsty.com/release/pig-1.12.0/#upgrade).
 
