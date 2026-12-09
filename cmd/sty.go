@@ -95,9 +95,9 @@ MODE is equivalent to --conf MODE. Specify the mode either positionally or with
 and build/ in that order. Relative paths such as ha/full select that template
 directly. The conf/ prefix and .yml suffix are optional.
 
-PostgreSQL major versions: %s. PG 19 omits optional TimescaleDB and Citus
+PostgreSQL major versions: %s. PG 19 omits optional TimescaleDB
 packages, preload libraries, and database extensions. Citus templates warn
-and keep their original major for PG 19 or 20. Kernel forks reject unsupported
+and keep their original major for PG 20. Kernel forks reject unsupported
 majors. OpenHalo defaults to PG 19 and Babelfish to PG 18.
 
 Use --skip without --ip to keep the placeholder primary IP and skip the admin

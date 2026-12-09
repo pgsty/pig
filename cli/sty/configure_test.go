@@ -401,22 +401,22 @@ func TestConfigurePG19OptionalExtensions(t *testing.T) {
     shard:
       vars: {pg_mode: citus, pg_version: 18, pg_extensions: [citus]}
 `
-	opts := mutationOptions{Mode: "rich", PGVersion: 19}
+	opts := mutationOptions{Mode: "custom", PGVersion: 19}
 	got, _, _, err := mutateTemplate(template, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"pg_libs: 'pg_stat_statements, auto_explain' # keep",
-		`shared_preload_libraries: "''"`,
-		"pg_extensions: [ postgis, timescaledb_toolkit ]", "pg_packages: []",
-		"repo_packages: [ pg19-time, pg19-olap, 'pg19-main jq pgvector', timescaledb-utils ]",
-		"repo_extra_packages: [ postgresql-18-timescaledb, citus_18 ]", "pg_default_extensions: []",
-		"- name: timescaledb\n        extensions:\n          # keep this comment\n          - {name: vector, schema: public}",
-		"- {name: metrics, extensions: [vector, citus_columnar]}", "other: {extensions: [timescaledb, citus], pg_extensions: [timescaledb, citus]}",
+		"pg_libs: 'citus, pg_stat_statements, auto_explain' # keep",
+		`shared_preload_libraries: "'citus'"`,
+		"pg_extensions: [ postgis, timescaledb_toolkit, citus ]", "pg_packages: [ citus_$v, postgresql-19-citus ]",
+		"repo_packages: [ pg19-time, pg19-olap, 'pg19-main jq citus pgvector', timescaledb-utils ]",
+		"repo_extra_packages: [ 'postgresql-${pg_version}-citus', postgresql-18-timescaledb, citus_18 ]", "pg_default_extensions: [citus]",
+		"- name: timescaledb\n        extensions:\n          # keep this comment\n          - {name: citus, schema: citus}\n          - {name: vector, schema: public}",
+		"- {name: metrics, extensions: [vector, citus_columnar, citus]}", "other: {extensions: [timescaledb, citus], pg_extensions: [timescaledb, citus]}",
 		"vars: {pg_version: 18, pg_packages: [pg18-main], pg_extensions: [timescaledb, citus]}",
 		"vars: {pg_libs: timescaledb, pg_packages: [pg18-time]}",
-		"db1: {pg_version: 19, pg_packages: [pg19-main], pg_extensions: []}", `vars: {pg_libs: "", pg_extensions: ['{{ timescaledb }}']}`,
+		"db1: {pg_version: 19, pg_packages: [pg19-main], pg_extensions: [citus]}", `vars: {pg_libs: "", pg_extensions: ['{{ timescaledb }}']}`,
 		"vars: {pg_mode: citus, pg_version: 18, pg_extensions: [citus]}",
 	} {
 		if !strings.Contains(got, want) {
@@ -433,15 +433,10 @@ func TestConfigureCitusKeepsTemplateMajor(t *testing.T) {
 	for _, tc := range []struct {
 		file, input, requested, preset, extra string
 	}{
-		{"ha/citus", "citus", "19", "18", ""},
 		{"ha/citus", "ha/citus", "20", "17", ""},
 		{"citus", "citus", "20", "18", ""},
-		{"citus", "citus", "19", "", ""},
-		{"fork/citus", "fork/citus", "19", "18", ""},
-		{"custom", "custom", "19", "18", "    pg_mode: citus\n"},
 		{"fork/sharded", "fork/sharded", "20", "18", "    pg_mode: citus\n"},
 		{"custom", "custom", "20", "18", "  children: {shard: {vars: {pg_mode: citus}, hosts: {10.10.10.10: {}}}}\n"},
-		{"custom", "custom", "19", "18", "  children: {shard: {vars: {pg_mode: citus}, hosts: {10.10.10.10: {pg_version: 19}}}}\n"},
 	} {
 		t.Run(tc.file+"/"+tc.requested, func(t *testing.T) {
 			home := t.TempDir()
@@ -470,7 +465,7 @@ func TestConfigureCitusKeepsTemplateMajor(t *testing.T) {
 			data := result.Data.(*ConfigureData)
 			warnings := strings.Join(data.Warnings, "\n")
 			if data.PGVersion != tc.requested || data.EffectivePGVersion != tc.preset ||
-				!strings.Contains(warnings, "Citus does not support PostgreSQL 19 or 20") || strings.Contains(warnings, "beta") {
+				!strings.Contains(warnings, "Citus does not support PostgreSQL 20") || strings.Contains(warnings, "beta") {
 				t.Fatalf("request=%s, effective=%s, warnings=%s", data.PGVersion, data.EffectivePGVersion, warnings)
 			}
 			if tc.preset == "" && strings.Contains(data.Text(), "pg_version = "+tc.requested) {
@@ -2339,5 +2334,17 @@ func TestConfigureFatKeepsOfflineRepoMajors(t *testing.T) {
 		if !strings.Contains(got, part) {
 			t.Fatalf("missing %s:\n%s", part, got)
 		}
+	}
+}
+
+func TestConfigureCitusPG19(t *testing.T) {
+	const template = "all:\n  vars:\n    pg_version: 18\n    pg_mode: citus\n    pg_packages: [pg18-main, citus]\n    pg_libs: citus\n"
+	result, err := mutateTemplateDocument(template, mutationOptions{Mode: "ha/citus", PGVersion: 19})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(result.Document.Bytes())
+	if result.EffectivePGVersion != 19 || !strings.Contains(got, "[pg19-main, citus]") || !strings.Contains(got, "pg_libs: citus") {
+		t.Fatalf("Citus on PG19: %s", got)
 	}
 }

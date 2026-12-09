@@ -64,7 +64,7 @@ func templatePGScopes(doc *inventory.Document, kernel string, major int) []pgSco
 func citusUnsupported(mode string, scopes []pgScope) bool {
 	dedicated := mode == "citus" || mode == "ha/citus" || mode == "fork/citus"
 	return slices.ContainsFunc(scopes, func(s pgScope) bool {
-		return (dedicated || s.kernel == "citus") && (s.major == 19 || s.major == 20)
+		return (dedicated || s.kernel == "citus") && s.major == 20
 	})
 }
 
@@ -126,7 +126,7 @@ func literalString(value *inventory.Value) string {
 	return text
 }
 
-func unavailablePG19Extension(name string) bool { return name == "timescaledb" || name == "citus" }
+func unavailablePG19Extension(name string) bool { return name == "timescaledb" }
 
 func prunePG19Libraries(m *inventory.Mutation, value *inventory.Value) error {
 	text := literalString(value)

@@ -278,7 +278,7 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	if citusUnsupported(mode, scopes) {
 		return &templateMutationResult{
 			Document: doc, EffectivePGVersion: templateVersion,
-			Warnings: []string{"Citus does not support PostgreSQL 19 or 20. Keeping the template's original PostgreSQL settings."},
+			Warnings: []string{"Citus does not support PostgreSQL 20. Keeping the template's original PostgreSQL settings."},
 		}, nil
 	}
 	if err := validateKernelPGVersion(scopes, mode, kernel, requested, templateVersion); err != nil {
