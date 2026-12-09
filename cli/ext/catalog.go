@@ -212,7 +212,7 @@ const (
 	nodeBootstrapComboU22  = "ansible python3 python3-requests python3-jmespath sow sshpass ftp linux-tools-generic"
 	// Pigsty uses the same first two package groups for node installation and repository downloads.
 	nodePackage1 = "bash python3 sudo acl ca-certificates openssl curl wget lz4 zstd unzip bzip2 gzip tar tzdata chrony openssh-server util-linux rsync psmisc logrotate"
-	nodePackage2 = "pv jq git make patch lsof less ncdu htop iotop socat net-tools telnet ipvsadm tuned numactl nvme-cli sysstat keepalived etcd haproxy vector pig uv"
+	nodePackage2 = "pv jq git make patch lsof less ncdu htop iotop socat net-tools telnet ipvsadm tuned numactl nvme-cli sysstat keepalived etcd haproxy vector pig uv wg"
 	nodeBaseEL   = "zlib readline xz glibc-langpack-en cronie openssh-clients node-exporter bind-utils iproute iputils nmap-ncat procps-ng vim-minimal yum audit grubby chkconfig"
 	nodeBaseDEB  = "zlib1g libreadline-dev xz-utils locales cron openssh-client node-exporter bind9-dnsutils iproute2 iputils-ping netcat-openbsd procps vim-tiny"
 	nodeComboEL7 = "lz4 unzip bzip2 pv jq git ncdu make patch bash lsof wget uuid tuned nvme-cli numactl sysstat iotop htop rsync tcpdump python3 socat lrzsz net-tools ipvsadm telnet ca-certificates openssl keepalived etcd haproxy chrony cronie pig uv zlib yum audit bind-utils iproute readline vim-minimal node-exporter grubby openssh-server openssh-clients chkconfig"
