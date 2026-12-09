@@ -521,7 +521,7 @@ func tabulateGlobalMatrix(packages []*Extension, osCode, arch string, pgVersions
 		matrix := pkg.GetPkgMatrix()
 		entries := make([]*PkgMatrixEntry, len(pgVersions))
 		for i, pg := range pgVersions {
-			if matrix != nil {
+			if pgver.SupportsKernelOS(osCode, pg, pkg.Pkg) {
 				entries[i] = matrix.Get(osCode, arch, pg)
 			}
 			if entries[i] != nil && len(entries[i].Version) > verWidths[i] {

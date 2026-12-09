@@ -10,6 +10,7 @@ import (
 	"pig/internal/pgver"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -535,7 +536,7 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 			return packages[i].ID < packages[j].ID
 		})
 
-		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, pgver.ActiveForOS(osCode)))
+		sb.WriteString(tabulateGlobalMatrix(packages, osCode, arch, d.globalMatrixMajors(osCode)))
 		return sb.String()
 	}
 
@@ -559,6 +560,23 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 		sb.WriteString(output.RenderTable(headers, rows))
 	}
 	return sb.String()
+}
+
+func (d *ExtensionAvailData) globalMatrixMajors(osCode string) []int {
+	var majors []int
+	for _, pg := range pgver.ActiveMajors {
+		key := strconv.Itoa(pg)
+		if pgver.SupportsOS(osCode, pg) || slices.ContainsFunc(d.Packages, func(pkg *PackageAvailability) bool {
+			if pkg == nil {
+				return false
+			}
+			_, ok := pkg.Versions[key]
+			return ok
+		}) {
+			majors = append(majors, pg)
+		}
+	}
+	return majors
 }
 
 // Text returns a human-readable summary of extension add operation.

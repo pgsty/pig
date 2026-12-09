@@ -161,3 +161,28 @@ func TestAvailabilityEL8OmitsPG19InGlobalMatrixAndRendersNA(t *testing.T) {
 		t.Fatalf("formatCell(PkgMiss) = %q, want blank", got)
 	}
 }
+
+func TestGlobalAvailabilityEL8IncludesIvorySQL19(t *testing.T) {
+	oldCatalog := Catalog
+	t.Cleanup(func() { Catalog = oldCatalog })
+	Catalog = &ExtensionCatalog{Extensions: []*Extension{
+		{Pkg: "ivorysql", Lead: true, Extra: map[string]interface{}{
+			"matrix": []interface{}{"el8i:19:A:t:1:P:6.0", "el8a:19:A:t:1:P:6.0"},
+		}},
+		{Pkg: "postgis", Lead: true, Extra: map[string]interface{}{
+			"matrix": []interface{}{"el8i:19:A:f:1:G:3.7.0", "el8a:19:A:f:1:G:3.7.0"},
+		}},
+	}}
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			data := getGlobalAvailability("el8", arch).Data.(*ExtensionAvailData)
+			if len(data.Packages) != 1 || data.Packages[0].Pkg != "ivorysql" || data.Packages[0].Versions["19"] != "6.0" {
+				t.Fatalf("expected only IvorySQL 6.0 on PG 19: %+v", data.Packages)
+			}
+			table := strings.Join(strings.Fields(data.Text()), " ")
+			if !strings.Contains(table, "Pkg 19 18 17 16 15") || !strings.Contains(table, "ivorysql 6.0") || strings.Contains(table, "3.7.0") {
+				t.Fatalf("unexpected EL 8 table: %s", table)
+			}
+		})
+	}
+}

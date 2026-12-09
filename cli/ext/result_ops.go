@@ -191,6 +191,7 @@ func GetExtensionAvailability(names []string) *output.Result {
 func getGlobalAvailability(osCode, arch string) *output.Result {
 	// Collect lead packages
 	var packages []*PackageAvailability
+	normArch := normalizeMatrixArch(arch)
 
 	for _, ext := range Catalog.Extensions {
 		if ext.Contrib || !ext.Lead {
@@ -200,14 +201,12 @@ func getGlobalAvailability(osCode, arch string) *output.Result {
 		matrix := ext.GetPkgMatrix()
 		versions := make(map[string]string)
 
-		// Use the OS-compatible active PostgreSQL version list
-		normArch := normalizeMatrixArch(arch)
-		for _, pg := range pgver.ActiveForOS(osCode) {
-			if matrix != nil {
-				entry := matrix.Get(osCode, normArch, pg)
-				if entry != nil && entry.State == PkgAvail {
-					versions[fmt.Sprintf("%d", pg)] = entry.Version
-				}
+		for _, pg := range pgver.ActiveMajors {
+			if !pgver.SupportsKernelOS(osCode, pg, ext.Pkg) {
+				continue
+			}
+			if entry := matrix.Get(osCode, normArch, pg); entry != nil && entry.State == PkgAvail {
+				versions[fmt.Sprintf("%d", pg)] = entry.Version
 			}
 		}
 
