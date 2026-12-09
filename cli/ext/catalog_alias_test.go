@@ -371,13 +371,13 @@ func TestPlatformAliasesKeepsOnlyNonIdentityUtilityAliases(t *testing.T) {
 			name:   "el",
 			osType: config.DistroEL,
 			osCode: "el9",
-			omit:   []string{"pg-hardstorage", "pgxnclient", "pgformatter", "pgcopydb", "pgloader"},
+			omit:   []string{"pg-hardstorage", "pgxnclient", "pgcopydb", "pgloader"},
 		},
 		{
 			name:   "deb",
 			osType: config.DistroDEB,
 			osCode: "u24",
-			omit:   []string{"pg-hardstorage"},
+			omit:   []string{"pg-hardstorage", "pgformatter"},
 		},
 	}
 
@@ -393,7 +393,7 @@ func TestPlatformAliasesKeepsOnlyNonIdentityUtilityAliases(t *testing.T) {
 
 			for _, key := range tt.omit {
 				if got, ok := aliases[key]; ok {
-					t.Fatalf("unexpected alias for unavailable package %s: %q", key, got)
+					t.Fatalf("unexpected alias for %s: %q", key, got)
 				}
 			}
 		})
@@ -426,6 +426,7 @@ func TestPlatformAliasesOmitsIdentityAliases(t *testing.T) {
 }
 
 func TestPlatformAliasesIncludesConfgenMiscAliases(t *testing.T) {
+	const infraExtra = "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter openbao kes juicefs duckdb vray"
 	tests := []struct {
 		name   string
 		osType string
@@ -438,7 +439,8 @@ func TestPlatformAliasesIncludesConfgenMiscAliases(t *testing.T) {
 			osCode: "el9",
 			want: map[string]string{
 				"supabase":    "pg_tle_$v,pgvector_$v,pg_cron_$v,pgsodium_$v,pg_graphql_$v,pg_jsonschema_$v,wrappers_$v,vault_$v,pgjwt_$v,pgsql_http_$v,pg_net_$v,supautils_$v,index_advisor_$v,safeupdate_$v,pg_plan_filter_$v",
-				"infra-extra": "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter",
+				"infra-extra": infraExtra,
+				"pgformatter": "pgFormatter",
 				"victoria":    "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
 				"vmetrics":    "victoria-metrics victoria-metrics-cluster vmutils",
 				"vlogs":       "victoria-logs vlogscli vlagent",
@@ -451,7 +453,7 @@ func TestPlatformAliasesIncludesConfgenMiscAliases(t *testing.T) {
 			want: map[string]string{
 				"postgresql":  "postgresql-$v",
 				"supabase":    "postgresql-$v-pg-tle,postgresql-$v-pg-graphql,postgresql-$v-pg-jsonschema,postgresql-$v-wrappers,postgresql-$v-pgvector,postgresql-$v-cron,postgresql-$v-pgsodium,postgresql-$v-vault,postgresql-$v-pgjwt,postgresql-$v-http,postgresql-$v-pg-net,postgresql-$v-supautils,postgresql-$v-index-advisor,postgresql-$v-pg-safeupdate,postgresql-$v-pg-plan-filter",
-				"infra-extra": "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter",
+				"infra-extra": infraExtra,
 				"victoria":    "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
 				"vmetrics":    "victoria-metrics victoria-metrics-cluster vmutils",
 				"vlogs":       "victoria-logs vlogscli vlagent",
@@ -468,6 +470,12 @@ func TestPlatformAliasesIncludesConfgenMiscAliases(t *testing.T) {
 			for key, want := range tt.want {
 				if got := aliases[key]; got != want {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
+				}
+			}
+			infra := strings.Fields(aliases["infra"])
+			for _, pkg := range []string{"openbao", "kes", "juicefs", "duckdb", "vray"} {
+				if slices.Contains(infra, pkg) {
+					t.Errorf("infra includes optional package %s", pkg)
 				}
 			}
 		})

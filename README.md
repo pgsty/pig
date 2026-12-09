@@ -242,34 +242,11 @@ patroni, percona-core, percona-main, pgedge, pgsql-common, polardb,
 postgresql, supabase, timescaledb-utils, victoria, vlogs, vmetrics, vtraces
 ```
 
-Check the actual installed package with `--plan`:
+Preview the GIS group and the optional pgRouting package separately with `--plan`.
 
 ```bash
-vagrant@meta:~$ pig install pg18-gis --plan
-Execution Plan
-Command: pig install pg18-gis
-
-Actions:
-  [1] Resolve package names: postgresql-18-postgis-3 <- pg18-gis, postgresql-18-pgrouting <- pg18-gis, postgresql-18-pointcloud <- pg18-gis, postgresql-18-h3 <- pg18-gis, postgresql-18-q3c <- pg18-gis, postgresql-18-ogr-fdw <- pg18-gis, postgresql-18-geoip <- pg18-gis, postgresql-18-pg-polyline <- pg18-gis, postgresql-18-pg-geohash <- pg18-gis, postgresql-18-mobilitydb <- pg18-gis, postgresql-18-tzf <- pg18-gis
-  [2] Execute: sudo apt-get -o Acquire::Retries=3 install postgresql-18-postgis-3 postgresql-18-pgrouting postgresql-18-pointcloud postgresql-18-h3 postgresql-18-q3c postgresql-18-ogr-fdw postgresql-18-geoip postgresql-18-pg-polyline postgresql-18-pg-geohash postgresql-18-mobilitydb postgresql-18-tzf
-
-Affects:
-Type     Name                       Impact   Detail
-──────────────────────────────────────────────────────────────────
-package  postgresql-18-postgis-3    install  requested by pg18-gis
-package  postgresql-18-pgrouting    install  requested by pg18-gis
-package  postgresql-18-pointcloud   install  requested by pg18-gis
-package  postgresql-18-h3           install  requested by pg18-gis
-package  postgresql-18-q3c          install  requested by pg18-gis
-package  postgresql-18-ogr-fdw      install  requested by pg18-gis
-package  postgresql-18-geoip        install  requested by pg18-gis
-package  postgresql-18-pg-polyline  install  requested by pg18-gis
-package  postgresql-18-pg-geohash   install  requested by pg18-gis
-package  postgresql-18-mobilitydb   install  requested by pg18-gis
-package  postgresql-18-tzf          install  requested by pg18-gis
-
-Expected:
-  Packages installed: postgresql-18-postgis-3, postgresql-18-pgrouting, postgresql-18-pointcloud, postgresql-18-h3, postgresql-18-q3c, postgresql-18-ogr-fdw, postgresql-18-geoip, postgresql-18-pg-polyline, postgresql-18-pg-geohash, postgresql-18-mobilitydb, postgresql-18-tzf
+pig install pg18-gis --plan
+pig install pgrouting -v 18 --plan    # resolves to postgresql-18-pgrouting on Debian
 ```
 
 

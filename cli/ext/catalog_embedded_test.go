@@ -457,14 +457,51 @@ func TestEmbeddedCatalogReferentialIntegrity(t *testing.T) {
 	}
 }
 
-func TestInfraAliasIncludesKESAndOpenBao(t *testing.T) {
-	for _, distro := range []string{config.DistroEL, config.DistroDEB} {
-		infra := strings.Fields(platformAliases(distro)["infra"])
-		for _, want := range []string{"kes", "openbao"} {
-			if !slices.Contains(infra, want) {
-				t.Errorf("infra alias on %s = %v, missing %q", distro, infra, want)
+func TestEmbeddedCatalogOptInPackages(t *testing.T) {
+	ec := loadEmbeddedCatalogForTest(t)
+	for _, name := range []string{"faker", "firebird_fdw", "mysql_fdw", "omnigres", "pg_snakeoil", "pgbson", "pgpdf", "pgroonga", "pgrouting", "plphp", "plruby"} {
+		ext := ec.ExtPkgMap[name]
+		if ext == nil {
+			t.Fatalf("missing package alias %s", name)
+		}
+		available := ext.GetPkgMatrix().FilterAvailable()
+		if len(available) == 0 {
+			t.Errorf("no available packages for %s", name)
+		}
+		for _, cell := range available {
+			if !cell.Hide {
+				t.Errorf("%s is visible in categories on %s/%s PG%d", name, cell.OS, cell.Arch, cell.PG)
 			}
 		}
+	}
+}
+
+func TestOptInPackageAliasResolution(t *testing.T) {
+	ec := loadEmbeddedCatalogForTest(t)
+	for _, tt := range []struct{ osType, osCode, alias, category, want string }{
+		{config.DistroEL, "el9", "pgrouting", "gis", "pgrouting_18"},
+		{config.DistroEL, "el9", "faker", "lang", "postgresql_faker_18"},
+		{config.DistroDEB, "d13", "pg_snakeoil", "sec", "postgresql-18-snakeoil"},
+		{config.DistroDEB, "d13", "omni", "feat", "postgresql-18-omnigres"},
+		{config.DistroDEB, "d13", "omnigres", "feat", "postgresql-18-omnigres"},
+	} {
+		t.Run(tt.osCode+"/"+tt.alias, func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, tt.osType, "", tt.osCode, "amd64", ec))
+			for command, resolve := range map[string]func(int, []string, bool) *PackageResolveResult{
+				"install": ResolveInstallPackages,
+				"ext":     ResolveExtensionPackages,
+			} {
+				if direct := resolve(18, []string{tt.alias}, false); !slices.Equal(direct.Packages, []string{tt.want}) {
+					t.Errorf("%s %s = %v, want [%s]", command, tt.alias, direct.Packages, tt.want)
+				}
+				for _, alias := range []string{"pg18-" + tt.category, "pgsql-" + tt.category} {
+					packages := resolve(18, []string{alias}, false).Packages
+					if len(packages) == 0 || slices.Contains(packages, tt.want) {
+						t.Errorf("%s %s = %v, want a populated group without %s", command, alias, packages, tt.want)
+					}
+				}
+			}
+		})
 	}
 }
 
