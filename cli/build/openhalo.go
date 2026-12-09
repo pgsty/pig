@@ -14,8 +14,8 @@ import (
 // The first major is the default Make goal in both recipe trees. PGTDE's
 // CLI default follows the platform's available packages.
 var kernelRecipeMajors = map[string][]int{
-	"pgtde": {18, 19}, "pgedge": {18, 17, 16, 15},
-	"orioledb": {18, 17, 16}, "babelfish": {17, 18},
+	"pgtde": {18, 19}, "pgedge": {18, 19, 17, 16, 15},
+	"orioledb": {18, 17, 16}, "babelfish": {17, 18, 19}, "ivorysql": {19, 18, 17, 16, 15},
 }
 
 func defaultKernelRecipeMajor(base string) int {
@@ -62,7 +62,8 @@ func resolveBuildTarget(pkg, pgVersions string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	versions, err := parsePgVersions(pgVersions)
+	base, major := kernelRecipe(pkg)
+	versions, err := parseKernelPgVersions(pgVersions, base)
 	if err != nil {
 		return "", err
 	}
@@ -72,7 +73,7 @@ func resolveBuildTarget(pkg, pgVersions string) (string, error) {
 		}
 		return target, ext.ValidateOpenHaloPackages([]string{target}, 0)
 	}
-	if base, major := kernelRecipe(pkg); base != "" {
+	if base != "" {
 		return versionedKernelTarget(base, major, versions)
 	}
 	if len(versions) > 0 {
@@ -97,7 +98,7 @@ func versionedKernelTarget(base string, major int, versions []int) (string, erro
 	if major == 0 {
 		major = defaultKernelRecipeMajor(base)
 	}
-	if !slices.Contains(kernelRecipeMajors[base], major) || !pgver.SupportsOS(config.OSCode, major) {
+	if !slices.Contains(kernelRecipeMajors[base], major) || !pgver.SupportsKernelOS(config.OSCode, major, base) {
 		return "", fmt.Errorf("no %s recipe for PostgreSQL %d on %s", base, major, config.OSCode)
 	}
 	return fmt.Sprintf("%s-%d", base, major), nil

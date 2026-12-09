@@ -30,6 +30,10 @@ func ResolvePackage(input string) (*ext.Extension, error) {
 
 // parsePgVersions parses comma-separated PG version string
 func parsePgVersions(pgVersions string) ([]int, error) {
+	return parseKernelPgVersions(pgVersions, "")
+}
+
+func parseKernelPgVersions(pgVersions, kernel string) ([]int, error) {
 	if pgVersions == "" {
 		return nil, nil
 	}
@@ -52,7 +56,7 @@ func parsePgVersions(pgVersions string) ([]int, error) {
 		if !pgver.IsInstallable(ver) {
 			return nil, fmt.Errorf("PG version %d is not supported (valid: %s)", ver, pgver.InstallableStringForOS(config.OSCode))
 		}
-		if config.OSType != config.DistroMAC && !pgver.SupportsOS(config.OSCode, ver) {
+		if config.OSType != config.DistroMAC && !pgver.SupportsKernelOS(config.OSCode, ver, kernel) {
 			return nil, fmt.Errorf("PG version %d is not supported on %s (valid: %s)", ver, config.OSCode, pgver.InstallableStringForOS(config.OSCode))
 		}
 

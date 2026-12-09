@@ -207,7 +207,7 @@ func TestKernelRecipeDefaultAcrossBuildStages(t *testing.T) {
 	oldType, oldCode := config.OSType, config.OSCode
 	t.Cleanup(func() { config.OSType, config.OSCode = oldType, oldCode })
 	config.OSType, config.OSCode = config.DistroEL, "el9"
-	for _, tc := range []struct{ name, major string }{{"babelfish", "17"}, {"orioledb", "18"}, {"pgedge", "18"}} {
+	for _, tc := range []struct{ name, major string }{{"ivorysql", "19"}, {"babelfish", "17"}, {"orioledb", "18"}, {"pgedge", "18"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			target, err := resolveBuildTarget(tc.name, "")
 			want := tc.name + "-" + tc.major
@@ -221,9 +221,28 @@ func TestKernelRecipeDefaultAcrossBuildStages(t *testing.T) {
 			if src, err := sourceTarget(tc.name); err != nil || src != want {
 				t.Errorf("source bundle = %s, %v, want %s", src, err, want)
 			}
-			if _, err := sourceTarget(tc.name + "-19"); err == nil {
+			if _, err := sourceTarget(tc.name + "-20"); err == nil {
 				t.Error("accepted a source target with no recipe")
 			}
 		})
+	}
+}
+
+func TestKernelPG19BuildInputs(t *testing.T) {
+	oldType, oldCode := config.OSType, config.OSCode
+	t.Cleanup(func() { config.OSType, config.OSCode = oldType, oldCode })
+	for _, tc := range []struct{ base, code, archive string }{
+		{"ivorysql", "el8", "ivorysql-6.0.tar.gz"}, {"pgedge", "el9", "postgresql-19.0.tar.gz"},
+		{"babelfish", "el9", "babelfish-19-19.0-7.0.0~alpha1.tar.gz"},
+	} {
+		config.OSType, config.OSCode = config.DistroEL, tc.code
+		target, err := resolveBuildTarget(tc.base, "19")
+		if err != nil || target != tc.base+"-19" {
+			t.Fatalf("%s on %s = %s, %v", tc.base, tc.code, target, err)
+		}
+		files := getSourceFiles(target)
+		if len(files) == 0 || files[0] != tc.archive {
+			t.Errorf("%s files = %v", target, files)
+		}
 	}
 }

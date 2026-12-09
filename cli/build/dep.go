@@ -55,23 +55,18 @@ func InstallDepsList(packages []string, pgVersionsStr string) error {
 		return err
 	}
 
-	// Parse and validate PG versions if provided
-	var pgVersions []string
-	if strings.TrimSpace(pgVersionsStr) != "" {
-		parsed, err := parsePgVersions(pgVersionsStr)
-		if err != nil {
-			return err
-		}
-		pgVersions = intVersionsToStrings(parsed)
-	}
-
 	var failed []string
 	for _, pkg := range targets {
 		// Check if package is an extension
 		_, err := ResolvePackage(pkg)
 		isExtension := err == nil
 
-		if isExtension && len(pgVersions) > 0 {
+		if isExtension && strings.TrimSpace(pgVersionsStr) != "" {
+			versions, err := parsePgVersions(pgVersionsStr)
+			if err != nil {
+				return err
+			}
+			pgVersions := intVersionsToStrings(versions)
 			// For extensions with specified PG versions, install deps for each version
 			for _, pgVer := range pgVersions {
 				logrus.Infof("Installing deps for extension %s (PG%s)", pkg, pgVer)
