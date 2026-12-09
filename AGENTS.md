@@ -4,8 +4,6 @@ This repository contains PIG, a PostgreSQL package manager and operations CLI. I
 documentation repository is [`pgsty/pig.pgsty.com`](https://github.com/pgsty/pig.pgsty.com),
 normally checked out at `../pig.pgsty.com`.
 
-Keep this file in English and `CLAUDE.md` as a relative symlink to `AGENTS.md`.
-
 ## Working Tree and Git Contents
 
 - Start with `git status --short --branch` and inspect the relevant diff in each repository touched.
