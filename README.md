@@ -537,16 +537,19 @@ You can use the `pig sty` subcommand to bootstrap pigsty on current node.
 
 **Usage in Docker**
 
-The pig cli is intended to be used on standard linux environment, but you can also use it inside container:
+Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.12.2 DEB from the package repository. To use another published version, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
 
-```dockerfile
-FROM debian:13
-USER root
-WORKDIR /root/
-CMD ["/bin/bash"]
+```bash
+docker build -t pig-debian:13 - < Dockerfile
+docker run --rm pig-debian:13 pig version
+docker run --rm -it pig-debian:13
+```
 
-RUN apt update && apt install -y ca-certificates curl && curl https://repo.pigsty.io/pig | bash
-RUN pig repo set && pig install -y -v 18 pgsql pg_duckdb timescaledb postgis pgvector
+Inside the container, install PostgreSQL 18 and its extensions with:
+
+```bash
+pig repo set
+pig install -y -v 18 pgsql pg_duckdb timescaledb postgis pgvector
 ```
 
 **Build Extension**
@@ -555,25 +558,16 @@ You can even build RPM / DEB packages directly with the `pig build` subcommand. 
 
 Build targets are explicit extension or package names. Debug packages are produced by default; pass `--nodbg` when they are not wanted. `pig build proxy` installs or verifies Xray, while `pig build proxy client --from ./client.uri` configures an HTTP/SOCKS client and `pig build proxy server --host ... --target ... --export ./client.uri` configures a VLESS/REALITY server. The legacy `id@host:port` client form remains available.
 
-You can prepare an extension building environment with Docker and PIG easily:
+<details><summary>Prepare a Debian extension build environment</summary>
 
-<details><summary>Building RPM/DEB with pig</summary>
-
-```dockerfile
-FROM debian:13
-USER root
-WORKDIR /root/
-CMD ["/bin/bash"]
-
-RUN apt update && apt install -y ca-certificates vim ncdu wget curl rsync unzip && \
-    curl https://repo.pigsty.io/pig | bash -s && pig repo set && apt clean
-RUN pig build tool && pig build spec && pig build rust && pig build pgrx -v 0.20.1
-```
+For a Debian build environment, start the `pig-debian:13` container above and run:
 
 ```bash
-docker build -t d13:latest .
-docker run --name=d13 -d -it d13:latest /bin/bash
-docker exec -it d13 /bin/bash
+pig build repo
+pig build tool
+pig build spec
+pig build rust
+pig build pgrx
 ```
 
 </details>

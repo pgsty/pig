@@ -1,6 +1,12 @@
 FROM debian:13
-USER root
-WORKDIR /root/
-CMD ["/bin/bash"]
 
-RUN apt update && apt install -y ca-certificates curl && curl https://repo.pigsty.io/pig | bash
+ARG PIG_VERSION=1.12.2
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && curl -fsSL https://repo.pigsty.io/pig -o /tmp/install-pig \
+    && bash /tmp/install-pig "$PIG_VERSION" \
+    && rm -f /tmp/install-pig /tmp/pig_*.deb \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /root
+CMD ["/bin/bash"]
