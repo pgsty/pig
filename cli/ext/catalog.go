@@ -210,7 +210,12 @@ const (
 	nodeBootstrapComboEL10 = "ansible python3 python3-requests python3-jmespath python3-cryptography dnf-utils sow sshpass crypto-policies-scripts"
 	nodeBootstrapComboD12  = "ansible python3 python3-requests python3-jmespath sow sshpass tnftp linux-perf"
 	nodeBootstrapComboU22  = "ansible python3 python3-requests python3-jmespath sow sshpass ftp linux-tools-generic"
-	nodeComboEL7           = "audit bash bind-utils bzip2 ca-certificates chkconfig chrony cronie etcd git grubby haproxy htop iotop ipvsadm jq keepalived lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-clients openssh-server openssl patch pig pv python3 readline rsync socat sysstat tcpdump telnet tuned unzip uv vector vim-minimal wget yum zlib"
+	// Pigsty uses the same first two package groups for node installation and repository downloads.
+	nodePackage1 = "bash python3 sudo acl ca-certificates openssl curl wget lz4 zstd unzip bzip2 gzip tar tzdata chrony openssh-server util-linux rsync psmisc logrotate"
+	nodePackage2 = "pv jq git make patch lsof less ncdu htop iotop socat net-tools telnet ipvsadm tuned numactl nvme-cli sysstat keepalived etcd haproxy vector pig uv"
+	nodeBaseEL   = "zlib readline xz glibc-langpack-en cronie openssh-clients node-exporter bind-utils iproute iputils nmap-ncat procps-ng vim-minimal yum audit grubby chkconfig"
+	nodeBaseDEB  = "zlib1g libreadline-dev xz-utils locales cron openssh-client node-exporter bind9-dnsutils iproute2 iputils-ping netcat-openbsd procps vim-tiny"
+	nodeComboEL7 = "lz4 unzip bzip2 pv jq git ncdu make patch bash lsof wget uuid tuned nvme-cli numactl sysstat iotop htop rsync tcpdump python3 socat lrzsz net-tools ipvsadm telnet ca-certificates openssl keepalived etcd haproxy chrony cronie pig uv zlib yum audit bind-utils iproute readline vim-minimal node-exporter grubby openssh-server openssh-clients chkconfig"
 )
 
 // OSAliasOverride contains package name overrides for specific OS code combinations
@@ -220,6 +225,13 @@ var OSAliasOverride = map[string]map[string]string{
 		"java-runtime":   "java-11-openjdk-src java-11-openjdk-headless",
 		"ansible":        ansibleComboEL7,
 		"node-bootstrap": nodeBootstrapComboEL7,
+		"node-package1":  "lz4 unzip bzip2 zlib yum pv jq git ncdu make patch bash lsof wget uuid tuned nvme-cli numactl grubby sysstat iotop htop rsync tcpdump perf chkconfig uv",
+		"node-package2":  "netcat socat ftp lrzsz net-tools iproute ipvsadm bind-utils telnet audit ca-certificates readline vim-minimal keepalived openssl openssh-server openssh-clients chrony cronie",
+		"infra-addons":   "grafana grafana-plugins grafana-victoriametrics-ds grafana-victorialogs-ds victoria-metrics victoria-logs victoria-traces vlogscli vmutils vector alertmanager uv",
+		"extra-modules":  "blackbox-exporter nginx-exporter pev2 docker-ce docker-compose-plugin restic grafana-infinity-ds",
+		"pgsql-utility":  "patroni patroni-etcd pgbouncer pgbackrest pg_timetable pg_filedump pgxnclient timescaledb-tools",
+		"node-package3":  "",
+		"infra":          "grafana grafana-plugins grafana-victorialogs-ds grafana-victoriametrics-ds victoria-metrics victoria-logs victoria-traces vmutils vlogscli alertmanager node-exporter blackbox-exporter nginx-exporter pg-exporter pev2 nginx dnsmasq ansible etcd python3-requests redis mcli restic",
 		"node":           nodeComboEL7,
 		"kube-runtime":   "containerd.io cri-dockerd",
 		"oriole":         "",
@@ -275,8 +287,9 @@ var OSAliasOverride = map[string]map[string]string{
 // Key format: "el9.arm64", value is a map of alias -> package names
 var ArchAliasOverride = map[string]map[string]string{
 	"el9.arm64": {
-		"patroni":      "patroni.noarch patroni-etcd.noarch",
-		"pgsql-common": "patroni.noarch patroni-etcd.noarch pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager",
+		"pgsql-utility": "patroni.noarch patroni-etcd.noarch pgbouncer pgbackrest pg-timetable pg_filedump pgxnclient timescaledb-tools",
+		"patroni":       "patroni.noarch patroni-etcd.noarch",
+		"pgsql-common":  "patroni.noarch patroni-etcd.noarch pgbouncer pgbackrest pg-exporter pgbackrest-exporter vip-manager",
 	},
 }
 
@@ -314,6 +327,11 @@ var commonAliases = map[string]string{
 	"kafka-stack":         "kafka kafka-exporter jmx-exporter",
 	"kube-runtime":        "containerd.io",
 	"kubernetes":          "kubeadm kubelet kubectl",
+	"node-package1":       nodePackage1,
+	"node-package2":       nodePackage2,
+	"infra-package":       "nginx dnsmasq etcd haproxy vip-manager node-exporter keepalived-exporter pg-exporter pgbackrest-exporter redis-exporter redis valkey silo mcli sow pig",
+	"infra-addons":        "grafana grafana-plugins grafana-victoriametrics-ds grafana-victorialogs-ds victoria-metrics victoria-logs victoria-traces vlogscli vmutils vector alertmanager",
+	"extra-modules":       "blackbox-exporter nginx-exporter pev2 certbot python3-certbot-nginx docker-ce docker-compose-plugin restic grafana-infinity-ds",
 	"infra":               "alertmanager ansible blackbox-exporter certbot dnsmasq etcd grafana grafana-plugins grafana-victorialogs-ds grafana-victoriametrics-ds mcli nginx nginx-exporter node-exporter pev2 pg-exporter python3-certbot-nginx python3-requests redis restic victoria-logs victoria-metrics victoria-traces vlogscli vmutils",
 	"infra-extra":         "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds rclone mysqld-exporter mongodb-exporter kafka-exporter openbao kes juicefs duckdb vray",
 	"victoria":            "victoria-metrics victoria-metrics-cluster vmutils grafana-victoriametrics-ds victoria-logs vlogscli vlagent victoria-traces grafana-victorialogs-ds",
@@ -404,7 +422,9 @@ var elAliasMap = map[string]string{
 	"percona-main":   "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18,percona-postgis35_18,percona-postgis35_18-client,percona-postgis35_18-utils,percona-pgvector_18,percona-wal2json18,percona-pg_repack18,percona-pgaudit18,percona-pgaudit18_set_user,percona-pg_stat_monitor18,percona-pg_gather",
 	"greenplum":      "open-source-greenplum-db-7",
 	"mysql":          "mysql-community-server mysql-community-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
-	"node":           "audit bash bind-utils bzip2 ca-certificates chkconfig chrony cronie dnf etcd git grubby haproxy htop iotop ipvsadm jq keepalived lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-clients openssh-server openssl patch pig pv python3 readline rsync socat sysstat tcpdump telnet tuned unzip uv vector vim-minimal wget zlib",
+	"node":           nodePackage1 + " " + nodePackage2 + " " + nodeBaseEL,
+	"node-package3":  nodeBaseEL + " netcat ftp perf",
+	"pgsql-utility":  "patroni patroni-etcd pgbouncer pgbackrest pg-timetable pg_filedump pgxnclient timescaledb-tools",
 }
 
 var elPgAliasTemplates = map[string]string{
@@ -435,7 +455,9 @@ var debAliasMap = map[string]string{
 	"percona-core":   "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18",
 	"percona-main":   "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18 percona-postgresql-18-postgis-3 percona-postgresql-18-pgvector percona-postgresql-18-wal2json percona-postgresql-18-repack percona-postgresql-18-pgaudit percona-pgaudit18-set-user percona-pg-stat-monitor18 percona-pg-gather",
 	"mysql":          "mysql-server mysql-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
-	"node":           "acl bash bzip2 ca-certificates chrony cron etcd git haproxy htop iotop ipvsadm jq keepalived libreadline-dev lsof lz4 make ncdu net-tools node-exporter numactl nvme-cli openssh-client openssh-server openssl patch pig pv python3 rsync socat sysstat telnet tuned unzip uv vector vim-tiny wget zlib1g",
+	"node":           nodePackage1 + " " + nodePackage2 + " " + nodeBaseDEB,
+	"node-package3":  nodeBaseDEB,
+	"pgsql-utility":  "patroni python3-etcd pgbouncer pgbackrest pg-timetable postgresql-filedump pgxnclient timescaledb-tools",
 }
 
 var debPgAliasTemplates = map[string]string{

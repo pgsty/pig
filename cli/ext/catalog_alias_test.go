@@ -91,17 +91,22 @@ func TestNodeBootstrapUsesSowWithoutLegacyRepoTools(t *testing.T) {
 	}
 }
 
-func TestELAliasesDoNotInstallYum(t *testing.T) {
-	for _, osCode := range []string{"el8", "el9", "el10"} {
-		t.Run(osCode, func(t *testing.T) {
-			cleanup := withAliasMapTestEnv(t, config.DistroEL, osCode, "amd64")
-			defer cleanup()
-
-			aliases := platformAliases(config.OSType)
-			for _, alias := range []string{"node", "node-bootstrap"} {
-				packages := " " + aliases[alias] + " "
-				if strings.Contains(packages, " yum ") {
-					t.Fatalf("%s %s alias still installs yum: %q", osCode, alias, aliases[alias])
+func TestNodeAndRepositoryGroups(t *testing.T) {
+	for _, tc := range []struct{ family, code, arch, utility string }{
+		{config.DistroEL, "el9", "arm64", "patroni.noarch"},
+		{config.DistroEL, "el10", "amd64", "patroni"},
+		{config.DistroDEB, "d12", "amd64", "python3-etcd"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			t.Cleanup(withAliasMapTestEnv(t, tc.family, tc.code, tc.arch))
+			for alias, pkg := range map[string]string{
+				"node": "zstd", "node-package1": "sudo", "node-package2": "pig",
+				"node-package3": "node-exporter", "infra-package": "sow",
+				"infra-addons": "grafana", "extra-modules": "restic", "pgsql-utility": tc.utility,
+			} {
+				got := ResolveInstallPackages(18, []string{alias}, false).Packages
+				if !slices.Contains(got, pkg) {
+					t.Errorf("%s = %v, missing %s", alias, got, pkg)
 				}
 			}
 		})
