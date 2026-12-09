@@ -166,7 +166,9 @@ factual accuracy, evidence quality, and status still require review.
    default install and an upgrade from the previous release on Linux, then check `pig version`.
 5. Publish the bilingual release notes and official checksums in `../pig.pgsty.com`, set
    `version` and `source_version` in `hugo.yaml`, run `make docs-check`, and verify both live
-   release and download pages. Report any site or mirror still serving an older version.
+   release and download pages. Add the English notes to the GitHub Release body above the generated
+   changelog. Use absolute documentation links and verify the published body on GitHub.
+   Report any site or mirror still serving an older version.
 
 ## Validation
 
