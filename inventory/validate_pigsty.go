@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -46,7 +47,7 @@ func validatePigsty(doc *Document) []Diagnostic {
 		return v.diagnostics
 	}
 	v.validateGlobal(doc.inventory.All)
-	v.visitGroup(doc.inventory.All)
+	v.visitGroup(doc.inventory.All, pgHostDefaults{})
 	v.validateScopedModuleIdentities(doc.inventory.All)
 	return v.diagnostics
 }
@@ -208,7 +209,12 @@ func (v *pigstyValidator) validateRequiredModules(all *Group) {
 	}
 }
 
-func (v *pigstyValidator) visitGroup(group *Group) {
+type pgHostDefaults struct {
+	sequence *Value
+	role     *Value
+}
+
+func (v *pigstyValidator) visitGroup(group *Group, defaults pgHostDefaults) {
 	if group == nil {
 		return
 	}
@@ -224,23 +230,28 @@ func (v *pigstyValidator) visitGroup(group *Group) {
 	if varsReadable && group.Name != "all" {
 		v.validateDeclaredObjects(groupVars)
 	}
-	if group.Name == "all" {
-		for _, child := range group.Children {
-			v.visitGroup(child)
+	if varsReadable {
+		defaults.sequence = cmp.Or(groupVars["pg_seq"], defaults.sequence)
+		defaults.role = cmp.Or(groupVars["pg_role"], defaults.role)
+	} else {
+		// An opaque mapping may override either inherited field.
+		defaults = pgHostDefaults{sequence: group.Vars, role: group.Vars}
+	}
+	if group.Name != "all" {
+		state := v.prepareGroupValidation(group, groupVars, varsReadable)
+		state.pgDefaults = defaults
+		for _, host := range group.Hosts {
+			v.visitGroupHost(group, host, &state)
 		}
-		return
+		v.finishGroupValidation(state)
 	}
-	state := v.prepareGroupValidation(group, groupVars, varsReadable)
-	for _, host := range group.Hosts {
-		v.visitGroupHost(group, host, &state)
-	}
-	v.finishGroupValidation(state)
 	for _, child := range group.Children {
-		v.visitGroup(child)
+		v.visitGroup(child, defaults)
 	}
 }
 
 type groupValidationState struct {
+	pgDefaults      pgHostDefaults
 	vars            map[string]*Value
 	varsReadable    bool
 	pgDeclared      bool
@@ -325,7 +336,7 @@ func (v *pigstyValidator) validatePGMembership(group *Group, host *Host, hostVar
 		v.add("PIG_IDENTITY_MISSING", SeverityError, host.Path, nil, host.Range, fmt.Sprintf("host %q has no pg_cluster identity", host.Name))
 	}
 	if hostReadable {
-		v.validatePGHost(host, hostVars, identity)
+		v.validatePGHost(host, hostVars, identity, state.pgDefaults)
 	}
 }
 
@@ -415,13 +426,13 @@ func (v *pigstyValidator) validateModuleIdentity(value *Value, field, fallback s
 	return identity
 }
 
-func (v *pigstyValidator) validatePGHost(host *Host, vars map[string]*Value, identity string) {
-	if seq, exists := vars["pg_seq"]; !exists {
+func (v *pigstyValidator) validatePGHost(host *Host, vars map[string]*Value, identity string, defaults pgHostDefaults) {
+	if seq := cmp.Or(vars["pg_seq"], defaults.sequence); seq == nil {
 		v.add("PIG_PG_SEQ_REQUIRED", SeverityError, host.Path.ChildKey("pg_seq"), nil, host.Range, fmt.Sprintf("host %q requires pg_seq", host.Name))
 	} else {
 		v.validateSequence(host, seq, "pg_seq", identity)
 	}
-	if role, exists := vars["pg_role"]; !exists {
+	if role := cmp.Or(vars["pg_role"], defaults.role); role == nil {
 		v.add("PIG_PG_ROLE_REQUIRED", SeverityError, host.Path.ChildKey("pg_role"), nil, host.Range, fmt.Sprintf("host %q requires pg_role", host.Name))
 	} else if !v.unverifiable(role, "pg_role") {
 		name, ok := stringValue(role)

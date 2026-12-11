@@ -335,28 +335,41 @@ func TestCompleteInventoryRejectsNullChildrenAndVars(t *testing.T) {
 	}
 }
 
-func TestPigstyRulesDoNotResolveEffectiveVars(t *testing.T) {
-	source := []byte(`all:
+func TestPGHostIdentityInheritance(t *testing.T) {
+	const source = `all:
+  vars: {admin_ip: 10.0.0.1, pg_seq: 1, pg_role: primary}
   children:
-    pgsql:
-      hosts:
-        10.0.0.1: {}
-      vars:
-        pg_cluster: pgsql
-        pg_seq: 1
-        pg_role: primary
-  vars:
-    version: v4.4.0
-    admin_ip: 10.0.0.1
-    region: default
-`)
-	doc, err := Parse("declarations-only.yml", source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
-	if !hasDiagnostic(diagnostics, "PIG_PG_SEQ_REQUIRED") || !hasDiagnostic(diagnostics, "PIG_PG_ROLE_REQUIRED") {
-		t.Fatalf("group vars were incorrectly treated as effective host vars: %+v", diagnostics)
+    el9: {hosts: {10.0.0.1: {pg_cluster: el9}}}
+    infra: {hosts: {10.0.0.1: {infra_seq: 1}}}
+    region:
+      vars: {pg_seq: 3}
+      children:
+        db:
+          vars: {pg_cluster: db, pg_role: replica}
+          hosts:
+            10.0.0.2: {}
+            10.0.0.3: {pg_seq: 1, pg_role: primary}
+`
+	for _, tc := range []struct{ name, from, to, code string }{
+		{"global-group-host", "", "", ""},
+		{"duplicate-inherited-sequence", "pg_seq: 3", "pg_seq: 1", "PIG_SEQ_DUPLICATE"},
+		{"invalid-global-role", "pg_role: primary}", "pg_role: unknown}", "PIG_PG_ROLE"},
+		{"invalid-group-sequence", "pg_seq: 3", "pg_seq: null", "PIG_SEQ_TYPE"},
+		{"invalid-host-override", "10.0.0.3: {pg_seq: 1, pg_role: primary}", "10.0.0.3: {pg_seq: 2, pg_role: null}", "PIG_PG_ROLE"},
+		{"missing-sequence", "pg_seq: 1, ", "", "PIG_PG_SEQ_REQUIRED"},
+		{"missing-role", ", pg_role: primary}", "}", "PIG_PG_ROLE_REQUIRED"},
+		{"opaque-group-default", "pg_seq: 3", "pg_seq: !vault opaque", "UNVERIFIABLE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse("inherit.yml", []byte(strings.Replace(source, tc.from, tc.to, 1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := doc.Validate(PigstyRules)
+			if tc.code == "" && HasErrors(got) || tc.code != "" && !hasDiagnostic(got, tc.code) {
+				t.Fatalf("want %q, got %+v", tc.code, got)
+			}
+		})
 	}
 }
 
