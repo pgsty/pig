@@ -2,7 +2,7 @@
 
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
-[![Version: v1.12.2](https://img.shields.io/badge/version-v1.12.2-slategray?style=flat)](#pig-1122)
+[![Version: v1.13.0](https://img.shields.io/badge/version-v1.13.0-slategray?style=flat)](#pig-1130)
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Extensions: 632](https://img.shields.io/badge/extensions-632-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
@@ -15,9 +15,9 @@ Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
 
-## PIG 1.12.2
+## PIG 1.13.0
 
-The bundled catalog records pgvector 1.0.0 for RPM and 0.8.7 for DEB, and pg_search 0.28.0 for both. PIG can now resolve and display IvorySQL 19 on EL8. The repository catalog adds the PGDG 19 non-free repository for EL9 and EL10 on x86_64. [Full v1.12.2 release notes](https://pig.pgsty.com/release/pig-1.12.2/)
+PIG installs the Mimus 19 kernel and its 17 native extensions. Inventory validation accepts named schema declarations and inherited `pg_seq` and `pg_role`. Local SSH bootstrap creates P-384 keys as the invoking user when a new key is needed. [Full v1.13.0 release notes](https://pig.pgsty.com/release/pig-1.13.0/)
 
 If you use a cached extension catalog, back up any local edits before running `pig ext reload` under the account that uses it. Hosts upgrading from v1.11.0 should follow the [repository and catalog migration instructions](https://pig.pgsty.com/release/pig-1.12.0/#upgrade).
 
@@ -316,7 +316,7 @@ pig ext avail postgis pgvector  # compare packages across platforms and PostgreS
 pig ext avail                   # show the package matrix for the current host
 ```
 
-For example, on Debian 13 arm64 the bundled 1.12.2 catalog reports 455 available packages out of 462 non-contrib package families. Use the named form, such as `pig ext avail pgvector`, to see which version each platform provides.
+For example, on Debian 13 arm64 the bundled 1.13.0 catalog reports 455 available packages out of 462 non-contrib package families. Use the named form, such as `pig ext avail pgvector`, to see which version each platform provides.
 
 **List repositories**
 
@@ -346,7 +346,7 @@ You can use the `pig sty` subcommand to bootstrap pigsty on current node.
 
 **Usage in Docker**
 
-Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.12.2 DEB from the package repository. To use another published version, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
+Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.13.0 DEB from the package repository. To use another published version, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
 
 ```bash
 docker build -t pig-debian:13 - < Dockerfile
