@@ -101,6 +101,10 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (pkgNames, failed []string, emptyBad string) {
 	for _, raw := range names {
 		name := strings.TrimSpace(raw)
+		if isMimusRuntimePackage(name) {
+			pkgNames = append(pkgNames, name)
+			continue
+		}
 		if target, _ := OpenHaloTarget(name); target != "" {
 			pkgNames = append(pkgNames, target)
 			continue

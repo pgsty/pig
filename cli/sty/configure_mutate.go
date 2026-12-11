@@ -412,7 +412,7 @@ func validateTemplateMajor(mode string, requested int) error {
 // Empty lists denote kernels bound to the major declared in the installed template.
 var forkTemplateMajors = map[string][]int{
 	"agens": {}, "ivory": {}, "pgtde": {}, "polar": {},
-	"mysql": {19}, "mssql": {18, 17},
+	"mysql": {19}, "mimus": {19}, "mssql": {18, 17},
 	"mongo": {16, 17, 18, 19}, "oriole": {16, 17, 18}, "pgedge": {15, 16, 17, 18},
 }
 
@@ -436,7 +436,7 @@ func resolveTemplatePGVersion(mode string, requested, templateVersion int) (int,
 	if requested > 0 {
 		return requested, kernel
 	}
-	if kernel == "mysql" || kernel == "mssql" {
+	if kernel == "mysql" || kernel == "mimus" || kernel == "mssql" {
 		return forkTemplateMajors[kernel][0], kernel
 	}
 	return templateVersion, ""

@@ -387,10 +387,14 @@ func platformAliases(distroCode string) map[string]string {
 			aliases[name] = ivorySQLGroup(osCode, major)
 		}
 	}
-	if openHaloAvailableOn(osCode) {
+	if privatePG19AvailableOn(osCode) {
 		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
 			aliases[alias] = OpenHaloPackage
 		}
+	}
+	if mimusAvailableOn(osCode) {
+		aliases["mimus"] = mimusKernelPackages
+		aliases["mimus-extra"] = mimusExtensionPackages
 	}
 
 	// Apply OS code-specific alias overrides for node-level package combinations.

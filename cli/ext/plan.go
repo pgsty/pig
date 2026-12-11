@@ -292,32 +292,34 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 }
 
 // removalReplayTarget pins a destructive replay to a fixed major even if
-// pg_config later moves. When an implicit request includes OpenHalo and
-// resolves identically under PG 19 (for example openhalo-19 with pg19-server,
-// pg18-server, or an unknown name), pin -v 19 so the saved command replays
-// cleanly instead of failing validation or emitting a false cross-major risk.
+// pg_config later moves. Pin PG 19 for its private kernels when the other
+// operands resolve identically under that major.
 func removalReplayTarget(pgVer int, names []string, resolution *PackageResolveResult, blocked []*FailedExtItem) (int, []string) {
-	if pgVer == openHaloMajor || !hasOpenHaloOperand(names) {
+	kernel := fixedPG19Kernel(names)
+	if pgVer == 19 || kernel == "" {
 		return pgVer, nil
 	}
-	alt := ResolveExtensionPackages(openHaloMajor, names, false)
-	altBlocked := checkRemovalSafety(openHaloMajor, alt)
+	alt := ResolveExtensionPackages(19, names, false)
+	altBlocked := checkRemovalSafety(19, alt)
 	if sameRemovalOutcome(resolution, blocked, alt, altBlocked) {
-		return openHaloMajor, nil
+		return 19, nil
 	}
 	return pgVer, []string{fmt.Sprintf(
-		"The pinned replay selects PostgreSQL %d, but OpenHalo requires %d. Preview the two major versions separately before removal.",
-		pgVer, openHaloMajor,
+		"The pinned replay selects PostgreSQL %d, but %s requires 19. Preview the two major versions separately before removal.",
+		pgVer, kernel,
 	)}
 }
 
-func hasOpenHaloOperand(names []string) bool {
+func fixedPG19Kernel(names []string) string {
 	for _, name := range names {
+		if isMimusPackage(name) {
+			return "Mimus"
+		}
 		if kernel, _ := OpenHaloTarget(name); kernel != "" {
-			return true
+			return "OpenHalo"
 		}
 	}
-	return false
+	return ""
 }
 
 func sameRemovalOutcome(a *PackageResolveResult, aBlocked []*FailedExtItem, b *PackageResolveResult, bBlocked []*FailedExtItem) bool {

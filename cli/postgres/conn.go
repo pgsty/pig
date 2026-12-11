@@ -47,7 +47,7 @@ func Ps(cfg *Config, opts *PsOptions) error {
 		}
 	}
 	dbsu := GetDbSU(cfg)
-	pg, err := GetPgInstall(cfg)
+	pg, err := preferredPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -176,7 +176,7 @@ func shouldShowKillDryRunBanner(opts *KillOptions) bool {
 // Kill kills PostgreSQL connections (dry-run by default)
 func Kill(cfg *Config, opts *KillOptions) error {
 	dbsu := GetDbSU(cfg)
-	pg, err := GetPgInstall(cfg)
+	pg, err := preferredPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -233,7 +233,7 @@ type PsqlOptions struct {
 // Psql starts an interactive psql session
 func Psql(cfg *Config, dbname string, opts *PsqlOptions) error {
 	dbsu := GetDbSU(cfg)
-	pg, err := GetPgInstall(cfg)
+	pg, err := preferredPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}

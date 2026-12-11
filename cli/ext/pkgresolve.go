@@ -168,13 +168,29 @@ func packageMajor(major int, names []string) int {
 	if major != 0 {
 		return major
 	}
+	if slices.ContainsFunc(names, isMimusPackage) {
+		return 19
+	}
 	if slices.ContainsFunc(names, isPGTDEPackage) {
 		return pgver.DefaultPGTDEMajor(config.OSCode)
 	}
 	return pgver.DefaultMajor
 }
 
+func privatePG19AvailableOn(osCode string) bool {
+	return validOSCodes[osCode] && pgver.SupportsOS(osCode, 19)
+}
+
 func validateKernelPackage(name string, major, explicitPG int) error {
+	if isMimusPackage(name) {
+		if explicitPG != 0 && explicitPG != 19 {
+			return fmt.Errorf("%s requires PostgreSQL 19, got %d", name, explicitPG)
+		}
+		if !mimusAvailableOn(config.OSCode) || (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) {
+			return fmt.Errorf("%w on %s/%s", unavailableInstallPackages{name}, config.OSCode, config.OSArch)
+		}
+		return nil
+	}
 	if !isPGTDEPackage(name) {
 		return validateOpenHaloPackage(name, explicitPG)
 	}
@@ -358,8 +374,8 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 
 func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {
 	if a.catalog != nil {
-		if baseName == OpenHaloPackage {
-			return OpenHaloPackage, baseName, nil, packageRaw, ""
+		if baseName == OpenHaloPackage || isMimusRuntimePackage(baseName) {
+			return baseName, baseName, nil, packageRaw, ""
 		}
 		if baseName == "aux_mysql" {
 			return OpenHaloPackage, baseName, a.catalog.ExtNameMap[baseName], packageExtension, ""

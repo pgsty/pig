@@ -112,8 +112,39 @@ func GetDbSU(cfg *Config) string {
 	return utils.GetDBSU("")
 }
 
-// GetPgInstall finds PostgreSQL installation, optionally inferring version from data dir
+// GetPgInstall selects the server tools for an existing instance.
 func GetPgInstall(cfg *Config) (*ext.PostgresInstall, error) {
+	preferred, err := preferredPgInstall(cfg)
+	if err != nil {
+		return nil, err
+	}
+	candidates := []*ext.PostgresInstall{preferred}
+	for _, pg := range ext.PathMap {
+		if pg.MajorVersion == preferred.MajorVersion && pg.BinPath != preferred.BinPath {
+			candidates = append(candidates, pg)
+		}
+	}
+	if len(candidates) == 1 {
+		return preferred, nil
+	}
+
+	dataDir := GetPgData(cfg)
+	opts, err := utils.DBSUCommandStdout(GetDbSU(cfg), []string{"cat", filepath.Join(dataDir, "postmaster.opts")})
+	if err == nil {
+		// PostgreSQL writes the executable path followed by space-quoted arguments.
+		// Only select a discovered installation. Never run a path supplied by PGDATA.
+		server, _, _ := strings.Cut(strings.TrimSuffix(opts, "\n"), ` "`)
+		for _, pg := range candidates {
+			if server == filepath.Join(pg.BinPath, "postgres") {
+				return pg, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("multiple PostgreSQL %d installations match %s. Cannot identify the server from postmaster.opts. Use the owning installation's tools", preferred.MajorVersion, dataDir)
+}
+
+// Client programs can use the preferred installation of the selected major.
+func preferredPgInstall(cfg *Config) (*ext.PostgresInstall, error) {
 	ver := 0
 	if cfg != nil {
 		ver = cfg.PgVersion

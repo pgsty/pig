@@ -2,12 +2,15 @@ package ext
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -32,7 +35,7 @@ type PostgresInstall struct {
 }
 
 var (
-	Installs           map[int]*PostgresInstall    // All installed PostgreSQL installations
+	Installs           map[int]*PostgresInstall    // Preferred installation for each major
 	PathMap            map[string]*PostgresInstall // real pg_config path to pi map
 	Active             *PostgresInstall            // The active PostgreSQL installation (in PATH)
 	Postgres           *PostgresInstall            // The designated PostgreSQL installation
@@ -42,8 +45,8 @@ var (
 )
 
 var (
-	PostgresElSearchPath  = []string{"/usr/pgsql-%s/bin/pg_config"}
-	PostgresDEBSearchPath = []string{"/usr/lib/postgresql/%s/bin/pg_config"}
+	PostgresElSearchPath  = []string{"/usr/pgsql-%s/bin/pg_config", "/usr/mimus-%s/bin/pg_config"}
+	PostgresDEBSearchPath = []string{"/usr/lib/postgresql/%s/bin/pg_config", "/usr/mimus-%s/bin/pg_config"}
 	PostgresMACSearchPath = []string{"/opt/homebrew/opt/postgresql@%s/bin/pg_config"}
 )
 
@@ -132,6 +135,7 @@ func GetActivePgConfig() (string, error) {
 // DetectPostgres detects all installed PostgreSQL versions on the system
 func DetectPostgres() error {
 	allPostgres := make(map[int]*PostgresInstall)
+	byPath := make(map[string]*PostgresInstall)
 	Active = nil
 	Postgres = nil
 	var searchPath []string
@@ -183,7 +187,11 @@ func DetectPostgres() error {
 			} else {
 				logrus.Debugf("found PostgreSQL %d at %s", v, pgConfigPath)
 			}
-			allPostgres[pi.MajorVersion] = pi
+			byPath[pi.PgConfigPath] = pi
+			// Prefer the active installation, then the first (PGDG) search path.
+			if allPostgres[pi.MajorVersion] == nil || pi == Active {
+				allPostgres[pi.MajorVersion] = pi
+			}
 		}
 	}
 
@@ -196,10 +204,7 @@ func DetectPostgres() error {
 	}
 
 	Installs = allPostgres
-	PathMap = make(map[string]*PostgresInstall)
-	for _, pi := range allPostgres {
-		PathMap[pi.PgConfigPath] = pi
-	}
+	PathMap = byPath
 	Inited = true
 	return nil
 }
@@ -216,21 +221,7 @@ func PostgresInstallSummary() {
 	writer := new(tabwriter.Writer)
 	writer.Init(os.Stdout, 0, 8, 2, ' ', 0)
 
-	if len(Installs) > 0 {
-		fmt.Fprintln(writer, "Installed:")
-		for _, v := range Installs {
-			if v == Active {
-				fmt.Fprintf(writer, "* %s\t%s\n", v.Version, fmt.Sprintf("%-3d Extensions", len(v.Extensions)))
-			}
-		}
-		for _, v := range Installs {
-			if v != Active {
-				fmt.Fprintf(writer, "- %s\t%s\n", v.Version, fmt.Sprintf("%-3d Extensions", len(v.Extensions)))
-			}
-		}
-	} else {
-		fmt.Fprintln(writer, "No PostgreSQL installation found")
-	}
+	writeInstalledPostgres(writer)
 
 	// print active PostgreSQL detail using tabwriter
 	if Active != nil {
@@ -250,6 +241,29 @@ func PostgresInstallSummary() {
 	}
 
 	writer.Flush()
+}
+
+func writeInstalledPostgres(writer io.Writer) {
+	if len(PathMap) == 0 {
+		fmt.Fprintln(writer, "No PostgreSQL installation found")
+		return
+	}
+	fmt.Fprintln(writer, "Installed:")
+	printInstall := func(marker string, pi *PostgresInstall) {
+		fmt.Fprintf(writer, "%s %s\t%-3d Extensions", marker, pi.Version, len(pi.Extensions))
+		if len(PathMap) > len(Installs) {
+			fmt.Fprintf(writer, "\t%s", pi.PgConfigPath)
+		}
+		fmt.Fprintln(writer)
+	}
+	if Active != nil && PathMap[Active.PgConfigPath] == Active {
+		printInstall("*", Active)
+	}
+	for _, path := range slices.Sorted(maps.Keys(PathMap)) {
+		if pi := PathMap[path]; pi != Active {
+			printInstall("-", pi)
+		}
+	}
 }
 
 func GetPostgres(args ...string) (pi *PostgresInstall, err error) {

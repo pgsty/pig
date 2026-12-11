@@ -15,6 +15,55 @@ import (
 	"pig/internal/output"
 )
 
+func TestStartKeepsDataDirectoryKernelWithSameMajorInstalls(t *testing.T) {
+	dbsu := withCurrentUserAsDBSU(t)
+	stubCtlChecks(t, true, true, false, 0)
+	scripts := map[string]string{"pg_ctl": `printf '%s' "$0" > "$PIG_TEST_CTL"`}
+	pgdg := &ext.PostgresInstall{MajorVersion: 19, BinPath: installFakePostgresCommands(t, scripts)}
+	mimus := &ext.PostgresInstall{MajorVersion: 19, BinPath: installFakePostgresCommands(t, scripts)}
+	originalPaths := ext.PathMap
+	t.Cleanup(func() { ext.PathMap = originalPaths })
+	ext.PathMap = map[string]*ext.PostgresInstall{
+		filepath.Join(pgdg.BinPath, "pg_config"): pgdg, filepath.Join(mimus.BinPath, "pg_config"): mimus,
+	}
+	for _, tc := range []struct {
+		name     string
+		active   *ext.PostgresInstall
+		recorded string
+		want     *ext.PostgresInstall
+		version  int
+	}{
+		{"pgdg-data-mimus-active", mimus, filepath.Join(pgdg.BinPath, "postgres"), pgdg, 0},
+		{"mimus-data-pgdg-active", pgdg, filepath.Join(mimus.BinPath, "postgres"), mimus, 19},
+		{"never-started", mimus, "", nil, 0},
+		{"unknown-executable", pgdg, "/missing/postgres", nil, 19},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext.Active, ext.Installs = tc.active, map[int]*ext.PostgresInstall{19: tc.active}
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "PG_VERSION"), []byte("19\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recorded != "" {
+				if err := os.WriteFile(filepath.Join(dir, "postmaster.opts"), []byte(tc.recorded+` "-D" "some directory"`+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			called := filepath.Join(dir, "called")
+			t.Setenv("PIG_TEST_CTL", called)
+			err := Start(&Config{PgData: dir, DbSU: dbsu, PgVersion: tc.version}, &StartOptions{NoWait: true})
+			got, readErr := os.ReadFile(called)
+			if tc.want == nil {
+				if err == nil || !strings.Contains(err.Error(), "multiple PostgreSQL 19 installations") || !os.IsNotExist(readErr) {
+					t.Fatalf("ambiguous start: err=%v, pg_ctl=%q", err, got)
+				}
+			} else if err != nil || readErr != nil || string(got) != tc.want.PgCtl() {
+				t.Fatalf("start: err=%v, pg_ctl=%q, want %q", err, got, tc.want.PgCtl())
+			}
+		})
+	}
+}
+
 func runtimeFixture(t *testing.T, dbsu string, pid int, recordedDir string) *Config {
 	t.Helper()
 	dir := t.TempDir()

@@ -46,6 +46,7 @@ Examples:
 	Example: `
   pig install pg_duckdb                # install PostgreSQL extension pg_duckdb
   pig install pg17                     # install PostgreSQL 17 kernel packages
+  pig install mimus mimus-extra        # install Mimus 19, contrib, and all native extension packages
   pig install nginx htop vim           # install multiple system packages
   pig install postgresql17-server -y   # auto confirm installation
   pig install unknown-package -n       # disable translation for unknown packages

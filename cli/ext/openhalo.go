@@ -2,7 +2,6 @@ package ext
 
 import (
 	"fmt"
-	"pig/internal/pgver"
 	"regexp"
 	"strings"
 
@@ -29,10 +28,6 @@ func OpenHaloTarget(name string) (string, error) {
 	return "", nil
 }
 
-func openHaloAvailableOn(osCode string) bool {
-	return validOSCodes[osCode] && pgver.SupportsOS(osCode, openHaloMajor)
-}
-
 // ValidateOpenHaloPackages checks translated operands. Zero means the caller did not select a major.
 func ValidateOpenHaloPackages(names []string, explicitPG int) error {
 	for _, name := range names {
@@ -52,7 +47,7 @@ func validateOpenHaloPackage(name string, explicitPG int) error {
 	if explicitPG != 0 && explicitPG != openHaloMajor {
 		return fmt.Errorf("%s requires PostgreSQL %d, got %d", base, openHaloMajor, explicitPG)
 	}
-	if (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) || !openHaloAvailableOn(config.OSCode) {
+	if (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) || !privatePG19AvailableOn(config.OSCode) {
 		return fmt.Errorf("%w on %s", unavailableInstallPackages{target}, config.OSCode)
 	}
 	return nil

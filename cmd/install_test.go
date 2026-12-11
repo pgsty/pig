@@ -199,7 +199,7 @@ func TestInstallUnavailableRequestHasSameStructuredFailure(t *testing.T) {
 		config.OSType, config.OSCode = osTarget.distro, osTarget.code
 		for _, plan := range []bool{true, false} {
 			installPlan = plan
-			for _, name := range []string{"pg19-server", "pgtde", "openhalo"} {
+			for _, name := range []string{"pg19-server", "pgtde", "openhalo", "mimus", "mimus-extra", "mimus-extra =1"} {
 				var err error
 				raw := captureStdout(t, func() { err = installCmd.RunE(installCmd, []string{name, "htop"}) })
 				var result output.Result

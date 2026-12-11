@@ -35,6 +35,8 @@ var protectedRemovalRules = []protectedRemovalRule{
 	{"babelfish-$v", "babelfish babelfishpg", "babelfish -v $v"},
 	{OpenHaloPackage, "openhalo openhalodb openhalo-19 openhalo19", "openhalo-19"},
 	{"openhalodb-$v", "", ""}, // Other kernel majors stay protected if a cached catalog references them.
+	{"mimus-$v", "mimus", "mimus -v $v"},
+	{"mimus-$v-contrib", "mimus", "mimus -v $v"},
 	{"polardb-$v", "polardb polar", "polardb -v $v"},
 	{"agensgraph-$v", "agensgraph agens", "agensgraph -v $v"},
 	{"pgtde-$v", "pgtde", "pgtde -v $v"},
@@ -113,6 +115,9 @@ func protectedPackageMajor(pkg, pattern string) (int, bool) {
 }
 
 func removalAliasTarget(alias string, pgVer int) (string, int) {
+	if isMimusPackage(alias) {
+		return alias, 19
+	}
 	for _, major := range pgver.KnownMajors() {
 		prefix := fmt.Sprintf("pg%d", major)
 		if alias == prefix || strings.HasPrefix(alias, prefix+"-") {

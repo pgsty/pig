@@ -284,7 +284,7 @@ func resolvePgVersion(cfg *Config) int {
 	if cfg != nil && cfg.PgVersion > 0 {
 		return cfg.PgVersion
 	}
-	pg, err := GetPgInstall(cfg)
+	pg, err := preferredPgInstall(cfg)
 	if err == nil && pg != nil {
 		return pg.MajorVersion
 	}

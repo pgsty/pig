@@ -43,7 +43,7 @@ func RunPsqlMaintenance(cfg *Config, dbname, sql string) error {
 		return err
 	}
 	dbsu := GetDbSU(cfg)
-	pg, err := GetPgInstall(cfg)
+	pg, err := preferredPgInstall(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -64,7 +64,7 @@ func RunPsqlMaintenance(cfg *Config, dbname, sql string) error {
 // GetAllDatabases returns list of all user databases
 func GetAllDatabases(cfg *Config) ([]string, error) {
 	dbsu := GetDbSU(cfg)
-	pg, err := GetPgInstall(cfg)
+	pg, err := preferredPgInstall(cfg)
 	if err != nil {
 		return nil, err
 	}

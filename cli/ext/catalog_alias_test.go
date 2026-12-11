@@ -329,6 +329,77 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 	}
 }
 
+func TestMimusNativePackages(t *testing.T) {
+	suffixes := strings.Fields("pgtde mysql babelfish spock documentdb postgis anon vchord vector wal2json cron lolor snowflake pgaudit pg-stat-monitor set-user credcheck")
+	want := []string{"mimus-19", "mimus-19-contrib"}
+	for _, suffix := range suffixes {
+		want = append(want, "mimus-19-"+suffix)
+	}
+	names := []string{"mimus", "mimus-extra"}
+	for _, tc := range []struct {
+		osType, code, arch string
+		available          bool
+	}{
+		{config.DistroEL, "el9", "amd64", true}, {config.DistroDEB, "d13", "arm64", true},
+		{config.DistroEL, "el8", "amd64", false}, {config.DistroDEB, "d11", "arm64", false},
+		{config.DistroDEB, "d13", "riscv64", false},
+	} {
+		t.Run(tc.code+"/"+tc.arch, func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, tc.osType, "", tc.code, tc.arch, loadEmbeddedCatalogForTest(t)))
+			install := ResolveInstallPackages(19, names, false)
+			add := ResolveExtensionPackages(19, names, true)
+			imports, failed, empty := resolveImportPackages(newPackageAliases(Catalog), 19, names)
+			if !tc.available {
+				if len(install.Packages)+len(add.Packages)+len(imports) != 0 ||
+					!slices.Equal(install.NoPackage, names) || !slices.Equal(failed, names) {
+					t.Fatalf("unsupported target: install=%+v add=%+v import=%v/%v", install, add, imports, failed)
+				}
+				return
+			}
+			if !slices.Equal(install.Packages, want) || !slices.Equal(add.Packages, want) ||
+				!slices.Equal(imports, want) || len(failed) != 0 || empty != "" {
+				t.Fatalf("install=%v add=%v import=%v/%v/%q", install.Packages, add.Packages, imports, failed, empty)
+			}
+			for alias, packages := range map[string][]string{"mimus": want[:2], "mimus-extra": want[2:]} {
+				if got := ResolveExtensionPackages(19, []string{alias}, false); !slices.Equal(got.Packages, packages) {
+					t.Errorf("%s resolved to %v, want %v", alias, got.Packages, packages)
+				}
+			}
+			if got := ResolveExtensionPackages(19, want, true); !slices.Equal(got.Packages, want) {
+				t.Fatalf("native package operands resolved to %v", got.Packages)
+			}
+			for _, name := range []string{"mimus", "mimus-extra", "mimus-extra =1", "mimus-19-contrib", "mimus-19-vector"} {
+				if err := validateKernelPackage(name, 18, 18); err == nil {
+					t.Fatalf("%s accepted an explicit PG18 target", name)
+				}
+			}
+			if got := checkRemovalSafety(19, ResolveExtensionPackages(19, want, false)); len(got) != 2 ||
+				got[0].Package != want[0] || got[1].Package != want[1] {
+				t.Fatalf("expected protection for kernel and contrib, got %+v", got)
+			}
+			plan, err := BuildRmPlan(18, names, PackagePlanOptions{})
+			if err != nil || plan.Command != "pig ext rm -v 19 mimus mimus-extra" {
+				t.Fatalf("replay for explicit groups: %+v, %v", plan, err)
+			}
+		})
+	}
+}
+
+func TestUnknownMimusOperandPreservesPlanMajor(t *testing.T) {
+	t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "", "d13", "arm64", loadEmbeddedCatalogForTest(t)))
+	names := []string{"vector", "mimus-19-vectro"}
+	opts := PackagePlanOptions{}
+	add, err := BuildAddPlan(0, names, opts)
+	if err != nil || len(add.Affects) != 1 || add.Affects[0].Name != "postgresql-18-pgvector" {
+		t.Fatalf("add: %+v, %v", add, err)
+	}
+	rm, err := BuildRmPlan(0, names, opts)
+	if err != nil || rm.Command != "pig ext rm -v 18 vector mimus-19-vectro" ||
+		len(rm.Affects) != 1 || rm.Affects[0].Name != "postgresql-18-pgvector" {
+		t.Fatalf("rm: %+v, %v", rm, err)
+	}
+}
+
 func TestOpenHaloPackagesResolveOnlyForThePG19Kernel(t *testing.T) {
 	for _, platform := range []struct {
 		osType, osCode string

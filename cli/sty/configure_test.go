@@ -669,6 +669,7 @@ func TestConfigureForkPGVersions(t *testing.T) {
 	}{
 		{"fork/mssql", "mssql", 17, 0, 18}, {"mssql", "mssql", 18, 17, 17}, {"fork/mssql", "mssql", 17, 19, 0},
 		{"fork/halo", "mysql", 14, 0, 19}, {"fork/mysql", "mysql", 14, 19, 19}, {"mysql", "mysql", 14, 18, 0},
+		{"fork/mimus", "mimus", 19, 0, 19}, {"mimus", "mimus", 19, 19, 19}, {"fork/mimus", "mimus", 19, 18, 0},
 		{"fork/oriole", "oriole", 18, 17, 17}, {"fork/oriole", "oriole", 18, 19, 0}, {"fork/pgedge", "pgedge", 18, 15, 15},
 		{"fork/mongo", "", 18, 15, 0}, {"fork/pgtde", "pgtde", 18, 19, 0}, {"fork/polar", "polar", 17, 20, 0},
 		{"fork/pgtde", "pgtde", 19, 0, 19}, {"pgtde", "pgtde", 19, 18, 18}, {"fork/pgtde", "pgtde", 19, 17, 0},
@@ -2223,6 +2224,9 @@ func TestConfigureOSPGWarningEL8PG19(t *testing.T) {
 	}
 	if got := configureOSPGWarning("fork/ivory", 19); got != "" {
 		t.Errorf("unexpected warning for IvorySQL on EL8: %s", got)
+	}
+	if got := configureOSPGWarning("fork/mimus", 19); !strings.Contains(got, "el8") {
+		t.Errorf("missing Mimus PG19 platform warning on EL8: %q", got)
 	}
 	if got := configureOSPGWarning("meta", 18); got != "" {
 		t.Fatalf("el8 configureOSPGWarning(18) = %q, want empty", got)

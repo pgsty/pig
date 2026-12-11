@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"pig/internal/config"
 	"pig/internal/pgver"
+	"strings"
 	"testing"
 )
 
@@ -23,29 +24,51 @@ func TestDetectPostgresIsIdempotent(t *testing.T) {
 		getActivePgConfig, newPostgresInstall = originalGetActive, originalNewInstall
 	})
 
-	root := t.TempDir()
-	pattern := filepath.Join(root, "%s", "pg_config")
-	path := filepath.Join(root, "18", "pg_config")
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("stub"), 0755); err != nil {
-		t.Fatal(err)
+	pgdg := filepath.Join(root, "pgdg", "19", "pg_config")
+	mimus := filepath.Join(root, "mimus", "19", "pg_config")
+	for _, path := range []string{pgdg, mimus} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("stub"), 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	config.OSType = config.DistroEL
-	PostgresElSearchPath = []string{pattern}
+	PostgresElSearchPath = []string{filepath.Join(root, "pgdg", "%s", "pg_config"), filepath.Join(root, "mimus", "%s", "pg_config")}
 	Installs = map[int]*PostgresInstall{17: {MajorVersion: 17, PgConfigPath: "/stale"}}
-	getActivePgConfig = func() (string, error) { return path, nil }
 	newPostgresInstall = func(got string) (*PostgresInstall, error) {
-		return &PostgresInstall{PgConfig: got, PgConfigPath: got, MajorVersion: 18}, nil
+		return &PostgresInstall{PgConfig: got, PgConfigPath: got, MajorVersion: 19}, nil
 	}
 
-	for i := 0; i < 2; i++ {
+	for _, active := range []string{pgdg, mimus, ""} {
+		getActivePgConfig = func() (string, error) {
+			if active == "" {
+				return "", os.ErrNotExist
+			}
+			return active, nil
+		}
 		if err := DetectPostgres(); err != nil {
 			t.Fatal(err)
 		}
-		if len(Installs) != 1 || Installs[18] == nil || len(PathMap) != 1 || Active == nil || Active.MajorVersion != 18 {
-			t.Fatalf("detection %d state: installs=%#v paths=%#v active=%#v", i+1, Installs, PathMap, Active)
+		selected := pgdg
+		if active != "" {
+			selected = active
+		}
+		if len(Installs) != 1 || len(PathMap) != 2 || PathMap[pgdg] == nil || PathMap[mimus] == nil ||
+			Installs[19] != PathMap[selected] || Active != PathMap[active] {
+			t.Fatalf("with %q active: installs=%#v paths=%#v active=%#v", active, Installs, PathMap, Active)
+		}
+		var list strings.Builder
+		writeInstalledPostgres(&list)
+		for _, path := range []string{pgdg, mimus} {
+			if strings.Count(list.String(), path) != 1 {
+				t.Fatalf("installed list with %q active: %s", active, list.String())
+			}
 		}
 	}
 }
