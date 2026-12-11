@@ -194,6 +194,24 @@ func handlePigstyBootResult(cmd *cobra.Command, result *output.Result) error {
 	return err
 }
 
+// The sudo parent starts this worker with the invoking user's credentials.
+// It uses no PIG configuration and returns just the SSH status to the parent.
+var pigstyBootSSHWorkerCmd = &cobra.Command{
+	Use:              stycli.BootstrapSSHWorkerCommand,
+	Hidden:           true,
+	Args:             cobra.NoArgs,
+	PersistentPreRun: func(*cobra.Command, []string) {},
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		status, err := stycli.RunBootstrapSSHWorker(cmd.Context())
+		if err != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), err)
+			return &utils.ExitCodeError{Code: 1, Silent: true}
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), status)
+		return err
+	},
+}
+
 var pigstyBootCmd = &cobra.Command{
 	Use:         "boot",
 	Short:       "Bootstrap Pigsty",
@@ -211,10 +229,11 @@ from that local repository or the configured upstream repositories. When
 repository changes are required, Pig backs up existing definitions unless -k
 or --keep is specified.
 
-After Ansible is ready, Pig performs best-effort checks and repairs for
-key-based localhost SSH and the invoking user's ~/pigsty directory. If ~/pigsty
-is missing, Pig initializes it from an available upstream source or local
-pigsty-v*.tgz archive; online source downloads show a transient progress bar.
+After Ansible is ready, Pig checks key-based localhost SSH for the invoking
+user. For repairs it reuses a usable key or generates an ECDSA P-384 key at
+~/.ssh/id_ecdsa. If ~/pigsty is missing, Pig initializes it from an available
+upstream source or local pigsty-v*.tgz archive. Online source downloads show a
+transient progress bar.
 Failures in these best-effort steps are reported as warnings and do not fail the
 command.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -647,5 +666,5 @@ func init() {
 		pigstyGrafanaLoadCmd, pigstyGrafanaInitCmd, pigstyGrafanaDumpCmd, pigstyGrafanaCleanCmd,
 		pigstyGrafanaLangCmd, pigstyGrafanaStyleCmd,
 	)
-	styCmd.AddCommand(pigstyInitCmd, pigstyBootCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
+	styCmd.AddCommand(pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
 }
