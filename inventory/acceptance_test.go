@@ -34,6 +34,31 @@ func TestUserRolesStringAndObjectCompatibility(t *testing.T) {
 	}
 }
 
+func TestDatabaseSchemaDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		schemas string
+		valid   bool
+	}{
+		{`[public, {name: app, owner: dbuser_mimus}, {name: api, state: create}, {name: old, state: absent}]`, true},
+		{`[]`, true}, {`[' ']`, true}, {`[{name: app, owner: '{{ db_owner }}'}]`, true},
+		{`app`, false}, {`['']`, false}, {`[42]`, false}, {`[{owner: alice}]`, false},
+		{`[{name: ''}]`, false}, {`[{name: app, owner: ''}]`, false}, {`[{name: app, owner: 42}]`, false},
+		{`[{name: app, state: drop}]`, false}, {`[{name: app, typo: true}]`, false},
+	} {
+		t.Run(tc.schemas, func(t *testing.T) {
+			source := "all:\n  vars:\n    admin_ip: 127.0.0.1\n    pg_databases:\n      - name: mimus\n        schemas: " + tc.schemas + "\n"
+			doc, err := Parse("schemas.yml", []byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnostics := doc.Validate(PigstyRules)
+			if HasErrors(diagnostics) == tc.valid || hasDiagnostic(diagnostics, "PIG_DATABASE_FIELD_TYPE") == tc.valid {
+				t.Fatalf("expected valid=%v for schemas, got %+v", tc.valid, diagnostics)
+			}
+		})
+	}
+}
+
 func TestAmbiguousStringsSurviveEditAndSerialization(t *testing.T) {
 	// 010 is a retained control case, not evidence that it was previously broken.
 	for _, value := range []string{"1:30", "010", "yes", "=", "<<", "1e1", "2001-12-15", "2001-12-15T02:59:43.1Z", "2001-1-5 2:59:43 -5", "2001-13-99", "2001-1-5", "1:30.5", "plain"} {

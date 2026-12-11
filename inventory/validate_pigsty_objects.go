@@ -14,11 +14,11 @@ var (
 		"pool_mode": "enum:transaction,session,statement", "pool_connlimit": "integer",
 	}
 	userRoleFields = map[string]string{
-		"name": "string", "state": "enum:grant,revoke,absent",
+		"name": "nonblank_string", "state": "enum:grant,revoke,absent",
 		"admin": "nullable_bool", "set": "nullable_bool", "inherit": "nullable_bool",
 	}
 	databaseFields = map[string]string{
-		"name": "string", "baseline": "string", "pgbouncer": "bool", "schemas": "string[]",
+		"name": "string", "baseline": "string", "pgbouncer": "bool", "schemas": "schema[]",
 		"extensions": "sequence", "comment": "string", "owner": "string", "template": "string",
 		"encoding": "string", "locale": "string", "lc_collate": "string", "lc_ctype": "string",
 		"tablespace": "string", "allowconn": "bool", "revokeconn": "bool",
@@ -26,6 +26,9 @@ var (
 		"pool_mode": "enum:transaction,session,statement", "pool_size": "integer",
 		"pool_size_min": "integer", "pool_reserve": "integer", "pool_connlimit": "integer",
 		"parameters": "mapping",
+	}
+	databaseSchemaFields = map[string]string{
+		"name": "nonempty_string", "owner": "nonempty_string", "state": "enum:create,absent",
 	}
 	serviceFields = map[string]string{
 		"name": "string", "port": "integer", "ip": "string", "selector": "string",
@@ -198,6 +201,12 @@ func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
 	case "string":
 		_, ok := stringValue(value)
 		return ok
+	case "nonempty_string":
+		text, ok := stringValue(value)
+		return ok && text != ""
+	case "nonblank_string":
+		text, ok := stringValue(value)
+		return ok && strings.TrimSpace(text) != ""
 	case "integer":
 		return isScalarKind(value, IntegerScalar)
 	case "float":
@@ -218,7 +227,9 @@ func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
 	case "mapping[]":
 		return v.sequenceMatchesType(value, "mapping")
 	case "user_role[]":
-		return v.userRolesMatchesType(value)
+		return v.namedItemsMatchType(value, userRoleFields)
+	case "schema[]":
+		return v.namedItemsMatchType(value, databaseSchemaFields)
 	}
 	if strings.HasPrefix(expected, "enum:") {
 		return valueMatchesEnum(value, strings.TrimPrefix(expected, "enum:"))
@@ -226,7 +237,8 @@ func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
 	return false
 }
 
-func (v *pigstyValidator) userRolesMatchesType(value *Value) bool {
+// Role memberships and database schemas accept either a name or a mapping with a name field.
+func (v *pigstyValidator) namedItemsMatchType(value *Value, fields map[string]string) bool {
 	if value == nil || value.Kind != SequenceValue {
 		return false
 	}
@@ -235,20 +247,17 @@ func (v *pigstyValidator) userRolesMatchesType(value *Value) bool {
 		if v.unverifiable(item, "sequence item") {
 			continue
 		}
-		if text, ok := stringValue(item); ok {
-			if strings.TrimSpace(text) == "" {
-				return false
-			}
+		if v.valueMatchesType(item, fields["name"]) {
 			continue
 		}
-		if !v.userRoleMappingMatchesType(item) {
+		if !v.namedMappingMatchesType(item, fields) {
 			return false
 		}
 	}
 	return true
 }
 
-func (v *pigstyValidator) userRoleMappingMatchesType(item *Value) bool {
+func (v *pigstyValidator) namedMappingMatchesType(item *Value, fields map[string]string) bool {
 	if item == nil || item.Kind != MappingValue {
 		return false
 	}
@@ -256,7 +265,7 @@ func (v *pigstyValidator) userRoleMappingMatchesType(item *Value) bool {
 	for index := range item.Mapping {
 		entry := &item.Mapping[index]
 		field := fmt.Sprint(entry.Key.Value)
-		expected, recognized := userRoleFields[field]
+		expected, recognized := fields[field]
 		if !recognized {
 			return false
 		}
@@ -268,11 +277,6 @@ func (v *pigstyValidator) userRoleMappingMatchesType(item *Value) bool {
 		}
 		if !v.valueMatchesType(&entry.Value, expected) {
 			return false
-		}
-		if field == "name" {
-			if text, ok := stringValue(&entry.Value); !ok || strings.TrimSpace(text) == "" {
-				return false
-			}
 		}
 	}
 	return hasName
