@@ -14,6 +14,21 @@ import (
 	"pig/internal/utils"
 )
 
+// Replace both discovery indexes so a real installation cannot enter a single-install fixture.
+func useTestPostgresInstall(t *testing.T, major int, bin string) {
+	t.Helper()
+	inited, active, selected := ext.Inited, ext.Active, ext.Postgres
+	installs, paths := ext.Installs, ext.PathMap
+	t.Cleanup(func() {
+		ext.Inited, ext.Active, ext.Postgres = inited, active, selected
+		ext.Installs, ext.PathMap = installs, paths
+	})
+	pg := &ext.PostgresInstall{MajorVersion: major, BinPath: bin}
+	ext.Inited, ext.Active, ext.Postgres = true, pg, pg
+	ext.Installs = map[int]*ext.PostgresInstall{major: pg}
+	ext.PathMap = map[string]*ext.PostgresInstall{filepath.Join(bin, "pg_config"): pg}
+}
+
 // Keep every PostgreSQL binary and privilege switch inside the fixture, even if
 // the host has a real installation. Shell utilities only operate on temp files.
 func installFakePostgresCommands(t *testing.T, scripts map[string]string) string {
@@ -29,10 +44,7 @@ func installFakePostgresCommands(t *testing.T, scripts map[string]string) string
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	oldInit, oldActive, oldPG, oldInstalls := ext.Inited, ext.Active, ext.Postgres, ext.Installs
-	t.Cleanup(func() { ext.Inited, ext.Active, ext.Postgres, ext.Installs = oldInit, oldActive, oldPG, oldInstalls })
-	ext.Inited, ext.Active = true, &ext.PostgresInstall{BinPath: bin, MajorVersion: 18}
-	ext.Postgres, ext.Installs = ext.Active, map[int]*ext.PostgresInstall{18: ext.Active}
+	useTestPostgresInstall(t, 18, bin)
 	return bin
 }
 

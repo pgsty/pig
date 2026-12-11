@@ -42,10 +42,7 @@ func TestReviewReusedPIDDoesNotBlockStart(t *testing.T) {
 		}
 	}
 	t.Setenv("PIG_REVIEW_STARTED", marker)
-	oldInit, oldActive, oldPG, oldInstalls := ext.Inited, ext.Active, ext.Postgres, ext.Installs
-	t.Cleanup(func() { ext.Inited, ext.Active, ext.Postgres, ext.Installs = oldInit, oldActive, oldPG, oldInstalls })
-	ext.Inited, ext.Active = true, &ext.PostgresInstall{BinPath: bin, MajorVersion: 18}
-	ext.Postgres, ext.Installs = ext.Active, map[int]*ext.PostgresInstall{18: ext.Active}
+	useTestPostgresInstall(t, 18, bin)
 	if result := StatusResult(cfg); result.Code != output.CodePgStatusNotRunning {
 		t.Fatalf("reused PID not classified as stale: %+v", result)
 	}
@@ -81,10 +78,7 @@ func TestReviewStoppedDirectoryCannotReachSQLClient(t *testing.T) {
 	}
 	t.Setenv("PIG_REVIEW_SQL", marker)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	oldInit, oldActive, oldPG, oldInstalls := ext.Inited, ext.Active, ext.Postgres, ext.Installs
-	t.Cleanup(func() { ext.Inited, ext.Active, ext.Postgres, ext.Installs = oldInit, oldActive, oldPG, oldInstalls })
-	ext.Inited, ext.Active = true, &ext.PostgresInstall{BinPath: bin, MajorVersion: 18}
-	ext.Postgres, ext.Installs = ext.Active, map[int]*ext.PostgresInstall{18: ext.Active}
+	useTestPostgresInstall(t, 18, bin)
 	for name, action := range map[string]func() error{
 		"ps":     func() error { return Ps(cfg, nil) },
 		"kill":   func() error { return Kill(cfg, &KillOptions{Execute: true}) },

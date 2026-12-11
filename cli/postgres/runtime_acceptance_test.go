@@ -320,14 +320,7 @@ func TestTimelineNeverFallsBackToDefaultConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	oldInited, oldActive, oldPostgres := ext.Inited, ext.Active, ext.Postgres
-	oldInstalls := ext.Installs
-	ext.Inited, ext.Active = true, &ext.PostgresInstall{BinPath: bin, MajorVersion: 18}
-	ext.Postgres = ext.Active
-	ext.Installs = map[int]*ext.PostgresInstall{18: ext.Active}
-	t.Cleanup(func() {
-		ext.Inited, ext.Active, ext.Postgres, ext.Installs = oldInited, oldActive, oldPostgres, oldInstalls
-	})
+	useTestPostgresInstall(t, 18, bin)
 	t.Setenv("PIG_TIMELINE_CALLS", log)
 	t.Setenv("PGHOST", "wrong-default")
 	t.Setenv("PGPORT", "5432")
