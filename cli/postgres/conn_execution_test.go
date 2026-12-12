@@ -34,7 +34,7 @@ func useTestPostgresInstall(t *testing.T, major int, bin string) {
 func installFakePostgresCommands(t *testing.T, scripts map[string]string) string {
 	t.Helper()
 	bin := t.TempDir()
-	for _, name := range []string{"psql", "pg_ctl", "pg_controldata", "ps", "systemctl", "sudo", "su"} {
+	for _, name := range []string{"psql", "postgres", "pg_ctl", "pg_controldata", "ps", "systemctl", "sudo", "su"} {
 		script, ok := scripts[name]
 		if !ok {
 			script = "exit 99\n"
@@ -205,5 +205,31 @@ printf 'diagnostic\n' >&2
 	dbs, err := GetAllDatabases(&Config{DbSU: dbsu, PgVersion: 18})
 	if err != nil || !reflect.DeepEqual(dbs, []string{"app", "report"}) {
 		t.Fatalf("database list polluted: %q, %v", dbs, err)
+	}
+}
+
+func TestNativePsqlKeepsLibpqDefaults(t *testing.T) {
+	dbsu := withCurrentUserAsDBSU(t)
+	t.Setenv("PGHOSTADDR", "127.0.0.1")
+	t.Setenv("PGSERVICE", "native")
+	t.Setenv("PGSERVICEFILE", "custom")
+	installFakePostgresCommands(t, map[string]string{"psql": `[ "$PGHOSTADDR/$PGSERVICE/$PGSERVICEFILE" = "127.0.0.1/native/custom" ]`})
+	if err := Psql(&Config{DbSU: dbsu, PgVersion: 18}, "", &PsqlOptions{Command: "SELECT 1"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalClientIgnoresDBSULoginTarget(t *testing.T) {
+	withCurrentUserAsDBSU(t)
+	config.CurrentUser = "root"
+	bin := installFakePostgresCommands(t, map[string]string{
+		"su": `export PGHOSTADDR=127.0.0.1 PGSERVICE=other PGSERVICEFILE=/unrelated
+exec /bin/sh -c "$4"`,
+		"psql": `[ -z "$PGHOSTADDR$PGSERVICE$PGSERVICEFILE" ] || exit 72
+printf '%s' "$1"`,
+	})
+	args := LocalClientCommand([]string{filepath.Join(bin, "psql"), "DBSU's client"})
+	if out, err := utils.DBSUCommandStdout("fixture-dbsu", args); err != nil || out != "DBSU's client" {
+		t.Fatalf("client after login: %q, %v", out, err)
 	}
 }

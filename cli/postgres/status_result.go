@@ -151,6 +151,13 @@ type PostmasterPidInfo struct {
 	SocketDir string
 }
 
+// HasLocalSocket requires a single local endpoint. libpq interprets a comma
+// as a list of alternative hosts, which would break binding to this instance.
+func (info PostmasterPidInfo) HasLocalSocket() bool {
+	dir := info.SocketDir
+	return !strings.Contains(dir, ",") && (filepath.IsAbs(dir) || strings.HasPrefix(dir, "@") && len(dir) > 1)
+}
+
 // ReadPostmasterPidInfoAsDBSU reads postmaster.pid from a data directory using
 // DBSU privileges.
 func ReadPostmasterPidInfoAsDBSU(dbsu, dataDir string) (PostmasterPidInfo, error) {

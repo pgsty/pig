@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/utils"
 
@@ -105,8 +104,30 @@ func precheckInstance(opts *Options) (*State, error) {
 	if !running {
 		mode = BackupModeCold
 	}
+	server := Config{PgData: inst.SourceData, DbSU: opts.DbSU}
+	if err := identifyForkServer(&server, opts.Start); err != nil {
+		return nil, &ForkError{Code: output.CodeForkPrecheckFailed, Err: err}
+	}
 	cloneMode, fs := detectCloneModeAs(opts.DbSU, inst.SourceData, inst.DestData)
-	return &State{BackupMode: mode, CloneMode: cloneMode, FS: fs}, nil
+	return &State{BackupMode: mode, CloneMode: cloneMode, FS: fs, server: server}, nil
+}
+
+// Copy-only forks can be made offline, even before installing server tools.
+// Retain the source executable as a hint. StartFork always verifies it against
+// local installations before changing the copy or invoking any tools.
+func identifyForkServer(server *Config, start bool) error {
+	if start {
+		return BindServer(server, 0, true)
+	}
+	path, err := recordedServer(server.DbSU, server.PgData, false)
+	if err != nil {
+		return err
+	}
+	server.ServerPath = path
+	if pg, err := GetPgInstall(server); err == nil {
+		server.PgVersion, server.ServerPath = pg.MajorVersion, serverIdentity(pg)
+	}
+	return nil
 }
 
 func executeInstance(opts *Options, state *State) error {
@@ -135,7 +156,7 @@ func executeInstance(opts *Options, state *State) error {
 
 	if opts.Start {
 		forkProgress(opts, "starting fork")
-		cfg := &Config{PgData: inst.DestData, DbSU: opts.DbSU}
+		cfg := &Config{PgData: inst.DestData, DbSU: opts.DbSU, PgVersion: state.server.PgVersion, ServerPath: state.server.ServerPath}
 		if err := Start(cfg, forkStartOptions(inst)); err != nil {
 			return forkSubprocessError(output.CodeForkStartFailed, err)
 		}
@@ -160,7 +181,7 @@ func forkStartOptions(inst InstanceOptions) *StartOptions {
 }
 
 func hotCopy(dbsu string, inst InstanceOptions) error {
-	pg, err := ext.FindPostgres(0)
+	pg, err := findPsql(dbsu, 0)
 	if err != nil {
 		return &ForkError{Code: output.CodeForkDependencyMissing, Err: fmt.Errorf("postgresql not found: %w", err)}
 	}
@@ -495,7 +516,7 @@ func rewriteForkConfig(content, dataDir string, port int) string {
 }
 
 func verifyInstance(dbsu string, port int) error {
-	pg, err := ext.FindPostgres(0)
+	pg, err := findPsql(dbsu, 0)
 	if err != nil {
 		return err
 	}
@@ -515,7 +536,7 @@ func sourcePortMatchesDataDir(dbsu string, port int, sourceData string) (bool, e
 }
 
 func probeSourceDataDir(dbsu string, port int) (string, error) {
-	pg, err := ext.FindPostgres(0)
+	pg, err := findPsql(dbsu, 0)
 	if err != nil {
 		return "", err
 	}

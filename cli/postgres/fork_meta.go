@@ -47,6 +47,7 @@ func BuildForkInfo(opts *Options, state *State) ForkInfo {
 		Pig: currentPigBuildInfo(),
 	}
 	if state != nil {
+		info.Target.ServerPath = state.server.ServerPath
 		info.Copy.Actual = string(state.CloneMode)
 		info.Copy.Filesystem = state.FS
 		info.Backup.Mode = string(state.BackupMode)

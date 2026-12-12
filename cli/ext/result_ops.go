@@ -115,6 +115,10 @@ func GetExtStatus(showContrib bool) *output.Result {
 		return output.Fail(output.CodeExtensionNoPG, "no PostgreSQL specified and no active PostgreSQL found")
 	}
 
+	if Postgres.scanErr != nil {
+		return output.Fail(output.CodeExtensionCatalogError, Postgres.scanErr.Error())
+	}
+
 	// Collect installed extensions
 	var exts []*ExtensionSummary
 	var notFound []string

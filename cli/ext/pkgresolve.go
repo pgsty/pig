@@ -163,8 +163,15 @@ func isPGTDEPackage(raw string) bool {
 	return name == "pgtde" || name == "pg_tde"
 }
 
-// Apply a fallback only when neither a flag nor an active installation selected a major.
+// An all-kernel request has a fixed target even when PATH selects a
+// different major. Mixed requests keep the original generic package target.
+// Explicit version conflicts are checked by ProbePackageVersion first.
 func packageMajor(major int, names []string) int {
+	if len(names) > 0 && !slices.ContainsFunc(names, func(name string) bool {
+		return fixedPG19Kernel(name) == ""
+	}) {
+		return 19
+	}
 	if major != 0 {
 		return major
 	}
@@ -175,6 +182,17 @@ func packageMajor(major int, names []string) int {
 		return pgver.DefaultPGTDEMajor(config.OSCode)
 	}
 	return pgver.DefaultMajor
+}
+
+func fixedPG19Kernel(raw string) string {
+	if isMimusPackage(raw) {
+		return "Mimus"
+	}
+	name, _ := splitNameVersion(raw, true)
+	if target, _ := OpenHaloTarget(name); target != "" {
+		return "OpenHalo"
+	}
+	return ""
 }
 
 func privatePG19AvailableOn(osCode string) bool {

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/utils"
 )
@@ -449,7 +448,7 @@ func executePreparedClone(opts *CloneOptions) (CloneResult, error) {
 }
 
 func executeCloneSQL(opts *CloneOptions) error {
-	pg, err := ext.FindPostgres(0)
+	pg, err := findPsql(opts.DbSU, 0)
 	if err != nil {
 		return &CloneError{Code: output.CodeForkDependencyMissing, Err: fmt.Errorf("postgresql not found: %w", err)}
 	}
@@ -488,7 +487,7 @@ func printClonePsqlFileHint(args []string, placeholder string) {
 }
 
 func prepareClone(opts *CloneOptions) error {
-	pg, err := ext.FindPostgres(0)
+	pg, err := findPsql(opts.DbSU, 0)
 	if err != nil {
 		return &CloneError{Code: output.CodeForkDependencyMissing, Err: fmt.Errorf("postgresql not found: %w", err)}
 	}

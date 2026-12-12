@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -373,6 +374,69 @@ func TestPGHostIdentityInheritance(t *testing.T) {
 	}
 }
 
+func TestCompleteInventoryPGPrimaryCounts(t *testing.T) {
+	const pair = `all:
+  vars: {admin_ip: 10.0.0.1, pg_role: primary}
+  children:
+    pg-test:
+      vars: {pg_cluster: pg-test}
+      hosts:
+        10.0.0.1: {pg_seq: 1}
+        10.0.0.2: {pg_seq: 2}
+`
+	const separate = `all:
+  vars: {admin_ip: 10.0.0.1, pg_role: primary}
+  children:
+    a: {vars: {pg_cluster: a}, hosts: {10.0.0.1: {pg_seq: 1}}}
+    b: {vars: {pg_cluster: b}, hosts: {10.0.0.2: {pg_seq: 2}}}
+`
+	withSecond := func(fields string) string {
+		return strings.Replace(pair, "pg_seq: 2", "pg_seq: 2, "+fields, 1)
+	}
+	explicit := strings.Replace(pair, "pg_seq: 1", "pg_seq: 1, pg_role: primary", 1)
+	shared := strings.Replace(separate, "pg_cluster: b", "pg_cluster: a", 1)
+	for _, tc := range []struct {
+		name, source  string
+		fail, unknown bool
+	}{
+		{"two inherited primary", pair, true, false},
+		{"two inherited replica", strings.Replace(pair, "primary", "replica", 1), true, false},
+		{"one override", withSecond("pg_role: replica"), false, false},
+		{"explicit pair", strings.Replace(explicit, "pg_seq: 2", "pg_seq: 2, pg_role: primary", 1), true, false},
+		{"explicit replica", strings.Replace(explicit, "pg_seq: 2", "pg_seq: 2, pg_role: replica", 1), false, false},
+		{"group override", strings.Replace(pair, "pg_cluster: pg-test", "pg_cluster: pg-test, pg_role: delayed", 1), true, false},
+		{"two clusters", separate, false, false},
+		{"host cluster override", withSecond("pg_cluster: other"), false, false},
+		{"same cluster across groups", shared, true, false},
+		{"same cluster one primary", strings.Replace(shared, "pg_seq: 1", "pg_seq: 1, pg_role: replica", 1), false, false},
+		{"opaque members across groups", strings.Replace(strings.Replace(shared, "primary", "replica", 1), "{10.0.0.2: {pg_seq: 2}}", "!vault unknown_value", 1), false, true},
+		{"single replica", strings.Replace(separate, "pg_seq: 1", "pg_seq: 1, pg_role: standby", 1), true, false},
+		{"dynamic role", strings.Replace(withSecond("pg_role: '{{ unknown_value }}'"), "primary", "replica", 1), false, true},
+		{"opaque role", strings.Replace(withSecond("pg_role: !vault unknown_value"), "primary", "replica", 1), false, true},
+		{"opaque host", strings.Replace(strings.Replace(pair, "primary", "replica", 1), "{pg_seq: 2}", "!vault unknown_value", 1), false, true},
+		{"dynamic identity", strings.Replace(withSecond("pg_cluster: '{{ unknown_value }}'"), "primary", "replica", 1), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse("primary.yml", []byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := doc.ValidateComplete()
+			if HasErrors(got) != tc.fail || hasDiagnostic(got, "PIG_PG_PRIMARY_COUNT") != tc.fail || hasDiagnostic(got, "UNVERIFIABLE") != tc.unknown {
+				t.Fatalf("unexpected diagnostics: %+v", got)
+			}
+			for _, d := range got {
+				if strings.Contains(d.Message, "unknown_value") || d.Code == "PIG_PG_PRIMARY_COUNT" && len(d.Path) == 0 {
+					t.Errorf("unsafe or unlocated diagnostic: %+v", d)
+				}
+			}
+			if hasDiagnostic(doc.Validate(), "PIG_PG_PRIMARY_COUNT") {
+				t.Fatal("primary count enforced on a partial document")
+			}
+		})
+	}
+}
+
 func TestCanonicalHyphenatedGroupNamesDoNotWarn(t *testing.T) {
 	doc, err := Parse("hyphen.yml", []byte(`all:
   children:
@@ -657,4 +721,62 @@ func readJSONFixture[T any](t *testing.T, path string) T {
 		t.Fatalf("decode %s: %v", path, err)
 	}
 	return result
+}
+
+func TestEffectivePGFieldsAcrossGroups(t *testing.T) {
+	const nested = `all:
+  vars: {admin_ip: 10.0.0.1, pg_seq: 1, pg_role: primary}
+  children:
+    pg-test:
+      vars: {pg_cluster: pg-test}
+      hosts: {10.0.0.1: {pg_seq: 2, pg_role: replica}}
+      children:
+        region:
+          children:
+            node:
+              hosts: {10.0.0.2: {}}
+`
+	const across = `all:
+  vars: {admin_ip: 10.0.0.1, default_role: &r primary}
+  children:
+    extra:
+      hosts: {10.0.0.2: {pg_cluster: '{{ private_value }}', pg_seq: 2, pg_role: *r}}
+    pg-test:
+      vars: {pg_cluster: pg-test}
+      hosts: {10.0.0.1: {pg_seq: 1, pg_role: replica}}
+`
+	dual := strings.Replace(across, "10.0.0.1: {pg_seq: 1, pg_role: replica}", "10.0.0.1: {pg_seq: 1, pg_role: primary}, 10.0.0.3: {pg_seq: 3, pg_role: primary}", 1)
+	for _, tc := range []struct {
+		name, source, code string
+		unknown            bool
+	}{
+		{"deep", nested, "", false},
+		{"missing leaf hosts", strings.Replace(nested, "hosts: {10.0.0.2: {}}", "vars: {}", 1), "PIG_GROUP_HOSTS_REQUIRED", false},
+		{"empty leaf hosts", strings.Replace(nested, "hosts: {10.0.0.2: {}}", "hosts: {}", 1), "PIG_GROUP_HOSTS_EMPTY", false},
+		{"explicit sequence", strings.Replace(nested, "10.0.0.2: {}", "10.0.0.2: {pg_seq: 2}", 1), "PIG_SEQ_DUPLICATE", false},
+		{"child role", strings.Replace(nested, "region:", "region:\n          vars: {pg_role: replica}", 1), "PIG_PG_PRIMARY_COUNT", false},
+		{"new cluster", strings.Replace(nested, "region:", "region:\n          vars: {pg_cluster: region}", 1), "PIG_PG_PRIMARY_COUNT", false},
+		{"unknown identity", across, "", true},
+		{"unknown identity known replica", strings.Replace(across, "*r", "replica", 1), "PIG_PG_PRIMARY_COUNT", true},
+		{"two known primaries", dual, "PIG_PG_PRIMARY_COUNT", true},
+		{"static role", strings.Replace(across, "'{{ private_value }}'", "pg-test", 1), "", false},
+		{"tagged target", strings.Replace(across, "&r primary", "&r !vault private_value", 1), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse("fields.yml", []byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := doc.ValidateComplete()
+			if HasErrors(got) != (tc.code != "") || tc.code != "" && !hasDiagnostic(got, tc.code) || hasDiagnostic(got, "UNVERIFIABLE") != tc.unknown {
+				t.Fatalf("unexpected diagnostics: %+v", got)
+			}
+			if strings.Contains(fmt.Sprint(got), "private_value") {
+				t.Fatal("diagnostic exposed a value")
+			}
+			if string(doc.Bytes()) != tc.source || hasDiagnostic(doc.Validate(), "PIG_PG_PRIMARY_COUNT") {
+				t.Fatal("validation changed source or enforced completeness on a fragment")
+			}
+		})
+	}
 }

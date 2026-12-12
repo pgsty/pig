@@ -319,35 +319,35 @@ func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old,
 	if err := globals.Set("pg_version", major, insertAfterExisting(globals, "node_repo_modules")...); err != nil {
 		return err
 	}
-	if mode == "fat" {
-		if old == 0 {
-			old = pgver.DefaultMajor
-		}
-		return rewriteScopedPGPackages(m, scopes, old, major, "pg_extensions", "pg_packages")
-	}
 	if old == 0 {
 		// A template without all.vars.pg_version inherits Pigsty's default.
-		return rewriteScopedPGPackages(m, scopes, pgver.DefaultMajor, major,
-			"repo_packages", "repo_extra_packages", "pg_extensions", "pg_packages", "node_packages", "node_default_packages")
+		old = pgver.DefaultMajor
 	}
-	var pinned []inventory.Path
-	for _, scope := range scopes {
-		if scope.vars != nil && scope.major != major {
-			pinned = append(pinned, scope.vars.Path)
-		}
+	if mode == "fat" {
+		return rewriteScopedPGPackages(m, scopes, old, major, "pg_extensions", "pg_packages")
 	}
-	_, err := m.ReplaceAll(fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major),
-		inventory.WithLiteralTargets(inventory.LiteralScalars|inventory.LiteralComments),
-		inventory.WithoutLiteralPaths(pinned...), inventory.WithIdentifier("pg_package_alias"))
-	return err
+	return rewriteScopedPGPackages(m, scopes, old, major,
+		"repo_packages", "repo_extra_packages", "pg_extensions", "pg_packages", "node_packages", "node_default_packages")
 }
 
 // Pigsty accepts comma- or whitespace-separated package aliases in each scalar.
-var pgPackagePrefix = regexp.MustCompile(`(^|[,[:space:]\p{Z}\x{85}])pg[0-9]+-`)
+// Replace only complete aliases from roles/node_id/vars, preserving separators.
+var pgPackageToken = regexp.MustCompile(`[^,[:space:]\p{Z}\x{85}]+`)
 
 func rewriteScopedPGPackages(m *inventory.Mutation, scopes []pgScope, old, major int, keys ...string) error {
 	from, to := fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major)
-	replacePrefix := func(match string) string { return strings.Replace(match, from, to, 1) }
+	replaceAlias := func(token string) string {
+		suffix, ok := strings.CutPrefix(token, from)
+		if ok {
+			switch suffix {
+			case "mini", "core", "full", "main", "client", "server", "devel", "basic",
+				"time", "gis", "rag", "fts", "olap", "feat", "lang", "type",
+				"util", "func", "admin", "stat", "sec", "fdw", "sim", "etl":
+				return to + suffix
+			}
+		}
+		return token
+	}
 	for _, scope := range scopes {
 		if scope.major != major {
 			continue
@@ -363,7 +363,7 @@ func rewriteScopedPGPackages(m *inventory.Mutation, scopes []pgScope, old, major
 			}
 			for _, item := range items {
 				text := literalString(&item)
-				if updated := pgPackagePrefix.ReplaceAllStringFunc(text, replacePrefix); updated != text {
+				if updated := pgPackageToken.ReplaceAllStringFunc(text, replaceAlias); updated != text {
 					if err := m.Set(item.Path, updated); err != nil {
 						return err
 					}

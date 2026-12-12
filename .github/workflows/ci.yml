@@ -122,5 +122,6 @@ jobs:
           trap 'rm -rf "$test_bins"' EXIT
           chmod 755 "$test_bins"
           go test -c ./cli/postgres -o "$test_bins/postgres.test"
+          go test -c ./cli/pitr -o "$test_bins/pitr.test"
           go test -c ./internal/utils -o "$test_bins/utils.test"
           bash .github/scripts/test-linux-acceptance.sh "$test_bins"

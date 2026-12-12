@@ -52,6 +52,9 @@ func BuildRestartPlan(cfg *Config, opts *RestartOptions) *output.Plan {
 		plan.Expected = "PostgreSQL running state is unknown; restart will be refused until it can be determined"
 		restartNext.Reason = plan.Expected
 	}
+	if running && probeErr == nil {
+		checkLifecycleTools(plan, cfg, &restartNext, restartRequirements(opts))
+	}
 	plan.NextActions = append(plan.NextActions,
 		restartNext,
 		output.NextAction{Command: "pig pt restart --help", Reason: "review native Patroni-managed restart syntax when Patroni owns this instance", Required: false},
@@ -208,11 +211,28 @@ func BuildStopPlan(cfg *Config, opts *StopOptions) *output.Plan {
 		plan.Expected = "PostgreSQL running state is unknown; stop will be refused until it can be determined"
 		stopNext.Reason = plan.Expected
 	}
+	if running && probeErr == nil {
+		checkLifecycleTools(plan, cfg, &stopNext, ctlRequirements{})
+	}
 	plan.NextActions = append(plan.NextActions,
 		stopNext,
 		output.NextAction{Command: "pig pt pause --help", Reason: "review native Patroni pause syntax when Patroni owns this instance", Required: false},
 	)
 	return plan
+}
+
+func checkLifecycleTools(plan *output.Plan, cfg *Config, next *output.NextAction, req ctlRequirements) {
+	check := output.Check{Name: "pg_ctl", Status: "ok"}
+	pg, err := getPgCtlInstall(cfg, req)
+	if err != nil {
+		check.Status, check.Detail = "failed", err.Error()
+		plan.Expected = err.Error()
+		plan.Actions = []output.Action{}
+		next.Required, next.Reason = false, plan.Expected
+	} else {
+		check.Detail = pg.PgCtl()
+	}
+	plan.Preconditions = append(plan.Preconditions, check)
 }
 
 func postgresRunningCheck(running bool, pid int, err error) output.Check {

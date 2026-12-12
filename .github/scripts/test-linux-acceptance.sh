@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run only inside a disposable Linux container, as root, with PostgreSQL 18,
-# sudo and procps installed. The argument contains postgres.test and utils.test.
+# sudo and procps installed. The argument contains postgres.test, pitr.test and utils.test.
 set -euo pipefail
 
 test_bins=$(cd "${1:?test binary directory required}" && pwd)
@@ -49,3 +49,7 @@ sudo -u "$reviewer" env PIG_TEST_CLONE_PGDATA="$pg_data" PIG_TEST_PG_BIN="$pg_bi
 for test_name in TestCloneLinuxProtectedPGDATA TestReviewLinuxPrivateForkAndStaleSQLTarget TestLinuxLivePostgresPermissionDenied TestMaintenanceLibpqTargetBoundary; do
     grep -q "^--- PASS: $test_name " "$work/postgres.log"
 done
+
+sudo -u postgres env -i PATH="$pg_bin:/usr/bin:/bin" LC_ALL=C PIG_TEST_INSTANCE_BIN="$pg_bin" \
+    "$test_bins/pitr.test" -test.v -test.run '^TestLinuxBoundRecoveryAndRestart$' | tee "$work/pitr.log"
+grep -q '^--- PASS: TestLinuxBoundRecoveryAndRestart ' "$work/pitr.log"

@@ -63,6 +63,7 @@ type InstanceOptions struct {
 }
 
 type State struct {
+	server     Config
 	BackupMode BackupMode
 	CloneMode  CloneMode
 	FS         string
@@ -113,10 +114,11 @@ type PigBuildInfo struct {
 }
 
 type ForkEndpoint struct {
-	Data    string `json:"data" yaml:"data"`
-	Port    int    `json:"port,omitempty" yaml:"port,omitempty"`
-	Started bool   `json:"started,omitempty" yaml:"started,omitempty"`
-	PID     int    `json:"pid,omitempty" yaml:"pid,omitempty"`
+	ServerPath string `json:"server_path,omitempty" yaml:"server_path,omitempty"`
+	Data       string `json:"data" yaml:"data"`
+	Port       int    `json:"port,omitempty" yaml:"port,omitempty"`
+	Started    bool   `json:"started,omitempty" yaml:"started,omitempty"`
+	PID        int    `json:"pid,omitempty" yaml:"pid,omitempty"`
 }
 
 type ForkCopyInfo struct {

@@ -73,6 +73,36 @@ func TestDetectPostgresIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestPartialInstallRetainsScanFailureUntilRescan(t *testing.T) {
+	root := t.TempDir()
+	t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "13", "d13", "amd64", loadEmbeddedCatalogForTest(t)))
+	oldPG, oldPaths, oldInstalls, oldActive := Postgres, PathMap, Installs, Active
+	t.Cleanup(func() { Postgres, PathMap, Installs, Active = oldPG, oldPaths, oldInstalls, oldActive })
+	pgConfig := filepath.Join(root, "pg_config")
+	body := "#!/bin/sh\necho 'VERSION = PostgreSQL 19.0'\necho BINDIR=" + root + "\necho PKGLIBDIR=" + root + "\necho SHAREDIR=" + root + "\n"
+	if err := os.WriteFile(pgConfig, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pg := discoverPostgresInstall(pgConfig)
+	if pg == nil || pg.MajorVersion != 19 || pg.scanErr == nil {
+		t.Fatalf("missing partial install: %+v", pg)
+	}
+	Active, Postgres = pg, pg
+	PathMap = map[string]*PostgresInstall{pg.PgConfigPath: pg}
+	Installs = map[int]*PostgresInstall{19: pg}
+	var list strings.Builder
+	writeInstalledPostgres(&list)
+	if !strings.Contains(list.String(), "Extensions unavailable") || GetExtStatus(false).Success {
+		t.Fatalf("missing extension directory misreported as empty: %s", list.String())
+	}
+	if err := os.Mkdir(filepath.Join(root, "extension"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.ScanExtensions(); err != nil || pg.scanErr != nil || !GetExtStatus(false).Success {
+		t.Fatalf("successful rescan did not clear error: %v", err)
+	}
+}
+
 func withSimulatedBetaPG(t *testing.T, betaMajor int) {
 	t.Helper()
 	oldBeta := pgver.BetaMajor

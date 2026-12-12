@@ -229,22 +229,42 @@ func TestOpenLogFileFallbackStreamsWithoutBufferingCommandOutput(t *testing.T) {
 	if err := os.Mkdir(fakeBin, 0755); err != nil {
 		t.Fatalf("mkdir fake bin: %v", err)
 	}
+	// The child can finish successfully only after the caller has consumed
+	// its first row. Bound a broken implementation without timing process startup.
+	release := filepath.Join(dir, "first-row-read")
+	t.Setenv("PIG_TEST_LOG_RELEASE", release)
 	fakeSudo := filepath.Join(fakeBin, "sudo")
-	if err := os.WriteFile(fakeSudo, []byte("#!/bin/sh\nprintf 'streamed fallback row\\n'\nsleep 0.3\n"), 0755); err != nil {
+	const script = `#!/bin/sh
+printf 'streamed fallback row\n'
+i=0
+while [ ! -f "$PIG_TEST_LOG_RELEASE" ]; do
+  i=$((i+1))
+  [ "$i" -lt 200 ] || exit 1
+  sleep 0.05
+done
+printf 'done\n'
+`
+	if err := os.WriteFile(fakeSudo, []byte(script), 0755); err != nil {
 		t.Fatalf("write fake sudo: %v", err)
 	}
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	start := time.Now()
 	rc, err := openLogFileAsDBSU(logPath, "postgres")
-	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("openLogFileAsDBSU returned error: %v", err)
 	}
 	defer rc.Close()
 
-	if elapsed > 100*time.Millisecond {
-		t.Fatalf("fallback open took %s; expected streaming reader to return before command exits", elapsed)
+	const row = "streamed fallback row\n"
+	first := make([]byte, len(row))
+	if _, err := io.ReadFull(rc, first); err != nil || string(first) != row {
+		t.Fatalf("first row: %q, %v", first, err)
+	}
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := io.ReadAll(rc); err != nil || string(rest) != "done\n" {
+		t.Fatalf("child did not receive acknowledgement before exit: %q, %v", rest, err)
 	}
 }
 

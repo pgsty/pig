@@ -47,7 +47,7 @@ func Ps(cfg *Config, opts *PsOptions) error {
 		}
 	}
 	dbsu := GetDbSU(cfg)
-	pg, err := preferredPgInstall(cfg)
+	pg, err := GetPgClient(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -176,7 +176,7 @@ func shouldShowKillDryRunBanner(opts *KillOptions) bool {
 // Kill kills PostgreSQL connections (dry-run by default)
 func Kill(cfg *Config, opts *KillOptions) error {
 	dbsu := GetDbSU(cfg)
-	pg, err := preferredPgInstall(cfg)
+	pg, err := GetPgClient(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -233,7 +233,7 @@ type PsqlOptions struct {
 // Psql starts an interactive psql session
 func Psql(cfg *Config, dbname string, opts *PsqlOptions) error {
 	dbsu := GetDbSU(cfg)
-	pg, err := preferredPgInstall(cfg)
+	pg, err := GetPgClient(cfg)
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -255,6 +255,13 @@ func Psql(cfg *Config, dbname string, opts *PsqlOptions) error {
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
+// LocalClientCommand isolates a socket-bound client from libpq hostaddr,
+// including a service selected by the DBSU's login profile. Run env inside
+// the privilege switch. Never change the caller's process environment.
+func LocalClientCommand(args []string) []string {
+	return append([]string{"/usr/bin/env", "-u", "PGHOSTADDR", "-u", "PGSERVICE", "-u", "PGSERVICEFILE"}, args...)
+}
+
 func appendDataDirConnArgs(cmdArgs []string, cfg *Config) ([]string, error) {
 	if cfg == nil || cfg.PgData == "" {
 		return cmdArgs, nil
@@ -263,11 +270,11 @@ func appendDataDirConnArgs(cmdArgs []string, cfg *Config) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read postmaster info for %s: %w", cfg.PgData, err)
 	}
-	if !filepath.IsAbs(info.SocketDir) && !strings.HasPrefix(info.SocketDir, "@") {
+	if !info.HasLocalSocket() {
 		return nil, fmt.Errorf("cannot determine socket for explicit data directory %s", cfg.PgData)
 	}
 	cmdArgs = append(cmdArgs, "-p", fmt.Sprintf("%d", info.Port), "-h", info.SocketDir)
-	return cmdArgs, nil
+	return LocalClientCommand(cmdArgs), nil
 }
 
 func buildPsqlArgs(psqlPath string, cfg *Config, dbname string, opts *PsqlOptions) ([]string, error) {

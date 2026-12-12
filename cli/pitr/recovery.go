@@ -28,6 +28,12 @@ func stopPatroniTo(w, childOutput io.Writer) *PITRError {
 	return nil
 }
 
+func (state *SystemState) serverConfig() *postgres.Config {
+	cfg := state.server
+	cfg.PgData, cfg.DbSU = state.DataDir, state.DbSU
+	return &cfg
+}
+
 func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, patroniWasStopped bool) *PITRError {
 	fmt.Fprintf(w, "\n%s=== Ensuring PostgreSQL is Stopped ===%s\n", utils.ColorBold, utils.ColorReset)
 
@@ -60,10 +66,7 @@ func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, pat
 	// Try pg_ctl stop with exponential backoff
 	fmt.Fprintf(w, "Stopping PostgreSQL (PID: %d)...\n", pid)
 
-	pgConfig := &postgres.Config{
-		PgData: state.DataDir,
-		DbSU:   state.DbSU,
-	}
+	pgConfig := state.serverConfig()
 
 	retryDelay := initialRetryDelay
 	for attempt := 1; attempt <= maxStopRetries; attempt++ {
@@ -74,7 +77,9 @@ func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, pat
 		}
 
 		logrus.Debugf("Stop attempt %d/%d with mode=fast", attempt, maxStopRetries)
-		if err := pitrStopPostgres(pgConfig, stopOpts); err == nil {
+		if err := pitrStopPostgres(pgConfig, stopOpts); errors.Is(err, postgres.ErrServerInstall) {
+			return &PITRError{Code: output.CodePITRStopFailed, Err: err}
+		} else if err == nil {
 			running, _ := pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 			if !running {
 				fmt.Fprintf(w, "%sPostgreSQL stopped successfully.%s\n", utils.ColorGreen, utils.ColorReset)
@@ -100,7 +105,9 @@ func ensurePostgresStoppedTo(w io.Writer, state *SystemState, opts *Options, pat
 		Mode:    "immediate",
 		Timeout: 30,
 	}
-	if err := pitrStopPostgres(pgConfig, stopOpts); err == nil {
+	if err := pitrStopPostgres(pgConfig, stopOpts); errors.Is(err, postgres.ErrServerInstall) {
+		return &PITRError{Code: output.CodePITRStopFailed, Err: err}
+	} else if err == nil {
 		running, _ := pitrCheckPostgresRunningAsDBSU(state.DbSU, state.DataDir)
 		if !running {
 			fmt.Fprintf(w, "%sPostgreSQL stopped (immediate mode).%s\n", utils.ColorGreen, utils.ColorReset)
@@ -213,10 +220,7 @@ func (opts *Options) commandError(err error) error {
 func startPostgresTo(w io.Writer, state *SystemState, opts *Options) *PITRError {
 	fmt.Fprintf(w, "\n%s=== Starting PostgreSQL ===%s\n", utils.ColorBold, utils.ColorReset)
 
-	pgConfig := &postgres.Config{
-		PgData: state.DataDir,
-		DbSU:   state.DbSU,
-	}
+	pgConfig := state.serverConfig()
 	timeout := recoveryWaitTimeout(opts)
 
 	startOpts := &postgres.StartOptions{
@@ -290,7 +294,7 @@ func waitForRecoveryComplete(state *SystemState, timeout time.Duration) error {
 }
 
 func queryRecoveryState(state *SystemState) (bool, error) {
-	out, err := runBoundPsqlQuery(state, "SELECT pg_is_in_recovery()")
+	out, err := queryInstanceValue(state, "pg_is_in_recovery()")
 	if err != nil {
 		return false, fmt.Errorf("query pg_is_in_recovery(): %w", err)
 	}
@@ -301,7 +305,7 @@ func queryRecoveryState(state *SystemState) (bool, error) {
 	case "f":
 		return false, nil
 	default:
-		return false, fmt.Errorf("unexpected pg_is_in_recovery() result: %q", strings.TrimSpace(out))
+		return false, errors.New("unexpected pg_is_in_recovery() result")
 	}
 }
 
@@ -351,16 +355,7 @@ func queryPostRestoreState(state *SystemState) (*PostRestoreState, error) {
 		return nil, err
 	}
 
-	pgConfig := &postgres.Config{
-		PgData: state.DataDir,
-		DbSU:   state.DbSU,
-	}
-	pg, err := pitrGetPgInstall(pgConfig)
-	if err != nil {
-		return nil, fmt.Errorf("find postgresql install: %w", err)
-	}
-
-	out, err := runBoundPsqlQuery(state, "SELECT CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()::text ELSE pg_current_wal_lsn()::text END")
+	out, err := queryInstanceValue(state, "CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()::text ELSE pg_current_wal_lsn()::text END")
 	if err != nil {
 		return nil, fmt.Errorf("query current/replay lsn: %w", err)
 	}
@@ -372,10 +367,30 @@ func queryPostRestoreState(state *SystemState) (*PostRestoreState, error) {
 		InRecovery: &inRecovery,
 		CurrentLSN: strings.TrimSpace(out),
 	}
-	if timeline, err := queryTimelineID(state, pg.PgControldata()); err == nil {
-		post.TimelineID = timeline
+	if pg, err := postgres.GetPgInstall(state.serverConfig()); err == nil {
+		if timeline, err := queryTimelineID(state, pg.PgControldata()); err == nil {
+			post.TimelineID = timeline
+		}
 	}
 	return post, nil
+}
+
+// Check the directory in the same row as each recovery value. A separate
+// probe would say nothing about the next connection after a socket change.
+func queryInstanceValue(state *SystemState, expression string) (string, error) {
+	out, err := runBoundPsqlQuery(state, "SELECT current_setting('data_directory'), "+expression)
+	if err != nil {
+		return "", err
+	}
+	row := strings.TrimSuffix(out, "\n")
+	dir, value, ok := strings.Cut(row, "\t")
+	if !ok || strings.ContainsAny(row, "\r\n") || strings.Contains(value, "\t") {
+		return "", errors.New("invalid PostgreSQL instance query response")
+	}
+	if same, err := utils.SamePathAsDBSU(state.DbSU, dir, state.DataDir); err != nil || !same {
+		return "", errors.New("connected PostgreSQL instance does not match the restore target")
+	}
+	return value, nil
 }
 
 func runBoundPsqlQuery(state *SystemState, sql string) (string, error) {
@@ -387,11 +402,10 @@ func runBoundPsqlQuery(state *SystemState, sql string) (string, error) {
 		return "", fmt.Errorf("read postmaster connection info: %w", err)
 	}
 
-	pgConfig := &postgres.Config{
-		PgData: state.DataDir,
-		DbSU:   state.DbSU,
+	if !info.HasLocalSocket() {
+		return "", fmt.Errorf("cannot identify a single local PostgreSQL socket directory")
 	}
-	pg, err := pitrGetPgInstall(pgConfig)
+	pg, err := pitrGetPgClient(state.serverConfig())
 	if err != nil {
 		return "", fmt.Errorf("find postgresql install: %w", err)
 	}
@@ -400,18 +414,15 @@ func runBoundPsqlQuery(state *SystemState, sql string) (string, error) {
 		pg.Psql(),
 		"-X",
 		"-qAt",
+		"-F", "\t",
 		"-w",
 		"-v", "ON_ERROR_STOP=1",
 		"-p", strconv.Itoa(info.Port),
-	}
-	if info.SocketDir != "" {
-		args = append(args, "-h", info.SocketDir)
-	}
-	args = append(args,
+		"-h", info.SocketDir,
 		"-d", "postgres",
 		"-c", sql,
-	)
-	return pitrDBSUCommandOutput(state.DbSU, args)
+	}
+	return pitrDBSUCommandOutput(state.DbSU, postgres.LocalClientCommand(args))
 }
 
 func queryTimelineID(state *SystemState, pgControlData string) (string, error) {

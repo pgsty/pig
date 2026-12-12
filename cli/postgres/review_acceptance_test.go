@@ -36,7 +36,7 @@ func TestReviewReusedPIDDoesNotBlockStart(t *testing.T) {
 	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
 	cfg := runtimeFixture(t, dbsu, child.Process.Pid, "")
 	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "started")
-	for _, name := range []string{"pg_ctl", "initdb"} {
+	for _, name := range []string{"pg_ctl", "initdb", "postgres"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nprintf '%s\\n' \"$0\" >> \"$PIG_REVIEW_STARTED\"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}

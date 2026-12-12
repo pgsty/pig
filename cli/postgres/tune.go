@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"pig/cli/ext"
 	"pig/internal/pgver"
 	"runtime"
 	"strconv"
@@ -284,7 +285,7 @@ func resolvePgVersion(cfg *Config) int {
 	if cfg != nil && cfg.PgVersion > 0 {
 		return cfg.PgVersion
 	}
-	pg, err := preferredPgInstall(cfg)
+	pg, err := ext.FindPostgres(clientMajor(cfg))
 	if err == nil && pg != nil {
 		return pg.MajorVersion
 	}

@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
 )
 
 var (
@@ -15,11 +17,13 @@ var (
 )
 
 type pigstyValidator struct {
-	doc           *Document
-	diagnostics   []Diagnostic
-	seenSeq       map[string]map[uint64]string
-	memberships   map[string]map[string]string
-	modulePresent map[string]bool
+	doc             *Document
+	diagnostics     []Diagnostic
+	seenSeq         map[string]map[uint64]string
+	memberships     map[string]map[string]string
+	modulePresent   map[string]bool
+	pgPrimaries     map[string]*pgPrimaryCount
+	unplacedPrimary bool
 }
 
 type moduleSpec struct {
@@ -70,7 +74,9 @@ func validatePigstyCompleteness(doc *Document) []Diagnostic {
 			v.add("PIG_REGION_MISSING", SeverityWarning, AllVars("region"), nil, all.Range, "all.vars.region is not declared")
 		}
 	}
-	v.collectModulePresence(all)
+	v.pgPrimaries = make(map[string]*pgPrimaryCount)
+	v.collectModulePresence(all, pgHostDefaults{})
+	v.validatePrimaryCounts()
 	v.validateRequiredModules(all)
 	return v.diagnostics
 }
@@ -125,7 +131,7 @@ func (v *pigstyValidator) validateGlobal(all *Group) {
 	v.validateVIP(vars, true)
 }
 
-func (v *pigstyValidator) collectModulePresence(group *Group) {
+func (v *pigstyValidator) collectModulePresence(group *Group, defaults pgHostDefaults) {
 	if group == nil {
 		return
 	}
@@ -133,14 +139,16 @@ func (v *pigstyValidator) collectModulePresence(group *Group) {
 		v.markNamedModule(group.Name)
 		return
 	}
+	vars := v.pgVars(group.Vars)
+	defaults = defaults.inherit(group.Vars, vars)
 	if group.Name != "all" {
-		v.collectGroupModulePresence(group)
+		v.collectGroupModulePresence(group, vars, defaults.cluster)
 		for _, host := range group.Hosts {
-			v.collectHostModulePresence(host)
+			v.collectHostModulePresence(host, defaults)
 		}
 	}
 	for _, child := range group.Children {
-		v.collectModulePresence(child)
+		v.collectModulePresence(child, defaults)
 	}
 }
 
@@ -152,10 +160,15 @@ func (v *pigstyValidator) markNamedModule(groupName string) {
 	}
 }
 
-func (v *pigstyValidator) collectGroupModulePresence(group *Group) {
-	vars := mappingValues(group.Vars)
-	if hasAnyValue(vars, "pg_cluster") {
+func (v *pigstyValidator) collectGroupModulePresence(group *Group, vars map[string]*Value, cluster *Value) {
+	if cluster != nil {
 		v.modulePresent["pgsql"] = true
+		if hosts, ok := v.doc.Lookup(group.Path.ChildKey("hosts")); ok && isOpaqueValue(hosts) {
+			// A second group may declare members of the same cluster.
+			if count := v.primaryCountFor(cluster); count != nil {
+				count.incomplete = true
+			}
+		}
 	}
 	for _, spec := range pigstyModuleSpecs {
 		if group.Name == spec.module || spec.cluster != "" && hasAnyValue(vars, spec.cluster) {
@@ -164,11 +177,12 @@ func (v *pigstyValidator) collectGroupModulePresence(group *Group) {
 	}
 }
 
-func (v *pigstyValidator) collectHostModulePresence(host *Host) {
+func (v *pigstyValidator) collectHostModulePresence(host *Host, defaults pgHostDefaults) {
 	if host == nil {
 		return
 	}
-	vars := mappingValues(&host.Vars)
+	vars := v.pgVars(&host.Vars)
+	v.countPGPrimary(host, defaults.inherit(&host.Vars, vars), defaults.cluster)
 	if hasAnyValue(vars, "pg_cluster", "pg_seq", "pg_role") {
 		v.modulePresent["pgsql"] = true
 	}
@@ -209,9 +223,130 @@ func (v *pigstyValidator) validateRequiredModules(all *Group) {
 	}
 }
 
+// An opaque mapping can override an inherited value.
+func inheritedPGField(vars, declared, inherited *Value) *Value {
+	if isOpaqueValue(vars) {
+		return vars
+	}
+	return cmp.Or(declared, inherited)
+}
+
+func (v *pigstyValidator) unverifiablePGField(value *Value, field string) bool {
+	if v.unverifiable(value, field) {
+		return true
+	}
+	text, _ := stringValue(value)
+	if strings.Contains(text, "{{") || strings.Contains(text, "{%") || strings.Contains(text, "{#") {
+		v.add("UNVERIFIABLE", SeverityInfo, value.Path, value, SourceRange{}, "cannot statically evaluate "+field)
+		return true
+	}
+	return false
+}
+
+// The primary invariant applies to a complete file, never a mutation fragment.
+// Distinct groups can contribute hosts to the same effective pg_cluster.
+type pgPrimaryCount struct {
+	first      *Host
+	members    map[string]bool
+	primaries  int
+	incomplete bool
+}
+
+func (v *pigstyValidator) primaryCountFor(cluster *Value) *pgPrimaryCount {
+	name, ok := stringValue(cluster)
+	if !ok || !pigstyClusterName.MatchString(name) || isOpaqueValue(cluster) {
+		return nil
+	}
+	if v.pgPrimaries[name] == nil {
+		v.pgPrimaries[name] = &pgPrimaryCount{members: make(map[string]bool)}
+	}
+	return v.pgPrimaries[name]
+}
+
+func (v *pigstyValidator) countPGPrimary(host *Host, fields pgHostDefaults, groupCluster *Value) {
+	if fields.cluster == nil {
+		return
+	}
+	role, _ := stringValue(fields.role)
+	count := v.primaryCountFor(fields.cluster)
+	if count == nil {
+		if group := v.primaryCountFor(groupCluster); group != nil {
+			group.incomplete = true
+		}
+		// An unresolved identity can refer to a cluster declared in another
+		// group, even one visited later. It cannot undo two known primaries.
+		if role == "primary" || !validPGRole(role) || isOpaqueValue(fields.role) {
+			v.unplacedPrimary = true
+		}
+		return
+	}
+	if count.first == nil {
+		count.first = host
+	}
+	if count.members[host.Name] {
+		// Duplicate group membership is diagnosed separately.
+		count.incomplete = true
+		return
+	}
+	count.members[host.Name] = true
+	if isOpaqueValue(fields.role) || !validPGRole(role) {
+		count.incomplete = true
+	} else if role == "primary" {
+		count.primaries++
+	}
+}
+
+func (v *pigstyValidator) validatePrimaryCounts() {
+	for _, count := range v.pgPrimaries {
+		if count.first != nil && (count.primaries > 1 || count.primaries == 0 && !count.incomplete && !v.unplacedPrimary) {
+			v.add("PIG_PG_PRIMARY_COUNT", SeverityError, count.first.Path, nil, count.first.Range,
+				fmt.Sprintf("PostgreSQL cluster requires exactly one primary, found %d", count.primaries))
+		}
+	}
+}
+
+// Only dereference a direct scalar alias for PostgreSQL identity and role.
+// The parser's alias pointer selects the right anchor even if a name is
+// reused. Keep the diagnostic at the use site and the document untouched.
+func (v *pigstyValidator) pgVars(scope *Value) map[string]*Value {
+	vars := mappingValues(scope)
+	for _, key := range []string{"pg_cluster", "pg_role"} {
+		value := vars[key]
+		if value == nil || value.Alias == "" {
+			continue
+		}
+		ref := v.doc.refs[pathKey(value.Path)]
+		if ref == nil || ref.node.Alias == nil {
+			continue
+		}
+		target := ref.node.Alias
+		if target.Kind != yaml.ScalarNode || isOpaqueYAMLNode(target) {
+			continue
+		}
+		scalar := v.doc.semanticScalar(target, byteSpan{})
+		if scalar.Kind == StringScalar {
+			resolved := *value
+			resolved.Alias, resolved.Tag, resolved.Scalar = "", target.Tag, &scalar
+			vars[key] = &resolved
+		}
+	}
+	return vars
+}
+
 type pgHostDefaults struct {
+	cluster  *Value
 	sequence *Value
 	role     *Value
+}
+
+func (d pgHostDefaults) inherit(scope *Value, vars map[string]*Value) pgHostDefaults {
+	// Opaque vars alone do not establish PostgreSQL membership.
+	if d.cluster != nil || vars["pg_cluster"] != nil {
+		d.cluster = inheritedPGField(scope, vars["pg_cluster"], d.cluster)
+	}
+	d.sequence = inheritedPGField(scope, vars["pg_seq"], d.sequence)
+	d.role = inheritedPGField(scope, vars["pg_role"], d.role)
+	return d
 }
 
 func (v *pigstyValidator) visitGroup(group *Group, defaults pgHostDefaults) {
@@ -226,20 +361,13 @@ func (v *pigstyValidator) visitGroup(group *Group, defaults pgHostDefaults) {
 	}
 
 	varsReadable := !v.unverifiable(group.Vars, "group vars")
-	groupVars := mappingValues(group.Vars)
+	groupVars := v.pgVars(group.Vars)
 	if varsReadable && group.Name != "all" {
 		v.validateDeclaredObjects(groupVars)
 	}
-	if varsReadable {
-		defaults.sequence = cmp.Or(groupVars["pg_seq"], defaults.sequence)
-		defaults.role = cmp.Or(groupVars["pg_role"], defaults.role)
-	} else {
-		// An opaque mapping may override either inherited field.
-		defaults = pgHostDefaults{sequence: group.Vars, role: group.Vars}
-	}
+	defaults = defaults.inherit(group.Vars, groupVars)
 	if group.Name != "all" {
-		state := v.prepareGroupValidation(group, groupVars, varsReadable)
-		state.pgDefaults = defaults
+		state := v.prepareGroupValidation(group, groupVars, varsReadable, defaults)
 		for _, host := range group.Hosts {
 			v.visitGroupHost(group, host, &state)
 		}
@@ -262,17 +390,16 @@ type groupValidationState struct {
 	identities      map[string]string
 }
 
-func (v *pigstyValidator) prepareGroupValidation(group *Group, groupVars map[string]*Value, varsReadable bool) groupValidationState {
+func (v *pigstyValidator) prepareGroupValidation(group *Group, groupVars map[string]*Value, varsReadable bool, defaults pgHostDefaults) groupValidationState {
 	state := groupValidationState{
-		vars: groupVars, varsReadable: varsReadable,
+		vars: groupVars, varsReadable: varsReadable, pgDefaults: defaults,
 		vipKnownMissing: len(group.Hosts) == 0,
 		modules:         make(map[string]bool), identities: make(map[string]string),
 	}
-	pgCluster, pgDeclared := groupVars["pg_cluster"]
-	state.pgDeclared = pgDeclared
-	if pgDeclared {
+	state.pgDeclared = defaults.cluster != nil
+	if state.pgDeclared {
 		v.modulePresent["pgsql"] = true
-		state.pgIdentity = v.validateCluster(pgCluster, group.Name, true)
+		state.pgIdentity = v.validateCluster(defaults.cluster, group.Name, groupVars["pg_cluster"] != nil)
 	}
 	state.vipNeedsAddress = v.validateVIP(groupVars, false)
 	for _, spec := range pigstyModuleSpecs {
@@ -298,7 +425,7 @@ func (v *pigstyValidator) visitGroupHost(group *Group, host *Host, state *groupV
 		v.add("PIG_HOST_IP", SeverityError, host.Path, nil, host.Range, fmt.Sprintf("host %q must be a valid IPv4 address", host.Name))
 	}
 	hostReadable := !v.unverifiable(&host.Vars, "host vars")
-	hostVars := mappingValues(&host.Vars)
+	hostVars := v.pgVars(&host.Vars)
 	if hostReadable {
 		v.validateDeclaredObjects(hostVars)
 		v.validateVIP(hostVars, true)
@@ -396,7 +523,7 @@ func (v *pigstyValidator) validateGroupHostsShape(group *Group) {
 }
 
 func (v *pigstyValidator) validateCluster(value *Value, groupName string, compareGroup bool) string {
-	if v.unverifiable(value, "pg_cluster") {
+	if v.unverifiablePGField(value, "pg_cluster") {
 		return groupName
 	}
 	name, ok := stringValue(value)
@@ -434,7 +561,7 @@ func (v *pigstyValidator) validatePGHost(host *Host, vars map[string]*Value, ide
 	}
 	if role := cmp.Or(vars["pg_role"], defaults.role); role == nil {
 		v.add("PIG_PG_ROLE_REQUIRED", SeverityError, host.Path.ChildKey("pg_role"), nil, host.Range, fmt.Sprintf("host %q requires pg_role", host.Name))
-	} else if !v.unverifiable(role, "pg_role") {
+	} else if !v.unverifiablePGField(role, "pg_role") {
 		name, ok := stringValue(role)
 		if !ok || !validPGRole(name) {
 			v.add("PIG_PG_ROLE", SeverityError, role.Path, role, SourceRange{}, fmt.Sprintf("pg_role for host %q must be primary, replica, standby, offline, or delayed", host.Name))

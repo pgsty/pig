@@ -187,6 +187,7 @@ func TestPreCheckPreservesRequestedDataDirAndRecordsManagedDir(t *testing.T) {
 	pitrLoadPgBackRestInfo = func(*pgbackrest.Config, string) ([]pgbackrest.PgBackRestInfo, error) {
 		return []pgbackrest.PgBackRestInfo{{
 			Name:   "pg-meta",
+			DB:     []pgbackrest.DBInfo{{Version: "18"}},
 			Status: pgbackrest.StatusInfo{Code: 0},
 			Backup: []pgbackrest.BackupInfo{{Label: "20260701-010101F"}},
 		}}, nil
@@ -195,7 +196,11 @@ func TestPreCheckPreservesRequestedDataDirAndRecordsManagedDir(t *testing.T) {
 		return filepath.Clean(path), nil
 	}
 
-	managedDir := "/var/lib/pgsql/18/data"
+	testRestoreInstall(t, 18)
+	managedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(managedDir, "PG_VERSION"), []byte("18"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	opts := &Options{
 		Default:    true,
 		DbSU:       config.CurrentUser,
@@ -248,6 +253,7 @@ func TestPreCheckAllowsExplicitSideRestoreWhenManagedRelationCannotBeResolved(t 
 	pitrLoadPgBackRestInfo = func(*pgbackrest.Config, string) ([]pgbackrest.PgBackRestInfo, error) {
 		return []pgbackrest.PgBackRestInfo{{
 			Name:   "pg-meta",
+			DB:     []pgbackrest.DBInfo{{Version: "18"}},
 			Status: pgbackrest.StatusInfo{Code: 0},
 			Backup: []pgbackrest.BackupInfo{{Label: "20260701-010101F"}},
 		}}, nil
@@ -299,7 +305,8 @@ func TestPreCheckAllowsEmptyOwnedManagedDataDir(t *testing.T) {
 		pitrDataDirEmptyAsDBSU = oldEmpty
 	}()
 
-	managedDir := "/var/lib/pgsql/18/data"
+	testRestoreInstall(t, 18)
+	managedDir := t.TempDir()
 	pitrCheckDataDirAsDBSU = func(_ string, dataDir string) (bool, bool) {
 		if dataDir != managedDir {
 			t.Fatalf("checked data dir = %q, want %q", dataDir, managedDir)
@@ -321,6 +328,7 @@ func TestPreCheckAllowsEmptyOwnedManagedDataDir(t *testing.T) {
 	pitrLoadPgBackRestInfo = func(*pgbackrest.Config, string) ([]pgbackrest.PgBackRestInfo, error) {
 		return []pgbackrest.PgBackRestInfo{{
 			Name:   "pg-meta",
+			DB:     []pgbackrest.DBInfo{{Version: "18"}},
 			Status: pgbackrest.StatusInfo{Code: 0},
 			Backup: []pgbackrest.BackupInfo{{Label: "20260701-010101F"}},
 		}}, nil
@@ -1638,11 +1646,11 @@ func TestWaitForRecoveryCompleteStopsWhenPrimary(t *testing.T) {
 }
 
 func TestQueryRecoveryStateBindsPsqlToPostmasterPid(t *testing.T) {
-	oldGetPgInstall := pitrGetPgInstall
+	oldGetPgClient := pitrGetPgClient
 	oldDBSUOutput := pitrDBSUCommandOutput
 	oldCurrentUser := config.CurrentUser
 	defer func() {
-		pitrGetPgInstall = oldGetPgInstall
+		pitrGetPgClient = oldGetPgClient
 		pitrDBSUCommandOutput = oldDBSUOutput
 		config.CurrentUser = oldCurrentUser
 	}()
@@ -1656,14 +1664,15 @@ func TestQueryRecoveryStateBindsPsqlToPostmasterPid(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dataDir, "postmaster.pid"), []byte(fmt.Sprint(os.Getpid())+"\n"+dataDir+"\n1738656000\n6543\n/tmp/pgsocket\n127.0.0.1\n12345\n"), 0o644); err != nil {
 		t.Fatalf("write postmaster.pid: %v", err)
 	}
-	pitrGetPgInstall = func(*postgres.Config) (*ext.PostgresInstall, error) {
+	pitrGetPgClient = func(*postgres.Config) (*ext.PostgresInstall, error) {
 		return &ext.PostgresInstall{BinPath: "/usr/lib/postgresql/18/bin"}, nil
 	}
 
 	var gotArgs []string
+	reply := dataDir + "\tf\n"
 	pitrDBSUCommandOutput = func(_ string, args []string) (string, error) {
 		gotArgs = append([]string(nil), args...)
-		return "f\n", nil
+		return reply, nil
 	}
 
 	dbsu := os.Getenv("USER")
@@ -1683,14 +1692,52 @@ func TestQueryRecoveryStateBindsPsqlToPostmasterPid(t *testing.T) {
 			t.Fatalf("psql args missing %q: %v", want, gotArgs)
 		}
 	}
+	if !strings.Contains(gotArgs[len(gotArgs)-1], "current_setting('data_directory')") {
+		t.Fatalf("recovery query does not check the instance: %q", gotArgs)
+	}
+	target := &SystemState{DataDir: dataDir, DbSU: dbsu}
+	for _, bad := range []string{"f\n", "/elsewhere\tf\n", dataDir + "\tf\nextra\n", "\tf\n"} {
+		reply = bad
+		if err := waitForRecoveryComplete(target, 0); err == nil || strings.Contains(err.Error(), "elsewhere") {
+			t.Fatalf("unverified recovery response %q: %v", bad, err)
+		}
+	}
+	alias := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dataDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	reply = alias + "\tt\n"
+	if recovering, err := queryRecoveryState(target); err != nil || !recovering {
+		t.Fatalf("canonical data directory: %v, %v", recovering, err)
+	}
+	reply = dataDir + "\tf\n"
+	pitrDBSUCommandOutput = func(_ string, args []string) (string, error) {
+		if strings.Contains(args[len(args)-1], "pg_current_wal_lsn") {
+			return "/elsewhere\t0/A\n", nil
+		}
+		return reply, nil
+	}
+	if post, err := queryPostRestoreState(target); err == nil || post != nil {
+		t.Fatalf("accepted another instance's LSN: %+v", post)
+	}
+	for _, socket := range []string{"", "relative", "/tmp,target", "@"} {
+		content := fmt.Sprintf("%d\n%s\n1738656000\n6543\n%s\n", os.Getpid(), dataDir, socket)
+		if err := os.WriteFile(filepath.Join(dataDir, "postmaster.pid"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		gotArgs = nil
+		if _, err := queryRecoveryState(&SystemState{DataDir: dataDir, DbSU: dbsu}); err == nil || gotArgs != nil {
+			t.Fatalf("unsafe socket %q ran SQL: %v, %v", socket, gotArgs, err)
+		}
+	}
 }
 
 func TestQueryRecoveryStateDoesNotFallbackWhenPostmasterPidInvalid(t *testing.T) {
-	oldGetPgInstall := pitrGetPgInstall
+	oldGetPgClient := pitrGetPgClient
 	oldDBSUOutput := pitrDBSUCommandOutput
 	oldCurrentUser := config.CurrentUser
 	defer func() {
-		pitrGetPgInstall = oldGetPgInstall
+		pitrGetPgClient = oldGetPgClient
 		pitrDBSUCommandOutput = oldDBSUOutput
 		config.CurrentUser = oldCurrentUser
 	}()
@@ -1699,7 +1746,7 @@ func TestQueryRecoveryStateDoesNotFallbackWhenPostmasterPidInvalid(t *testing.T)
 	if err := os.WriteFile(filepath.Join(dataDir, "postmaster.pid"), []byte("12345\n"), 0o644); err != nil {
 		t.Fatalf("write postmaster.pid: %v", err)
 	}
-	pitrGetPgInstall = func(*postgres.Config) (*ext.PostgresInstall, error) {
+	pitrGetPgClient = func(*postgres.Config) (*ext.PostgresInstall, error) {
 		t.Fatal("postgres install should not be resolved when postmaster.pid is invalid")
 		return nil, nil
 	}
@@ -1840,15 +1887,18 @@ func TestPITRQuietScopesNativeOutput(t *testing.T) {
 	config.CurrentUser = "pitr-fixture"
 	pitrSleep = func(time.Duration) {}
 	bin := t.TempDir()
-	oldInited, oldInstalls, oldPostgres := ext.Inited, ext.Installs, ext.Postgres
+	oldInited, oldInstalls, oldPostgres, oldPaths := ext.Inited, ext.Installs, ext.Postgres, ext.PathMap
+	ext.PathMap = nil
 	ext.Inited, ext.Installs = true, map[int]*ext.PostgresInstall{18: {MajorVersion: 18, BinPath: bin}}
-	t.Cleanup(func() { ext.Inited, ext.Installs, ext.Postgres = oldInited, oldInstalls, oldPostgres })
+	t.Cleanup(func() {
+		ext.Inited, ext.Installs, ext.Postgres, ext.PathMap = oldInited, oldInstalls, oldPostgres, oldPaths
+	})
 	for name, script := range map[string]string{
 		"pgbackrest": `for action in "$@"; do :; done
 case "$action" in
 info)
   if [ "$PIG_TEST_BACKUP" = info-failed ]; then echo 'permission denied: native-info-stderr' >&2; exit 41; fi
-  echo '[{"name":"review","status":{"code":0},"backup":[{"label":"20260101-010101F"}]}]' ;;
+  echo '[{"name":"review","status":{"code":0},"db":[{"version":"18"}],"backup":[{"label":"20260101-010101F"}]}]' ;;
 restore)
   echo "$@" > "$PIG_TEST_RESTORE"
   echo native-restore-stdout
@@ -1856,6 +1906,8 @@ restore)
   if [ "$PIG_TEST_BACKUP" = missing ]; then echo 'unable to find backup' >&2; exit 42; fi ;;
 *) exit 1 ;;
 esac`,
+		"psql":     "exit 99",
+		"postgres": "exit 99",
 		"pg_ctl": `echo native-start-stdout
 echo native-start-stderr >&2
 exit 43`,

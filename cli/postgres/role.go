@@ -83,13 +83,12 @@ func DetectRole(cfg *Config, opts *RoleOptions) (*RoleResult, error) {
 			}
 			return sqlResult, nil
 		}
-		// SQL failed, fall back to process result
 		if psResult.Role != RoleUnknown {
 			return psResult, nil
 		}
 	}
 
-	// Strategy 3: Check data directory files (works when PG is down)
+	// Strategy 3: A recovery marker is useful even if ps was unavailable.
 	if verbose {
 		fmt.Printf("%s[3] Checking data directory files...%s\n", utils.ColorCyan, utils.ColorReset)
 	}
@@ -99,25 +98,12 @@ func DetectRole(cfg *Config, opts *RoleOptions) (*RoleResult, error) {
 		fmt.Printf("    File check: alive=%v, role=%s\n", fileResult.Alive, fileResult.Role)
 	}
 
-	// Return file result if we got something
-	if fileResult.Role != RoleUnknown {
+	// Missing recovery markers do not prove a running instance is primary.
+	if fileResult.Role == RoleReplica || (!running && fileResult.Role == RolePrimary) {
 		return fileResult, nil
 	}
 
-	// If process check found PostgreSQL alive but we couldn't determine role
-	if psResult.Alive {
-		return &RoleResult{
-			Role:   RoleUnknown,
-			Alive:  true,
-			Source: "none",
-		}, nil
-	}
-
-	return &RoleResult{
-		Role:   RoleUnknown,
-		Alive:  false,
-		Source: "none",
-	}, nil
+	return &RoleResult{Role: RoleUnknown, Alive: running, Source: "none"}, nil
 }
 
 // roleFromProcesses checks only the requested postmaster and its descendants.
@@ -151,12 +137,8 @@ func roleFromProcesses(dbsu string, targetPID int, verbose bool) *RoleResult {
 	}
 
 	result.Alive = evidence.alive
-	if evidence.alive {
-		if evidence.recovery {
-			result.Role = RoleReplica
-		} else {
-			result.Role = RolePrimary
-		}
+	if evidence.alive && evidence.recovery {
+		result.Role = RoleReplica
 	}
 
 	return result
@@ -229,7 +211,7 @@ func roleFromSQL(cfg *Config, dbsu string, verbose bool) *RoleResult {
 	}
 
 	// Find PostgreSQL installation
-	pg, err := GetPgInstall(cfg)
+	pg, err := GetPgClient(cfg)
 	if err != nil {
 		if verbose {
 			fmt.Printf("    postgresql not found: %v\n", err)
@@ -245,7 +227,10 @@ func roleFromSQL(cfg *Config, dbsu string, verbose bool) *RoleResult {
 		}
 		return result
 	}
-	cmdArgs := roleSQLArgs(pg.Psql(), postmaster)
+	if !postmaster.HasLocalSocket() {
+		return result
+	}
+	cmdArgs := LocalClientCommand(roleSQLArgs(pg.Psql(), postmaster))
 
 	// Capture stdout only so diagnostics cannot corrupt the scalar result.
 	output, err := utils.DBSUCommandStdout(dbsu, cmdArgs)

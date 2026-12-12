@@ -276,7 +276,8 @@ func matchSharedLibraries(shareLibs map[string]bool, extMap map[string]*Extensio
 }
 
 // ScanExtensions scans PostgreSQL extensions
-func (p *PostgresInstall) ScanExtensions() error {
+func (p *PostgresInstall) ScanExtensions() (err error) {
+	defer func() { p.scanErr = err }()
 	shareLibs, err := scanSharedLibraries(p.LibPath)
 	if err != nil {
 		return fmt.Errorf("failed to read shared libraries dir: %v", err)

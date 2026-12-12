@@ -507,7 +507,7 @@ func waitForRoleChange(cfg *Config, expectedRole string, timeout time.Duration) 
 // It first tries SQL query, then falls back to pg_controldata.
 func getTimeline(cfg *Config, dbsu string) int {
 	// Try SQL query first (works when PostgreSQL is running and accepting connections)
-	pg, err := GetPgInstall(cfg)
+	pg, err := GetPgClient(cfg)
 	if err != nil {
 		logrus.Debugf("cannot get PG install for timeline: %v", err)
 		return 0

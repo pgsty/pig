@@ -288,7 +288,7 @@ func startAfterCheck(cfg *Config, opts *StartOptions, dataDir, dbsu string) erro
 	timeout := GetTimeout(opts.Timeout)
 
 	// Find PostgreSQL
-	pg, err := GetPgInstall(cfg)
+	pg, err := getPgCtlInstall(cfg, ctlRequirements{start: true})
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -361,7 +361,7 @@ func stopAfterCheck(cfg *Config, opts *StopOptions, dataDir, dbsu, mode string, 
 	}
 
 	// Find PostgreSQL
-	pg, err := GetPgInstall(cfg)
+	pg, err := getPgCtlInstall(cfg, ctlRequirements{})
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}
@@ -420,7 +420,10 @@ func Restart(cfg *Config, opts *RestartOptions) error {
 func restartAfterCheck(cfg *Config, opts *RestartOptions, dataDir, dbsu, mode string, timeout int) error {
 
 	// Find PostgreSQL
-	pg, err := GetPgInstall(cfg)
+	pg, err := getPgCtlInstall(cfg, restartRequirements(opts))
+	if errors.Is(err, errRestartOptions) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("postgresql not found: %w", err)
 	}

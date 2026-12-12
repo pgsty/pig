@@ -59,6 +59,9 @@ func writeExecutionPlan(w io.Writer, state *SystemState, opts *Options) {
 	fmt.Fprintf(w, "\n%sCurrent State:%s\n", utils.ColorBold, utils.ColorReset)
 	fmt.Fprintf(w, "  Data Directory:  %s\n", state.DataDir)
 	fmt.Fprintf(w, "  Database User:   %s\n", state.DbSU)
+	if state.server.ServerPath != "" {
+		fmt.Fprintf(w, "  Server:          %s\n", state.server.ServerPath)
+	}
 
 	if state.PatroniActive && state.SideRestore {
 		fmt.Fprintf(w, "  Patroni Service: %sactive%s (left running for custom data dir)\n", utils.ColorGreen, utils.ColorReset)
@@ -265,6 +268,9 @@ func buildPreconditions(state *SystemState, opts *Options) []output.Check {
 			output.Check{Name: "managed data directory", Status: "required", Detail: state.ManagedDataDir},
 			output.Check{Name: "service lifecycle", Status: "managed", Detail: "PITR may stop Patroni/PostgreSQL to restore the managed data directory"},
 		)
+	}
+	if state.server.ServerPath != "" {
+		preconditions = append(preconditions, output.Check{Name: "PostgreSQL server", Status: "ok", Detail: state.server.ServerPath})
 	}
 	return preconditions
 }

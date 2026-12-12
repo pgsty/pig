@@ -396,6 +396,36 @@ func TestEditRejectsStructuredOutput(t *testing.T) {
 	}
 }
 
+func TestValidateInventoryRejectsInheritedPrimaryCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cluster.yml")
+	for _, role := range []string{"primary", "replica"} {
+		source := "all:\n  vars: {admin_ip: 10.0.0.1, pg_role: " + role + `}
+  children:
+    pg-test:
+      vars: {pg_cluster: pg-test}
+      hosts:
+        10.0.0.1: {pg_seq: 1}
+        10.0.0.2: {pg_seq: 2}
+`
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		result := ValidateInventory(ValidateOptions{Path: path})
+		if result.Success || result.Code != output.CodeInventoryValidationFailed || output.ExitCode(result.Code) != 8 {
+			t.Fatalf("two inherited %s roles: %+v", role, result)
+		}
+		count := 0
+		for _, d := range result.Data.(*ValidateData).Diagnostics {
+			if d.Code == "PIG_PG_PRIMARY_COUNT" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("expected one diagnostic per cluster, got %d", count)
+		}
+	}
+}
+
 func TestValidateInventoryDiagnosticsAndStrictWarnings(t *testing.T) {
 	invalid := filepath.Join(t.TempDir(), "invalid.yml")
 	source := `all:
@@ -717,5 +747,63 @@ func TestInventoryQueriesRejectNonStaticSource(t *testing.T) {
 	}
 	if result := Edit(EditOptions{Path: directory, Editor: "test-editor"}); result.Success || result.Code != output.CodeInventoryEditInvalidArgs {
 		t.Fatalf("directory edit result = %+v", result)
+	}
+}
+
+func TestPrimaryCountAcrossNestedGroupsAndAliases(t *testing.T) {
+	const nested = `all:
+  vars: {admin_ip: 10.0.0.1, region: china, version: v4.7.0}
+  children:
+    pg-test:
+      vars: {pg_cluster: pg-test, pg_seq: 1, pg_role: primary}
+      hosts:
+        10.0.0.2: {pg_role: replica, pg_seq: 2}
+      children:
+        first:
+          hosts:
+            10.0.0.1: {}
+`
+	const anchored = `all:
+  vars: {admin_ip: 10.0.0.1, region: china, version: v4.7.0}
+  children:
+    pg-test:
+      vars: {pg_cluster: &c pg-test}
+      hosts:
+        10.0.0.1: {pg_seq: 1, pg_role: replica}
+    other:
+      hosts:
+        10.0.0.2: {pg_cluster: *c, pg_seq: 2, pg_role: primary}
+`
+	for _, tc := range []struct{ name, source string }{
+		{"nested", nested}, {"anchored", anchored}, {"literal", strings.Replace(anchored, "*c", "pg-test", 1)},
+	} {
+		for _, role := range []string{"replica", "primary"} {
+			t.Run(tc.name+"/"+role, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "cluster.yml")
+				if err := os.WriteFile(path, []byte(strings.Replace(tc.source, "replica", role, 1)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				result := ValidateInventory(ValidateOptions{Path: path})
+				want := 0
+				if role == "primary" {
+					want = 8
+				}
+				if got := output.ExitCode(result.Code); got != want || result.Success != (want == 0) {
+					t.Fatalf("exit=%d, want %d: %+v", got, want, result)
+				}
+				var counts int
+				for _, d := range result.Data.(*ValidateData).Diagnostics {
+					if d.Code == "UNVERIFIABLE" {
+						t.Error("static identity left unresolved")
+					}
+					if d.Code == "PIG_PG_PRIMARY_COUNT" && strings.Contains(d.Message, "found 2") {
+						counts++
+					}
+				}
+				if (counts == 1) != (want == 8) {
+					t.Fatalf("double-primary diagnostics: %d", counts)
+				}
+			})
+		}
 	}
 }

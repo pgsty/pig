@@ -8,9 +8,12 @@ and database maintenance tasks.
 package postgres
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -58,10 +61,11 @@ const (
 
 // Config holds the runtime configuration for postgres commands
 type Config struct {
-	PgVersion int    // PostgreSQL major version
-	PgData    string // Data directory
-	DbSU      string // Database superuser
-	LogDir    string // Log directory (for log commands)
+	PgVersion  int    // PostgreSQL major version
+	ServerPath string // optional pin, matched only against discovered server tools
+	PgData     string // Data directory
+	DbSU       string // Database superuser
+	LogDir     string // Log directory (for log commands)
 }
 
 // DefaultConfig returns a Config with default values
@@ -112,39 +116,204 @@ func GetDbSU(cfg *Config) string {
 	return utils.GetDBSU("")
 }
 
+// ErrServerInstall distinguishes tool selection failures from a running server
+// that did not respond to a shutdown request.
+var ErrServerInstall = errors.New("cannot select PostgreSQL server tools")
+
+var errRestartOptions = fmt.Errorf("%w: restart requires a readable postmaster.opts with one newline-terminated line (at most 1 MiB)", ErrServerInstall)
+
 // GetPgInstall selects the server tools for an existing instance.
 func GetPgInstall(cfg *Config) (*ext.PostgresInstall, error) {
-	preferred, err := preferredPgInstall(cfg)
+	return getPgInstall(cfg, false)
+}
+
+func getPgInstall(cfg *Config, reuseOptions bool) (*ext.PostgresInstall, error) {
+	major, err := ReadPgVersionAsDBSU(GetDbSU(cfg), GetPgData(cfg))
+	if err != nil || major <= 0 {
+		return nil, fmt.Errorf("%w: cannot read PG_VERSION in %s", ErrServerInstall, GetPgData(cfg))
+	}
+	if cfg != nil && cfg.PgVersion != 0 && cfg.PgVersion != major {
+		return nil, fmt.Errorf("%w: PG_VERSION is %d, expected %d", ErrServerInstall, major, cfg.PgVersion)
+	}
+	return selectServer(cfg, major, reuseOptions)
+}
+
+type ctlRequirements struct {
+	start        bool
+	reuseOptions bool
+}
+
+func restartRequirements(opts *RestartOptions) ctlRequirements {
+	return ctlRequirements{start: true, reuseOptions: opts == nil || opts.Options == ""}
+}
+
+func getPgCtlInstall(cfg *Config, req ctlRequirements) (*ext.PostgresInstall, error) {
+	pg, err := getPgInstall(cfg, req.reuseOptions)
 	if err != nil {
 		return nil, err
 	}
+	return pg, checkPgCtl(cfg, pg, req.start)
+}
+
+func executableAsDBSU(dbsu, tool string) bool {
+	return filepath.IsAbs(tool) && utils.DBSUCommandQuiet(dbsu, []string{"sh", "-c", `test -f "$1" && test -x "$1"`, "sh", tool}) == nil
+}
+
+func checkPgCtl(cfg *Config, pg *ext.PostgresInstall, start bool) error {
+	tools := []string{pg.PgCtl()}
+	if start {
+		tools = append(tools, filepath.Join(pg.BinPath, "postgres"))
+	}
+	for _, tool := range tools {
+		if !executableAsDBSU(GetDbSU(cfg), tool) {
+			return fmt.Errorf("%w: %s is not executable for PostgreSQL %d", ErrServerInstall, filepath.Base(tool), pg.MajorVersion)
+		}
+	}
+	return nil
+}
+
+// BindServer validates server tools before an orchestrator changes PGDATA. An empty
+// restore target has no PG_VERSION yet and needs a verified backup major.
+func BindServer(cfg *Config, emptyTargetMajor int, start bool) error {
+	if cfg == nil {
+		return fmt.Errorf("%w: missing target", ErrServerInstall)
+	}
+	var pg *ext.PostgresInstall
+	var err error
+	if emptyTargetMajor > 0 {
+		pg, err = selectServer(cfg, emptyTargetMajor, false)
+	} else {
+		pg, err = GetPgInstall(cfg)
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkPgCtl(cfg, pg, start); err != nil {
+		return err
+	}
+	cfg.PgVersion, cfg.ServerPath = pg.MajorVersion, serverIdentity(pg)
+	return nil
+}
+
+// Remember the physical installation across changes to a link such as /usr/pgsql.
+func serverIdentity(pg *ext.PostgresInstall) string {
+	path := filepath.Join(pg.BinPath, "postgres")
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
+
+func selectServer(cfg *Config, major int, reuseOptions bool) (*ext.PostgresInstall, error) {
+	preferred, err := ext.FindPostgres(major)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrServerInstall, err)
+	}
 	candidates := []*ext.PostgresInstall{preferred}
 	for _, pg := range ext.PathMap {
-		if pg.MajorVersion == preferred.MajorVersion && pg.BinPath != preferred.BinPath {
+		if pg.MajorVersion == major && pg.BinPath != preferred.BinPath {
 			candidates = append(candidates, pg)
 		}
 	}
-	if len(candidates) == 1 {
-		return preferred, nil
+	recorded, err := recordedServer(GetDbSU(cfg), GetPgData(cfg), reuseOptions)
+	if err != nil {
+		return nil, err
 	}
-
-	dataDir := GetPgData(cfg)
-	opts, err := utils.DBSUCommandStdout(GetDbSU(cfg), []string{"cat", filepath.Join(dataDir, "postmaster.opts")})
-	if err == nil {
-		// PostgreSQL writes the executable path followed by space-quoted arguments.
-		// Only select a discovered installation. Never run a path supplied by PGDATA.
-		server, _, _ := strings.Cut(strings.TrimSuffix(opts, "\n"), ` "`)
-		for _, pg := range candidates {
-			if server == filepath.Join(pg.BinPath, "postgres") {
-				return pg, nil
-			}
+	pin := ""
+	if cfg != nil {
+		pin = cfg.ServerPath
+	}
+	for _, pg := range candidates {
+		if len(candidates) > 1 && recorded == "" && pin == "" {
+			break
+		}
+		server := filepath.Join(pg.BinPath, "postgres")
+		if filepath.IsAbs(server) && matchesServer(recorded, server) && matchesServer(pin, server) {
+			return pg, nil
 		}
 	}
-	return nil, fmt.Errorf("multiple PostgreSQL %d installations match %s. Cannot identify the server from postmaster.opts. Use the owning installation's tools", preferred.MajorVersion, dataDir)
+	if len(candidates) > 1 {
+		return nil, fmt.Errorf("%w: multiple PostgreSQL %d installations match %s. Cannot identify the server from postmaster.opts. Use the owning installation's tools", ErrServerInstall, major, GetPgData(cfg))
+	}
+	return nil, fmt.Errorf("%w: PostgreSQL %d installation does not match the server recorded for %s", ErrServerInstall, major, GetPgData(cfg))
 }
 
-// Client programs can use the preferred installation of the selected major.
-func preferredPgInstall(cfg *Config) (*ext.PostgresInstall, error) {
+func matchesServer(recorded, server string) bool {
+	if recorded == "" || recorded == server {
+		return true
+	}
+	if !filepath.IsAbs(recorded) {
+		return false
+	}
+	actual, err := filepath.EvalSymlinks(recorded)
+	expected, otherErr := filepath.EvalSymlinks(server)
+	return err == nil && otherErr == nil && actual == expected
+}
+
+// The recorded path is evidence only. Never execute it or echo options.
+// Distinguish an absent file from an unreadable or malformed one.
+func recordedServer(dbsu, dir string, reuseOptions bool) (string, error) {
+	const read = `if [ ! -e "$1" ] && [ ! -L "$1" ]; then exit 0; fi
+[ -f "$1" ] && [ -s "$1" ] && head -c "$2" < "$1"`
+	limit := 8192 // only the executable prefix is used for ownership checks
+	if reuseOptions {
+		// pg_ctl restart reads its one newline-terminated record AFTER stopping.
+		// Read one extra byte so a truncated prefix can never pass as a full file.
+		limit = (1 << 20) + 1
+	}
+	opts, err := utils.DBSUCommandStdout(dbsu, []string{"sh", "-c", read, "sh", filepath.Join(dir, "postmaster.opts"), strconv.Itoa(limit)})
+	if reuseOptions {
+		line, complete := strings.CutSuffix(opts, "\n")
+		if err != nil || !complete || line == "" || len(opts) >= limit || strings.ContainsAny(line, "\r\n\x00") {
+			return "", errRestartOptions
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot read postmaster.opts in %s", ErrServerInstall, dir)
+	}
+	if opts == "" {
+		return "", nil
+	}
+	server, _, _ := strings.Cut(strings.TrimSuffix(opts, "\n"), ` "`)
+	if !filepath.IsAbs(server) || strings.ContainsAny(server, "\n\r\x00") {
+		return "", fmt.Errorf("%w: invalid postmaster.opts in %s", ErrServerInstall, dir)
+	}
+	if filepath.Base(server) != "postgres" {
+		// A binary alias (for example postmaster) must resolve to postgres.
+		resolved, err := filepath.EvalSymlinks(server)
+		if err != nil || filepath.Base(resolved) != "postgres" {
+			return "", fmt.Errorf("%w: invalid postmaster.opts in %s", ErrServerInstall, dir)
+		}
+		server = resolved
+	}
+	return server, nil
+}
+
+// GetPgClient selects a usable psql without changing the server selection.
+func GetPgClient(cfg *Config) (*ext.PostgresInstall, error) {
+	return findPsql(GetDbSU(cfg), clientMajor(cfg))
+}
+
+// An active pg_config can belong to a development-only prefix. Keep its
+// metadata for discovery, but never switch majors to find a missing client.
+func findPsql(dbsu string, major int) (*ext.PostgresInstall, error) {
+	preferred, err := ext.FindPostgres(major)
+	if err != nil {
+		return nil, err
+	}
+	if executableAsDBSU(dbsu, preferred.Psql()) {
+		return preferred, nil
+	}
+	for _, path := range slices.Sorted(maps.Keys(ext.PathMap)) {
+		pg := ext.PathMap[path]
+		if pg.MajorVersion == preferred.MajorVersion && pg.BinPath != preferred.BinPath && executableAsDBSU(dbsu, pg.Psql()) {
+			return pg, nil
+		}
+	}
+	return nil, fmt.Errorf("no executable psql for PostgreSQL %d", preferred.MajorVersion)
+}
+
+func clientMajor(cfg *Config) int {
 	ver := 0
 	if cfg != nil {
 		ver = cfg.PgVersion
@@ -157,7 +326,7 @@ func preferredPgInstall(cfg *Config) (*ext.PostgresInstall, error) {
 			logrus.Debugf("inferred PostgreSQL %d from %s", ver, dataDir)
 		}
 	}
-	return ext.FindPostgres(ver)
+	return ver
 }
 
 // ReadPgVersionAsDBSU reads major version from PG_VERSION file as database superuser

@@ -825,8 +825,53 @@ func TestMutateTemplatePackageAliasUsesDeclaredTemplateVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(got, "pg17-") || !strings.Contains(got, "pg16-main") || !strings.Contains(got, "pg16-client") {
+	if !strings.Contains(got, "pg_packages: [ pg16-main ]") || !strings.Contains(got, "note: pg17-client") {
 		t.Fatalf("declared package alias was not updated:\n%s", got)
+	}
+}
+
+func TestConfigureCitusRewritesOnlyPackageAliases(t *testing.T) {
+	const template = `all:
+  vars:
+    pg_version: 18
+    pg_mode: citus
+    repo_packages: ['pg18-core,pg18-full  pg18-time', vendor-pg18-addon, pg18-main-extra, pg18-archive]
+    repo_extra_packages: [pg18-client, '{{ pg18-main }}']
+    node_packages: pg18-devel
+    node_default_packages: [pg18-basic]
+    pg_packages: [pg18-main, citus] # pg18-main stays in this comment
+    pg_extensions: [pg18-olap, citus, timescaledb]
+    pg_libs: citus,timescaledb
+    pg_databases: [{name: pg18-archive, extensions: [citus, timescaledb]}]
+    path: /srv/pg18-history
+    custom: {pg_packages: [pg18-main]}
+  children:
+    old:
+      vars: {pg_version: 18, pg_packages: [pg18-main]}
+      hosts:
+        pg18-node: {pg_version: 19, pg_packages: [pg18-server], note: pg18-main}
+`
+	opts := mutationOptions{Mode: "ha/citus", PGVersion: 19}
+	for _, input := range []string{template, strings.Replace(template, "    pg_version: 18\n", "", 1)} {
+		got, _, _, err := mutateTemplate(input, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range []string{
+			"pg_version: 19", "'pg19-core,pg19-full  pg19-time', vendor-pg18-addon, pg18-main-extra, pg18-archive",
+			"[pg19-client, '{{ pg18-main }}']", "node_packages: pg19-devel", "node_default_packages: [pg19-basic]",
+			"[pg19-main, citus] # pg18-main stays in this comment", "[pg19-olap, citus]", "pg_libs: citus",
+			"name: pg18-archive, extensions: [citus]", "path: /srv/pg18-history", "custom: {pg_packages: [pg18-main]}",
+			"vars: {pg_version: 18, pg_packages: [pg18-main]}",
+			"pg18-node: {pg_version: 19, pg_packages: [pg19-server], note: pg18-main}",
+		} {
+			if !strings.Contains(got, part) {
+				t.Errorf("missing %q in:\n%s", part, got)
+			}
+		}
+		if again, _, _, err := mutateTemplate(got, opts); err != nil || again != got {
+			t.Fatalf("not idempotent: %v\n%s", err, again)
+		}
 	}
 }
 

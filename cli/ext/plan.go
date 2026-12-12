@@ -288,14 +288,43 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	plan.Boundary = "OS packages, including all extensions they provide; package-manager dependency removals are not simulated"
 	addRemovalPackageDetails(plan, pgVer, resolution)
 	plan.Risks = append(plan.Risks, replayRisks...)
+	if len(replayRisks) != 0 {
+		plan.NextActions = separateRemovalPreviews(pgVer, names)
+	}
 	return plan, nil
+}
+
+// A single explicit major cannot replay a mixed plan. Offer only read-only
+// previews so each group is resolved and checked again on its own.
+func separateRemovalPreviews(major int, names []string) []output.NextAction {
+	var fixed, generic []string
+	for _, name := range names {
+		if fixedPG19Kernel(name) != "" {
+			fixed = append(fixed, name)
+		} else {
+			generic = append(generic, name)
+		}
+	}
+	preview := func(version int, group []string) output.NextAction {
+		opts := PackagePlanOptions{Target: MajorProbeOptions{Version: version}}
+		return output.NextAction{
+			Command: opts.Command("pig ext rm --plan", group),
+			Reason:  fmt.Sprintf("preview PostgreSQL %d packages separately", version),
+		}
+	}
+	return []output.NextAction{preview(19, fixed), preview(major, generic)}
 }
 
 // removalReplayTarget pins a destructive replay to a fixed major even if
 // pg_config later moves. Pin PG 19 for its private kernels when the other
 // operands resolve identically under that major.
 func removalReplayTarget(pgVer int, names []string, resolution *PackageResolveResult, blocked []*FailedExtItem) (int, []string) {
-	kernel := fixedPG19Kernel(names)
+	var kernel string
+	for _, name := range names {
+		if kernel = fixedPG19Kernel(name); kernel != "" {
+			break
+		}
+	}
 	if pgVer == 19 || kernel == "" {
 		return pgVer, nil
 	}
@@ -305,21 +334,9 @@ func removalReplayTarget(pgVer int, names []string, resolution *PackageResolveRe
 		return 19, nil
 	}
 	return pgVer, []string{fmt.Sprintf(
-		"The pinned replay selects PostgreSQL %d, but %s requires 19. Preview the two major versions separately before removal.",
+		"This command cannot be replayed as written. It pins PostgreSQL %d and %s requires 19. Preview the two major versions separately before removal.",
 		pgVer, kernel,
 	)}
-}
-
-func fixedPG19Kernel(names []string) string {
-	for _, name := range names {
-		if isMimusPackage(name) {
-			return "Mimus"
-		}
-		if kernel, _ := OpenHaloTarget(name); kernel != "" {
-			return "OpenHalo"
-		}
-	}
-	return ""
 }
 
 func sameRemovalOutcome(a *PackageResolveResult, aBlocked []*FailedExtItem, b *PackageResolveResult, bBlocked []*FailedExtItem) bool {

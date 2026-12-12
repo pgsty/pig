@@ -16,6 +16,8 @@ func TestExplicitDataDirReachesEverySQLTool(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(t.TempDir(), "argv")
 	script := `#!/bin/sh
+[ -z "$PGHOSTADDR$PGSERVICE$PGSERVICEFILE" ] || exit 72
+[ "$PGAPPNAME" = keep-me ] || exit 73
 printf '%s\000' "$0" "$@" >> "$PIG_TEST_PG_ARGV"
 printf '\000' >> "$PIG_TEST_PG_ARGV"
 case "$*" in *'SELECT datname'*) printf 'app\nreport\n';; esac
@@ -29,6 +31,10 @@ case "$*" in *'SELECT datname'*) printf 'app\nreport\n';; esac
 	t.Setenv("PIG_TEST_PG_ARGV", log)
 	// A conflicting ambient connection must never win over -D.
 	t.Setenv("PGHOST", "wrong-default")
+	t.Setenv("PGHOSTADDR", "127.0.0.1")
+	t.Setenv("PGSERVICE", "other")
+	t.Setenv("PGSERVICEFILE", "/unrelated")
+	t.Setenv("PGAPPNAME", "keep-me")
 	t.Setenv("PGPORT", "5432")
 	oldInited, oldActive, oldPostgres := ext.Inited, ext.Active, ext.Postgres
 	ext.Inited = true
@@ -59,6 +65,7 @@ case "$*" in *'SELECT datname'*) printf 'app\nreport\n';; esac
 				name string
 				run  func() error
 			}{
+				{"psql", func() error { return Psql(cfg, "postgres", &PsqlOptions{Command: "SELECT 1"}) }},
 				{"ps", func() error { return Ps(cfg, nil) }},
 				{"kill-preview", func() error { return Kill(cfg, nil) }},
 				{"kill", func() error { return Kill(cfg, &KillOptions{Execute: true}) }},

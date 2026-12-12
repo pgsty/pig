@@ -3,6 +3,7 @@ package pitr
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"pig/cli/pgbackrest"
@@ -62,9 +63,19 @@ func preCheck(opts *Options) (*SystemState, error) {
 
 	// Check current state
 	patroniActive := utils.IsServiceActive("patroni")
-	pgRunning, pgPID := postgres.CheckPostgresRunningAsDBSU(dbsu, dataDir)
+	pgRunning, pgPID := pitrCheckPostgresRunningAsDBSU(dbsu, dataDir)
+	if pgRunning && pgPID <= 0 {
+		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: fmt.Errorf("cannot verify PostgreSQL running state before restore")}
+	}
+	server := postgres.Config{PgData: dataDir, DbSU: dbsu}
+	if pgRunning || !opts.NoRestart {
+		if err := bindRestoreServer(&server, initialized, infos[0], opts); err != nil {
+			return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: err}
+		}
+	}
 
 	return &SystemState{
+		server:         server,
 		PatroniActive:  patroniActive,
 		SideRestore:    sideRestore,
 		PGRunning:      pgRunning,
@@ -74,6 +85,57 @@ func preCheck(opts *Options) (*SystemState, error) {
 		DbSU:           dbsu,
 		PBConfig:       pbConfig,
 	}, nil
+}
+
+func bindRestoreServer(cfg *postgres.Config, initialized bool, info pgbackrest.PgBackRestInfo, opts *Options) error {
+	emptyMajor := 0
+	if !opts.NoRestart {
+		major, err := restoreMajor(info, opts.Set)
+		if err != nil {
+			return err
+		}
+		if !initialized {
+			emptyMajor = major
+		}
+		cfg.PgVersion = major
+	}
+	if err := postgres.BindServer(cfg, emptyMajor, !opts.NoRestart); err != nil {
+		return fmt.Errorf("check restore target before stopping services: %w. Verify the owning installation or stop the instance manually and use --no-restart", err)
+	}
+	if !opts.NoRestart && shouldWaitForRecoveryComplete(opts) {
+		if _, err := postgres.GetPgClient(cfg); err != nil {
+			return fmt.Errorf("cannot verify recovery after restart: %w", err)
+		}
+	}
+	return nil
+}
+
+// pgBackRest can choose an older set for a recovery target. Match both IDs
+// and never guess a major from the last stanza history entry.
+func restoreMajor(info pgbackrest.PgBackRestInfo, set string) (int, error) {
+	versions := make(map[pgbackrest.DBRef]int)
+	for _, db := range info.DB {
+		major, _ := strconv.Atoi(db.Version)
+		versions[pgbackrest.DBRef{ID: db.ID, RepoKey: db.RepoKey}] = major
+	}
+	selected := 0
+	for _, backup := range info.Backup {
+		if set != "" && backup.Label != set {
+			continue
+		}
+		major := versions[backup.Database]
+		if major <= 0 {
+			return 0, fmt.Errorf("cannot determine backup PostgreSQL major; verify the backup or use --no-restart")
+		}
+		if selected != 0 && selected != major {
+			return 0, fmt.Errorf("backups span PostgreSQL majors; select a backup set or use --no-restart")
+		}
+		selected = major
+	}
+	if selected == 0 {
+		return 0, fmt.Errorf("cannot identify the selected backup")
+	}
+	return selected, nil
 }
 
 func effectivePgBackRestConfigFromPITR(opts *Options, dbsu string) (*pgbackrest.Config, error) {

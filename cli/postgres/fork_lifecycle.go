@@ -59,12 +59,22 @@ func StartFork(opts ForkTargetOptions) (ResultData, error) {
 	if !forkPortFree(port) {
 		return ResultData{}, &ForkError{Code: output.CodeForkPortInUse, Err: fmt.Errorf("destination port is in use: %d\nHint: choose another destination port with --dst-port", port)}
 	}
+	cfg := &Config{PgData: dataDir, DbSU: dbsu, ServerPath: info.Target.ServerPath}
+	if err := BindServer(cfg, 0, true); err != nil {
+		return ResultData{}, &ForkError{Code: output.CodeForkPrecheckFailed, Err: err}
+	}
+	// Pin a legacy fork before a port change clears its original options.
+	if info.Target.ServerPath == "" {
+		info.Target.ServerPath = cfg.ServerPath
+		if err := writeForkMetadata(dbsu, dataDir, info); err != nil {
+			return ResultData{}, err
+		}
+	}
 	if opts.DestPort != 0 {
 		if err := configureInstance(dbsu, dataDir, port); err != nil {
 			return ResultData{}, &ForkError{Code: output.CodeForkConfigFailed, Err: err}
 		}
 	}
-	cfg := &Config{PgData: dataDir, DbSU: dbsu}
 	if err := Start(cfg, &StartOptions{Timeout: opts.Timeout, LogFile: filepath.Join(dataDir, "log", "fork.log")}); err != nil {
 		return ResultData{}, forkSubprocessError(output.CodeForkStartFailed, err)
 	}
@@ -102,7 +112,7 @@ func StopFork(opts ForkTargetOptions) (ResultData, error) {
 		}
 		return ResultData{Kind: KindInstance, Name: info.Name, Destination: dataDir, DestinationPort: info.Target.Port, Started: false, Already: true}, nil
 	}
-	cfg := &Config{PgData: dataDir, DbSU: dbsu}
+	cfg := &Config{PgData: dataDir, DbSU: dbsu, ServerPath: info.Target.ServerPath}
 	if err := forkStopPostgres(cfg, &StopOptions{Mode: opts.StopMode, Timeout: opts.Timeout}); err != nil {
 		return ResultData{}, forkSubprocessError(output.CodeForkStopFailed, err)
 	}
@@ -146,7 +156,7 @@ func RemoveFork(opts ForkTargetOptions) (ResultData, error) {
 		}
 	}
 	if running {
-		cfg := &Config{PgData: dataDir, DbSU: dbsu}
+		cfg := &Config{PgData: dataDir, DbSU: dbsu, ServerPath: info.Target.ServerPath}
 		if err := forkStopPostgres(cfg, &StopOptions{Mode: opts.StopMode, Timeout: opts.Timeout}); err != nil {
 			return ResultData{}, forkSubprocessError(output.CodeForkStopFailed, err)
 		}

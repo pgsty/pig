@@ -32,6 +32,7 @@ type PostgresInstall struct {
 	SharedLibs   map[string]bool              // shared libraries
 	Extensions   []*ExtensionInstall          // installed extensions
 	ExtensionMap map[string]*ExtensionInstall // extension map
+	scanErr      error                        // a failed extension scan does not invalidate server metadata
 }
 
 var (
@@ -57,7 +58,7 @@ func NewPostgresInstall(pgConfigPath string) (*PostgresInstall, error) {
 		return nil, fmt.Errorf("failed to detect PostgreSQL from %s: %v", pgConfigPath, err)
 	}
 	if err := pi.ScanExtensions(); err != nil {
-		return pi, fmt.Errorf("failed to scan extensions for %s: %v", pgConfigPath, err)
+		return pi, fmt.Errorf("failed to scan extensions for %s: %w", pgConfigPath, err)
 	}
 	return pi, nil
 }
@@ -132,6 +133,19 @@ func GetActivePgConfig() (string, error) {
 	return absPgConfigPath, nil
 }
 
+// Server discovery also needs metadata from installations whose extension
+// directories could not be scanned. Keep the scan error for extension commands.
+func discoverPostgresInstall(path string) *PostgresInstall {
+	pg, err := newPostgresInstall(path)
+	if err != nil {
+		logrus.Debugf("PostgreSQL discovery at %s: %v", path, err)
+		if pg == nil || pg.scanErr == nil {
+			return nil
+		}
+	}
+	return pg
+}
+
 // DetectPostgres detects all installed PostgreSQL versions on the system
 func DetectPostgres() error {
 	allPostgres := make(map[int]*PostgresInstall)
@@ -176,9 +190,8 @@ func DetectPostgres() error {
 			}
 
 			logrus.Debugf("found pg_config %s", pgConfigPath)
-			pi, err := newPostgresInstall(pgConfigPath)
-			if err != nil {
-				logrus.Debugf("failed to detect PostgreSQL %d at %s: %v", v, pgConfigPath, err)
+			pi := discoverPostgresInstall(pgConfigPath)
+			if pi == nil {
 				continue
 			}
 			if activePhysicalPath != "" && pi.PgConfigPath == activePhysicalPath {
@@ -197,9 +210,10 @@ func DetectPostgres() error {
 
 	// If active is not found by iteration, try to find it by pg_config path
 	if Active == nil && activePhysicalPath != "" {
-		Active, err = newPostgresInstall(activePhysicalPath)
-		if err != nil {
-			logrus.Debugf("failed to detect active PostgreSQL: %v", err)
+		Active = discoverPostgresInstall(activePhysicalPath)
+		if Active != nil && Active.MajorVersion > 0 && filepath.IsAbs(Active.BinPath) {
+			byPath[Active.PgConfigPath] = Active
+			allPostgres[Active.MajorVersion] = Active
 		}
 	}
 
@@ -250,7 +264,11 @@ func writeInstalledPostgres(writer io.Writer) {
 	}
 	fmt.Fprintln(writer, "Installed:")
 	printInstall := func(marker string, pi *PostgresInstall) {
-		fmt.Fprintf(writer, "%s %s\t%-3d Extensions", marker, pi.Version, len(pi.Extensions))
+		if pi.scanErr != nil {
+			fmt.Fprintf(writer, "%s %s\tExtensions unavailable", marker, pi.Version)
+		} else {
+			fmt.Fprintf(writer, "%s %s\t%-3d Extensions", marker, pi.Version, len(pi.Extensions))
+		}
 		if len(PathMap) > len(Installs) {
 			fmt.Fprintf(writer, "\t%s", pi.PgConfigPath)
 		}
@@ -519,5 +537,5 @@ func (opts MajorProbeOptions) ProbePackageVersion(names []string) (int, error) {
 			return major, err
 		}
 	}
-	return major, nil
+	return packageMajor(major, names), nil
 }

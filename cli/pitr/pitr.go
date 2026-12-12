@@ -59,6 +59,7 @@ type SystemState struct {
 	ManagedDataDir string
 	DbSU           string
 	PBConfig       *pgbackrest.Config
+	server         postgres.Config // validated before any service or file changes
 }
 
 const (
@@ -94,7 +95,7 @@ var (
 	pitrPostgresCompactStatus      = postgres.PrintCompactStatusSummary
 	pitrStopPostgres               = postgres.Stop
 	pitrSleep                      = time.Sleep
-	pitrGetPgInstall               = postgres.GetPgInstall
+	pitrGetPgClient                = postgres.GetPgClient
 )
 
 // PITRError represents a typed error with a semantic PITR error code.

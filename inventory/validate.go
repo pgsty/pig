@@ -360,7 +360,11 @@ func validateCompleteGroupHosts(doc *Document, group *yaml.Node, path Path) []Di
 			continue
 		}
 		hosts, declared := mappingNodeValue(child, "hosts")
+		// A parent may contribute only defaults. Its descendant groups are
+		// checked recursively, including the non-empty hosts rule at leaves.
+		descendants, _ := mappingNodeValue(child, "children")
 		switch {
+		case descendants != nil && descendants.Kind == yaml.MappingNode && len(descendants.Content) > 0 && !isOpaqueYAMLNode(descendants):
 		case !declared:
 			diagnostics = append(diagnostics, doc.diagnostic("PIG_GROUP_HOSTS_REQUIRED", SeverityError, childPath.ChildKey("hosts"), doc.nodeSpan(child), fmt.Sprintf("group %q must declare hosts", name)))
 		case isOpaqueYAMLNode(hosts):

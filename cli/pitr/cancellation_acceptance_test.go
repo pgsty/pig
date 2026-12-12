@@ -30,6 +30,7 @@ func TestPITRConfirmationCancellationExecution(t *testing.T) {
 		pitrStopPostgres, pitrRestore, pitrStartPostgres, pitrCheckPostgresRunningAsDBSU, pitrSleep = oldStop, oldRestore, oldStart, oldCheck, oldSleep
 	})
 	config.CurrentUser = account.Username
+	testRestoreInstall(t, 18)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "PG_VERSION"), []byte("18"), 0600); err != nil {
 		t.Fatal(err)
@@ -38,7 +39,7 @@ func TestPITRConfirmationCancellationExecution(t *testing.T) {
 	prechecks := 0
 	pitrLoadPgBackRestInfo = func(*pgbackrest.Config, string) ([]pgbackrest.PgBackRestInfo, error) {
 		prechecks++
-		return []pgbackrest.PgBackRestInfo{{Name: "pg-meta", Status: pgbackrest.StatusInfo{Code: 0}, Backup: []pgbackrest.BackupInfo{{Label: "20261016-010101F"}}}}, nil
+		return []pgbackrest.PgBackRestInfo{{Name: "pg-meta", DB: []pgbackrest.DBInfo{{Version: "18"}}, Status: pgbackrest.StatusInfo{Code: 0}, Backup: []pgbackrest.BackupInfo{{Label: "20261016-010101F"}}}}, nil
 	}
 	pitrResolvePathAsDBSU = func(_ string, path string) (string, error) { return filepath.Clean(path), nil }
 	stop, restore, start := 0, 0, 0
