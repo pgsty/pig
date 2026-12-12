@@ -29,9 +29,7 @@ func projectCLI(t *testing.T, dir string, exit int, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestProjectCommandProcess$", "--"}, args...)...)
 	cmd.Dir = dir
-	// The helper is a synchronous CLI process. Avoid the race runtime's
-	// one-second exit delay on every individual invocation in shuffled CI.
-	cmd.Env = cleanSubprocessEnv(t, "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0", "PIG_TEST_PROJECT_CLI=1", "PATH="+dir, "HOME="+dir, "PWD="+dir,
+	cmd.Env = cleanSubprocessEnv(t, "PIG_TEST_PROJECT_CLI=1", "PATH="+dir, "HOME="+dir, "PWD="+dir,
 		"PIGSTY_CONFIG=", "PIGSTY_HOME=", "PIGSTY_INVENTORY=", "PIG_NON_INTERACTIVE=1", "PIG_NO_SUDO=1")
 	cmd.Stdin = strings.NewReader("yes\n")
 	var stderr strings.Builder
