@@ -2,8 +2,28 @@
 import fcntl
 import json
 import os
+import re
+import socket
 
 from ansible.plugins.callback import CallbackBase
+
+
+def host_target(host, name):
+    # Pigsty normally keys hosts by IP. For aliases, use only a literal
+    # host-level ansible_host. Never resolve DNS, templates or extra facts.
+    if name == 'localhost':
+        return name
+    for value in (name, (getattr(host, 'vars', None) or {}).get('ansible_host')):
+        if not isinstance(value, str) or len(value) > 45:
+            continue
+        try:
+            socket.inet_pton(socket.AF_INET6 if ':' in value else socket.AF_INET, value)
+            return value
+        except (OSError, ValueError):
+            pass
+    if len(name) <= 63 and re.match(r'^[a-zA-Z0-9][a-zA-Z0-9.-]*\Z', name):
+        return name
+    return ''
 
 
 def static_tasks(block):
@@ -42,8 +62,12 @@ class CallbackModule(CallbackBase):
         except OSError:
             pass
 
-    def host_id(self, host):
-        return self.hosts.setdefault(host.get_name(), len(self.hosts) + 1)
+    def host_event(self, kind, host):
+        name = host.get_name()
+        if name not in self.hosts:
+            self.hosts[name] = (len(self.hosts) + 1, host_target(host, name))
+        number, target = self.hosts[name]
+        self.emit(kind, host=number, target=target)
 
     def v2_playbook_on_start(self, playbook):
         # Index already loaded blocks once. Never render templates, resolve
@@ -89,12 +113,12 @@ class CallbackModule(CallbackBase):
     v2_playbook_on_handler_task_start = v2_playbook_on_task_start
 
     def v2_runner_on_start(self, host, task):
-        self.emit('run', host=self.host_id(host))
+        self.host_event('run', host)
 
     def result_event(self, kind, result):
         # Newer ansible-core exposes public properties. Old releases use _host.
         host = getattr(result, 'host', None)
-        self.emit(kind, host=self.host_id(host if host is not None else result._host))
+        self.host_event(kind, host if host is not None else result._host)
 
     def v2_runner_on_ok(self, result):
         self.result_event('changed' if result.is_changed() else 'ok', result)

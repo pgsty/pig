@@ -30,7 +30,7 @@ func newDeployView(out *os.File, playbook, mode string) *deployView {
 	now := time.Now()
 	v := &deployView{
 		deployState: deployState{began: now, last: now, taskStart: now, play: -1, step: -1,
-			title: "Starting Ansible", waiting: make(map[int]time.Time)},
+			title: "Starting Ansible", targets: make(map[int]string), waiting: make(map[int]time.Time)},
 		out: out, playbook: playbook,
 	}
 	_, stdoutErr := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
@@ -58,8 +58,7 @@ func (v *deployView) observe(e deployEvent, now time.Time) {
 	if v.level <= -2 || v.level == 2 {
 		return
 	}
-	// The native log is a separate destination. Normal events never display
-	// untrusted labels, result bodies or inventory host names.
+	// Normal progress uses validated host labels and omits native result bodies.
 	if v.level == -1 && e.Kind == "task" && oldStep == v.step {
 		return
 	}
@@ -98,10 +97,10 @@ func (v *deployView) eventLabel(e deployEvent) string {
 	case "failed", "unreachable", "ignored":
 		return "!        " + v.issue
 	case "retry":
-		return fmt.Sprintf("RETRY    host #%d  %s  (%d)", e.Host, v.title, v.retries)
+		return fmt.Sprintf("RETRY    %-15s  %s  (%d)", v.hostLabel(e.Host), v.title, v.retries)
 	case "run", "item", "ok", "skip", "changed":
 		if v.level > 0 || v.level == 0 && e.Kind == "changed" {
-			return fmt.Sprintf("%-8s host #%d  %s", strings.ToUpper(e.Kind), e.Host, v.title)
+			return fmt.Sprintf("%-8s %-15s  %s", strings.ToUpper(e.Kind), v.hostLabel(e.Host), v.title)
 		}
 	}
 	return ""
@@ -207,8 +206,12 @@ func (v *deployView) activity(now time.Time, width int) string {
 			id, oldest = host, since
 		}
 	}
-	if id != 0 && width >= 58 {
-		detail += fmt.Sprintf("   longest #%d  %s", id, elapsed(now.Sub(oldest)))
+	if id != 0 {
+		longest := fmt.Sprintf("longest %s  %s", v.hostLabel(id), elapsed(now.Sub(oldest)))
+		if len(detail)+len(longest)+6 > width {
+			return fmt.Sprintf("pending %d   %s", len(v.waiting), longest)
+		}
+		detail += "   " + longest
 	}
 	return detail
 }
@@ -216,14 +219,14 @@ func (v *deployView) activity(now time.Time, width int) string {
 // Show individual outcomes for small batches. For larger deployments the
 // aggregate and the longest outstanding host remain visible at constant height.
 func (v *deployView) hostRows(width int, now time.Time) []string {
-	if v.level < 0 || v.items > 0 || v.parallel || len(v.waiting) == 0 || len(v.waiting)+v.ok+v.skipped > 3 {
+	if v.level < 0 || v.items > 0 || v.parallel || len(v.waiting) == 0 || len(v.waiting)+v.ok+v.skipped > maxDeployHostRows {
 		return nil
 	}
 	hosts := append([]deployHost(nil), v.recent...)
 	for id, start := range v.waiting {
 		hosts = append(hosts, deployHost{id, "running", now.Sub(start)})
 	}
-	if len(hosts) > 3 {
+	if len(hosts) > maxDeployHostRows {
 		return nil
 	}
 	sort.Slice(hosts, func(i, j int) bool { return hosts[i].id < hosts[j].id })
@@ -238,7 +241,7 @@ func (v *deployView) hostRows(width int, now time.Time) []string {
 		case "running":
 			style, mark = "36", "▶"
 		}
-		entry := fmt.Sprintf("   %s  host #%-5d  %-12s  %s", mark, h.id, h.result, elapsed(h.duration))
+		entry := fmt.Sprintf("   %s  %-15s  %-12s  %s", mark, v.hostLabel(h.id), h.result, elapsed(h.duration))
 		rows = append(rows, v.paint(style, fit(entry, width)))
 	}
 	return rows

@@ -243,6 +243,63 @@ func TestDeployEventWindow(t *testing.T) {
 	}
 }
 
+func TestDeployHostLabels(t *testing.T) {
+	v, _ := testDeployView()
+	v.terminal = os.Stderr
+	send := func(e deployEvent) {
+		e.Seq = v.seq + 1
+		v.observe(e, v.last.Add(time.Second))
+	}
+	send(deployEvent{Kind: "play", Label: "PGSQL INIT"})
+	send(deployEvent{Kind: "task", Name: "check postgres replica ready"})
+	names := []string{"10.10.10.13", "localhost", "2001:db8::1", "pg-test-2.example"}
+	for i, target := range names {
+		send(deployEvent{Kind: "run", Host: i + 1, Target: target})
+	}
+	frame := strings.Join(v.frame(99, 32, v.last, false), "\n")
+	for _, name := range names {
+		if !strings.Contains(frame, name) {
+			t.Errorf("missing %q in host rows:\n%s", name, frame)
+		}
+	}
+	if line := v.activity(v.last, 79); !strings.Contains(line, "longest 10.10.10.13") {
+		t.Fatal(line)
+	}
+	send(deployEvent{Kind: "changed", Host: 2})
+	send(deployEvent{Kind: "retry", Host: 1})
+	send(deployEvent{Kind: "unreachable", Host: 1})
+	send(deployEvent{Kind: "ok", Host: 3})
+	send(deployEvent{Kind: "failed", Host: 4})
+	events := strings.Join(v.events, "\n")
+	for _, want := range []string{"CHANGED  localhost", "RETRY    10.10.10.13", "10.10.10.13 (unreachable)", "pg-test-2.example (failed)"} {
+		if !strings.Contains(events, want) {
+			t.Errorf("missing %q in events:\n%s", want, events)
+		}
+	}
+	if strings.Contains(events+frame, "host #") || !strings.Contains(v.issue, "pg-test-2.example") {
+		t.Fatal("inconsistent host labels")
+	}
+	// A result may arrive without a start event. A shared address must
+	// never coalesce the readiness results of different inventory hosts.
+	send(deployEvent{Kind: "ok", Host: 5, Target: names[0]})
+	if !strings.Contains(v.checkSummary(), "replica 3/5") {
+		t.Fatal(v.checkSummary())
+	}
+}
+
+func TestDeployUnsafeHostLabels(t *testing.T) {
+	v, buf := testDeployView()
+	for i, unsafe := range []string{
+		"db\nforged", "db\x1b[2J", "user:pass@db", "postgres://db", "10.0.0.1:22",
+		"fe80::1%private", "10.0.999.1", "{{ host }}", "db..local", "private_host", strings.Repeat("a", 64),
+	} {
+		v.observe(deployEvent{Seq: i + 1, Kind: "changed", Host: i + 1, Target: unsafe}, v.last)
+		if v.hostLabel(i+1) != fmt.Sprintf("host #%d", i+1) || strings.Contains(buf.String(), unsafe) {
+			t.Fatalf("accepted unsafe target %q", unsafe)
+		}
+	}
+}
+
 func TestDeployNativeWindow(t *testing.T) {
 	log := &deployTranscript{tail: make(deployTail, 0, deployTailRows)}
 	for i := range 15 {
@@ -399,7 +456,7 @@ func TestDeployAnsibleCallback(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"ansible.cfg": "[defaults]\n",
-		"hosts.ini":   "[test]\nsecret_a ansible_connection=local\nsecret_b ansible_connection=local\n",
+		"hosts.ini":   "[test]\n192.0.2.10 ansible_connection=local\nsecret_b ansible_host=192.0.2.11 ansible_connection=local\n",
 		"include.yml": "- name: secret inner task\n  debug: {msg: secret}\n  tags: [pg_db]\n",
 		"deploy.yml": `
 - name: VAULT INIT
@@ -456,7 +513,7 @@ func TestDeployAnsibleCallback(t *testing.T) {
 		if v.total != 10 || v.position != v.total || v.tasks == 0 {
 			t.Fatalf("plan %d/%d, observed %d tasks\n%s", v.position, v.total, v.tasks, buf)
 		}
-		for _, want := range []string{"skipped (no hosts)", "Protected task", "Wait for replica port", "Provision databases", "Register database monitoring", "CHANGED", "ITEM"} {
+		for _, want := range []string{"skipped (no hosts)", "Protected task", "Wait for replica port", "Provision databases", "Register database monitoring", "CHANGED  192.0.2.10", "CHANGED  192.0.2.11", "ITEM"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("missing %q\n%s", want, buf)
 			}

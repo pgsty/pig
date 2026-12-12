@@ -3,6 +3,8 @@ package sty
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -173,7 +175,7 @@ func deployLabels() string {
 
 type deployEvent struct {
 	Seq, Host, Total, Position, End         int
-	Kind, Label, Name, Action               string
+	Kind, Label, Name, Action, Target       string
 	Parallel                                bool
 	Hosts, OK, Changed, Skipped             int
 	Failures, Unreachable, Ignored, Rescued int
@@ -187,6 +189,27 @@ type deployHost struct {
 	id       int
 	result   string
 	duration time.Duration
+}
+
+const maxDeployHostRows = 4
+
+var deployHostPart = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
+// Revalidate the callback field at the terminal boundary. In particular
+// reject scoped IPv6, user@host strings, ports and terminal controls.
+func deployTarget(value string) string {
+	if addr, err := netip.ParseAddr(value); err == nil && addr.Zone() == "" {
+		return addr.String()
+	}
+	if len(value) > 63 || strings.Trim(value, "0123456789.") == "" {
+		return ""
+	}
+	for _, part := range strings.Split(value, ".") {
+		if !deployHostPart.MatchString(part) {
+			return ""
+		}
+	}
+	return value
 }
 
 // Only count readiness tasks observed in this run. A recheck replaces the
@@ -204,6 +227,7 @@ type deployState struct {
 	play, step                  int // -1 for unrecognized plays
 	title, issue                string
 	marks                       [len(deploySteps)]deployMark
+	targets                     map[int]string
 	waiting                     map[int]time.Time
 	recent                      []deployHost
 	ok, skipped, retries, items int
@@ -211,6 +235,14 @@ type deployState struct {
 	incomplete, parallel        bool
 	check                       *deployCheck
 	checks                      [3]deployCheck
+}
+
+// Use the run-local ID for accounting even when two aliases share an IP.
+func (s *deployState) hostLabel(id int) string {
+	if target := s.targets[id]; target != "" {
+		return target
+	}
+	return fmt.Sprintf("host #%d", id)
 }
 
 func (s *deployState) playName() string {
@@ -284,6 +316,9 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 		s.incomplete = true
 	}
 	s.seq, s.last = e.Seq, now
+	if e.Host > 0 && e.Target != "" && s.targets[e.Host] == "" {
+		s.targets[e.Host] = deployTarget(e.Target)
+	}
 	if e.Position > 0 && e.Position <= s.total {
 		s.position = max(s.position, e.Position)
 	}
@@ -345,7 +380,7 @@ func (s *deployState) result(e deployEvent) {
 		}
 		s.check.results[e.Host] = e.Kind == "ok" || e.Kind == "changed"
 	}
-	if start, ok := s.waiting[e.Host]; ok && len(s.recent) < 3 {
+	if start, ok := s.waiting[e.Host]; ok && len(s.recent) < maxDeployHostRows {
 		s.recent = append(s.recent, deployHost{e.Host, e.Kind, s.last.Sub(start)})
 	}
 	delete(s.waiting, e.Host)
@@ -363,7 +398,7 @@ func (s *deployState) result(e deployEvent) {
 		if s.step >= 0 {
 			s.marks[s.step].issue = true
 		}
-		s.issue = fmt.Sprintf("%s / %s / host #%d (%s)", s.playName(), s.title, e.Host, e.Kind)
+		s.issue = fmt.Sprintf("%s (%s)  %s / %s", s.hostLabel(e.Host), e.Kind, s.playName(), s.title)
 	}
 }
 
