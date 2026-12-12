@@ -341,7 +341,7 @@ func init() {
 	for _, cmd := range []*cobra.Command{doPgsqlRmCmd, doRedisRmCmd, doNodeRmCmd, doPgmonRmCmd} {
 		cmd.Flags().Bool("plan", false, "preview removal without running Ansible")
 		cmd.Flags().BoolP("yes", "y", false, "confirm removal without prompting")
-		cmd.Args = cobra.MatchAll(cmd.Args, rejectEmptySelectors(output.MODULE_DO, "home", "inventory"))
+		cmd.Args = projectArgs(output.MODULE_DO, cmd.Args, "home", "inventory")
 		cmd.Long += "\n\nPreview with --plan. Removal requires confirmation. In automation use --yes."
 	}
 	doPgsqlRmCmd.Flags().BoolVarP(&doPgsqlRmUninstall, "uninstall", "u", false, "uninstall packages during removal")

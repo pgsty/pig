@@ -38,6 +38,9 @@ func projectCLI(t *testing.T, dir string, exit int, args ...string) string {
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exit || strings.Contains(string(out)+stderr.String(), "PRIVATE_SENTINEL") {
 		t.Fatalf("pig %v: want exit %d, got %v\nstdout: %s\nstderr: %s", args, exit, err, out, stderr.String())
 	}
+	if exit == 2 && strings.Contains(string(out)+stderr.String(), "Usage:") {
+		t.Fatalf("unexpected help page for %v", args)
+	}
 	if len(args) > 1 && args[1] == "json" && !json.Valid(out) {
 		t.Fatalf("expected one JSON value: %s", out)
 	}
@@ -136,6 +139,18 @@ func TestInventorySummaryCLI(t *testing.T) {
 		if s := projectCLI(t, dir, 0, "-o", format, "inv", "summary", "-H", "cluster"); !strings.Contains(s, "pg-main") || !strings.Contains(s, "replica") {
 			t.Fatal(s)
 		}
+	}
+	var large strings.Builder
+	large.WriteString("all:\n  children:\n")
+	for i := 1; i <= 13; i++ {
+		fmt.Fprintf(&large, "    group%d: {hosts: {192.0.2.%d: {}}}\n", i, i)
+	}
+	projectFile(t, dir, "large.yml", large.String(), 0600)
+	if out := projectCLI(t, dir, 0, "inv", "summary", "-i", "large.yml"); !strings.Contains(out, "Showing 12 of 13 groups") || strings.Contains(out, "group13") {
+		t.Fatal(out)
+	}
+	if out := projectCLI(t, dir, 0, "-o", "json", "inv", "summary", "-i", "large.yml"); !strings.Contains(out, "group13") {
+		t.Fatal(out)
 	}
 	projectFile(t, dir, "dynamic", "#/bin/sh\ntouch ran\n", 0700)
 	projectCLI(t, dir, 2, "-o", "json", "inv", "summary", "-i", filepath.Join(dir, "dynamic"))
@@ -297,5 +312,24 @@ printf '%s\n' '{"kind":"recap","seq":1,"hosts":1}' >&3
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".pig")); !os.IsNotExist(err) {
 		t.Fatal("unwanted local state")
+	}
+}
+
+func TestProjectArgumentDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ args, hint string }{
+		{"sty conf --pg 17 -v 18", "choose either --pg or --version"},
+		{"sty conf --skip --ip 192.0.2.10", "choose either --skip or --ip"},
+		{"sty boot -m -r china", "choose either --mirror or --region"},
+		{"sty deploy --home= --plan", "--home must not be empty"},
+		{"inv summary PRIVATE_SENTINEL", "pig inventory summary"},
+		{"do node-rm --plan", "pig do node-rm"},
+	} {
+		dir := t.TempDir()
+		args := strings.Fields(tc.args)
+		out := projectCLI(t, dir, 2, append([]string{"-o", "json"}, args...)...)
+		if !strings.Contains(out, tc.hint) {
+			t.Fatal(out)
+		}
+		projectCLI(t, dir, 2, args...)
 	}
 }

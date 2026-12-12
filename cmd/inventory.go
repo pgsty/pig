@@ -57,7 +57,7 @@ var inventorySummaryCmd = &cobra.Command{
 	Short:       "Summarize declared hosts, groups and PostgreSQL roles",
 	Long:        "Read one static Inventory without running Ansible or contacting hosts. Use -o json for all members and pig inv check for readiness.",
 	Annotations: ancsAnn("pig inventory summary", "query", "stable", "safe", true, "safe", "none", "current", 500),
-	Args:        cobra.MatchAll(cobra.NoArgs, rejectEmptySelectors(output.MODULE_INVENTORY, "home", "inventory")),
+	Args:        projectArgs(output.MODULE_INVENTORY, cobra.NoArgs, "home", "inventory"),
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return silentRuntimeError(cmd, handleAuxResult(inventorycli.Summary(config.PigstyConfig)))
 	},
