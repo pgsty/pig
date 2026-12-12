@@ -54,7 +54,8 @@ func doRemove(cmd *cobra.Command, args []string) error {
 		if utils.IsNonInteractive() || !utils.StdinIsTerminal() {
 			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeDoConfirmationRequired, r.Risk+" Review --plan and confirm with --yes.")))
 		}
-		if err := requireTextHighRiskConfirmation(false, r.Risk, r.Confirmation()); err != nil {
+		warning, action := r.Confirmation()
+		if err := requireTextHighRiskConfirmation(false, warning, action); err != nil {
 			return &utils.ExitCodeError{Code: output.ExitCode(output.CodeDoConfirmationRequired), Err: err, Silent: true}
 		}
 	}

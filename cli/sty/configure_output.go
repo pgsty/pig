@@ -63,7 +63,7 @@ func prepareConfigureOutput(opts ConfigureOptions, source, destination string) (
 		if opts.NonInteractive || opts.ConfirmOverwrite == nil || utils.IsNonInteractive() || !utils.StdinIsTerminal() {
 			return target, output.Fail(output.CodeStyConfConfirmationRequired, "output exists. Use -O with a new filename or --force to replace it").WithDetail(destination)
 		}
-		if err := opts.ConfirmOverwrite("Local edits and credentials in this file will be replaced.", "replace "+destination); err != nil {
+		if err := opts.ConfirmOverwrite("Local edits and credentials in this file will be replaced.", "replacing "+utils.ShellQuoteArg(destination)); err != nil {
 			return target, output.Fail(output.CodeStyConfConfirmationRequired, "existing inventory preserved")
 		}
 	}

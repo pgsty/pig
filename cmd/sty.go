@@ -694,21 +694,28 @@ func styConfigureParams(region, mode string) map[string]interface{} {
 
 func runPigstyConfigureNative(cmd *cobra.Command, region, mode string) error {
 	opts := stycli.ConfigureOptions{
-		PigstyHome:     config.PigstyHome,
-		Mode:           mode,
-		PrimaryIP:      pigstyConfIP,
-		Domain:         pigstyConfDomain,
-		PGVersion:      pigstyConfVer,
-		Region:         region,
-		SSHPort:        pigstyConfPort,
-		OutputFile:     pigstyConfOutput,
-		Skip:           pigstyConfSkip,
-		UseProxy:       pigstyConfProxy,
-		NonInteractive: pigstyConfNonInteractive || utils.IsNonInteractive() || !utils.StdinIsTerminal(),
-		Force:          pigstyConfForce, ExplicitHome: cmd.Flags().Changed("home"), ConfirmOverwrite: highRiskTextConfirm,
-		Generate: pigstyConfGenerate,
+		PigstyHome:       config.PigstyHome,
+		Mode:             mode,
+		PrimaryIP:        pigstyConfIP,
+		Domain:           pigstyConfDomain,
+		PGVersion:        pigstyConfVer,
+		Region:           region,
+		SSHPort:          pigstyConfPort,
+		OutputFile:       pigstyConfOutput,
+		Skip:             pigstyConfSkip,
+		UseProxy:         pigstyConfProxy,
+		NonInteractive:   pigstyConfNonInteractive || utils.IsNonInteractive() || !utils.StdinIsTerminal(),
+		Force:            pigstyConfForce,
+		ExplicitHome:     cmd.Flags().Changed("home"),
+		ConfirmOverwrite: highRiskTextConfirm,
+		Generate:         pigstyConfGenerate,
 	}
-	return handleAuxResult(stycli.ConfigureNative(opts))
+	result := stycli.ConfigureNative(opts)
+	if result.Code == output.CodeStyConfConfirmationRequired && !opts.NonInteractive {
+		// The interactive prompt already reported cancellation.
+		return &utils.ExitCodeError{Code: result.ExitCode(), Silent: true}
+	}
+	return handleAuxResult(result)
 }
 
 func addStyConfigureFlags(cmd *cobra.Command) {

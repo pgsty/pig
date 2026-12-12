@@ -544,3 +544,29 @@ func captureAnsibleOutput(t *testing.T, run func() error) (stdout, stderr string
 	}
 	return string(stdoutBytes), string(stderrBytes), runErr
 }
+
+func TestRemovalConfirmationKeepsSelectionCompact(t *testing.T) {
+	home, inv := config.PigstyHome, config.PigstyConfig
+	t.Cleanup(func() { config.PigstyHome, config.PigstyConfig = home, inv })
+	config.PigstyHome, config.PigstyConfig = "/project", "/other/my inventory.yml"
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		uninstall bool
+		want      string
+	}{
+		{"pgsql-rm", []string{"pg-test", "192.0.2.1"}, true, "pig do pgsql-rm pg-test 192.0.2.1 --uninstall"},
+		{"redis-rm", []string{"192.0.2.1", "6379", "6380"}, false, "pig do redis-rm 192.0.2.1 6379 6380"},
+		{"node-rm", []string{"pg-test", "192.0.2.9"}, false, "pig do node-rm pg-test 192.0.2.9"},
+		{"pgmon-rm", []string{"pg-test"}, false, "pig do pgmon-rm pg-test"},
+	} {
+		r, err := PrepareRemoval(tc.name, tc.args, tc.uninstall)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warning, action := r.Confirmation()
+		if action != tc.want || !strings.Contains(warning, config.PigstyConfig) || !strings.Contains(warning, config.PigstyHome) || !strings.Contains(warning, r.Risk) {
+			t.Fatal(warning, action)
+		}
+	}
+}

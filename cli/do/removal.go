@@ -2,6 +2,7 @@ package do
 
 import (
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 // Ansible owns pattern expansion and effective variables, including safeguards.
 type Removal struct {
 	command, inventory, binary string
+	request                    string
 	calls                      [][]string
 	Risk                       string
 }
@@ -37,7 +39,7 @@ func PrepareRemoval(name string, args []string, uninstall bool) (*Removal, error
 	var err error
 	switch name {
 	case "pgsql-rm":
-		r.Risk = "Pigsty defaults remove PostgreSQL data and primary backups."
+		r.Risk = "Pigsty removes data by default. Removing a primary can also delete its backups."
 		r.calls, err = BuildPgsqlRmCommands(args, uninstall)
 	case "redis-rm":
 		r.Risk = "Pigsty defaults remove Redis data."
@@ -54,6 +56,10 @@ func PrepareRemoval(name string, args []string, uninstall bool) (*Removal, error
 	}
 	if err != nil {
 		return nil, err
+	}
+	r.request = r.command + " " + utils.ShellQuoteArgs(args)
+	if uninstall {
+		r.request += " --uninstall"
 	}
 	return r, nil
 }
@@ -72,21 +78,22 @@ func (r *Removal) Plan() *output.Plan {
 		p.Affects = append(p.Affects, output.Resource{Type: "inventory", Name: r.inventory})
 	}
 	for i, args := range r.calls {
-		p.Actions = append(p.Actions, output.Action{Step: i + 1, Description: r.invocation(args)})
+		p.Actions = append(p.Actions, output.Action{Step: i + 1, Description: utils.ShellQuoteArgs(ansibleCommand(r.binary, r.inventory, args))})
 	}
 	return p
 }
 
-func (r *Removal) invocation(args []string) string {
-	return utils.ShellQuoteArgs(ansibleCommand(r.binary, r.inventory, args))
-}
-
-func (r *Removal) Confirmation() string {
-	var calls []string
-	for _, call := range r.calls {
-		calls = append(calls, r.invocation(call))
+// Keep the operator's selection legible even for several Redis ports.
+// The plan lists the full Ansible invocations.
+func (r *Removal) Confirmation() (warning, action string) {
+	warning = r.Risk
+	if config.PigstyHome != "" && filepath.Dir(r.inventory) != config.PigstyHome {
+		warning += "\n  Project    " + config.PigstyHome
 	}
-	return strings.Join(calls, " then ")
+	if r.inventory != "" {
+		warning += "\n  Inventory  " + r.inventory
+	}
+	return warning, r.request
 }
 
 func (r *Removal) Execute() error {
