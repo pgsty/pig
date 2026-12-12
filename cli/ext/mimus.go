@@ -7,13 +7,16 @@ import (
 	"pig/internal/config"
 )
 
-const mimusKernelPackages = "mimus-19 mimus-19-contrib"
+const mimusMajor = 19
+const mimusKernelPackages = "mimus-$v mimus-$v-contrib"
 
-// Native packages install under /usr/mimus-19, alongside the kernel's contrib bundle.
-const mimusExtensionPackages = "mimus-19-pgtde mimus-19-mysql mimus-19-babelfish mimus-19-spock " +
-	"mimus-19-documentdb mimus-19-postgis mimus-19-anon mimus-19-vchord " +
-	"mimus-19-vector mimus-19-wal2json mimus-19-cron mimus-19-lolor " +
-	"mimus-19-snowflake mimus-19-pgaudit mimus-19-pg-stat-monitor mimus-19-set-user mimus-19-credcheck"
+const mimusExtensionPackages = "mimus-$v-pgtde mimus-$v-mysql mimus-$v-babelfish mimus-$v-spock " +
+	"mimus-$v-documentdb mimus-$v-postgis mimus-$v-anon mimus-$v-vchord " +
+	"mimus-$v-vector mimus-$v-wal2json mimus-$v-cron mimus-$v-lolor " +
+	"mimus-$v-snowflake mimus-$v-pgaudit mimus-$v-pg-stat-monitor mimus-$v-set-user mimus-$v-credcheck"
+
+// Only exact native package names may select the Mimus default major.
+var mimusRuntimePackages = ProcessPkgName(mimusKernelPackages+" "+mimusExtensionPackages, mimusMajor)
 
 func mimusAvailableOn(osCode string) bool {
 	_, archOK := config.NormalizeArch(config.OSArch)
@@ -26,5 +29,5 @@ func isMimusPackage(raw string) bool {
 }
 
 func isMimusRuntimePackage(name string) bool {
-	return strings.HasPrefix(name, "mimus-19") && slices.Contains(strings.Fields(mimusKernelPackages+" "+mimusExtensionPackages), name)
+	return strings.HasPrefix(name, "mimus-") && slices.Contains(mimusRuntimePackages, name)
 }

@@ -20,6 +20,14 @@ func TestResolvePGHomePolarDBAliases(t *testing.T) {
 	}
 }
 
+func TestResolvePGHomeMimusAliases(t *testing.T) {
+	for _, alias := range []string{"mimus", "mimus-19"} {
+		if got, err := resolvePGHome(alias); err != nil || got != "/usr/mimus-19" {
+			t.Fatalf("resolvePGHome(%q) = %q, %v", alias, got, err)
+		}
+	}
+}
+
 func TestValidatePGHomeRejectsTrailingSlashSystemPathAndShellMetachars(t *testing.T) {
 	for _, sysPath := range []string{"/", "/usr/", "/usr/local/"} {
 		resolved, err := resolvePGHome(sysPath)

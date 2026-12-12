@@ -163,7 +163,7 @@ func (e *Extension) PackageName(pgVer int) string {
 	}
 	if e.Pkg == "openhalo" {
 		if (config.OSType == config.DistroEL || config.OSType == config.DistroDEB) &&
-			privatePG19AvailableOn(config.OSCode) && (pgVer == 0 || pgVer == 19) {
+			privatePG19AvailableOn(config.OSCode) && (pgVer == 0 || pgVer == openHaloMajor) {
 			return OpenHaloPackage
 		}
 		return ""

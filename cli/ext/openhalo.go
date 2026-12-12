@@ -12,6 +12,7 @@ import (
 const OpenHaloPackage = "openhalodb-19"
 
 const openHaloMajor = 19
+const openHaloPackagePattern = "openhalodb-$v"
 
 var numberedOpenHalo = regexp.MustCompile("^openhalo(db)?-?[0-9]+$")
 

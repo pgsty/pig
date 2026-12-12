@@ -252,7 +252,7 @@ pig install pgrouting -v 18 --plan    # resolves to postgresql-18-pgrouting on D
 
 <details><summary>More Alias</summary>
 
-Take el for examples:
+These examples use EL package names. OpenHalo and Mimus expand `$v` to `19` even when another PostgreSQL major is active. Both require `19` if you specify `-v`.
 
 ```yaml
 "postgresql":          "postgresql$v postgresql$v-server postgresql$v-libs postgresql$v-contrib postgresql$v-plperl postgresql$v-plpython3 postgresql$v-pltcl"
@@ -268,8 +268,10 @@ Take el for examples:
 "polardb":             "polardb-$v"
 "orioledb":            "orioledb-$v"
 "orioledb-server":     "orioledb-$v"
-"openhalodb":          "openhalodb-19"
+"openhalo":            "openhalodb-$v"
+"openhalodb":          "openhalodb-$v"
 "openhalo-19":         "openhalodb-19"
+"mimus":               "mimus-$v mimus-$v-contrib"
 "percona-core":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18"
 "percona-main":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18,percona-postgis35_18,percona-postgis35_18-client,percona-postgis35_18-utils,percona-pgvector_18,percona-wal2json18,percona-pg_repack18,percona-pgaudit18,percona-pgaudit18_set_user,percona-pg_stat_monitor18,percona-pg_gather"
 "ferretdb":            "ferretdb2"

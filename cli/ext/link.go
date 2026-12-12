@@ -27,7 +27,8 @@ var (
 	systemPaths    = map[string]bool{"/": true, "/usr": true, "/usr/local": true}
 	pgHomeAliases  = map[string]string{
 		"polar": "/usr/polar-17", "polardb": "/usr/polar-17", "polardb-17": "/usr/polar-17",
-		"mimus": "/usr/mimus-19", "mimus-19": "/usr/mimus-19",
+		"mimus":    strings.ReplaceAll("/usr/mimus-$v", "$v", strconv.Itoa(mimusMajor)),
+		"mimus-19": "/usr/mimus-19",
 	}
 	pgVersionPattern = regexp.MustCompile(`^pg(\d+)$`)
 )

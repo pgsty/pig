@@ -169,7 +169,7 @@ func packageMajor(major int, names []string) int {
 		return major
 	}
 	if slices.ContainsFunc(names, isMimusPackage) {
-		return 19
+		return mimusMajor
 	}
 	if slices.ContainsFunc(names, isPGTDEPackage) {
 		return pgver.DefaultPGTDEMajor(config.OSCode)
@@ -183,8 +183,8 @@ func privatePG19AvailableOn(osCode string) bool {
 
 func validateKernelPackage(name string, major, explicitPG int) error {
 	if isMimusPackage(name) {
-		if explicitPG != 0 && explicitPG != 19 {
-			return fmt.Errorf("%s requires PostgreSQL 19, got %d", name, explicitPG)
+		if explicitPG != 0 && explicitPG != mimusMajor {
+			return fmt.Errorf("%s requires PostgreSQL %d, got %d", name, mimusMajor, explicitPG)
 		}
 		if !mimusAvailableOn(config.OSCode) || (config.OSType != config.DistroEL && config.OSType != config.DistroDEB) {
 			return fmt.Errorf("%w on %s/%s", unavailableInstallPackages{name}, config.OSCode, config.OSArch)

@@ -284,8 +284,8 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 			osType: config.DistroEL,
 			osCode: "el9",
 			want: map[string]string{
-				"openhalo":    "openhalodb-19",
-				"openhalodb":  "openhalodb-19",
+				"openhalo":    "openhalodb-$v",
+				"openhalodb":  "openhalodb-$v",
 				"openhalo-19": "openhalodb-19",
 				"openhalo19":  "openhalodb-19",
 				"ivorysql":    "ivorysql-$v",
@@ -300,8 +300,8 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 			osType: config.DistroDEB,
 			osCode: "u24",
 			want: map[string]string{
-				"openhalo":    "openhalodb-19",
-				"openhalodb":  "openhalodb-19",
+				"openhalo":    "openhalodb-$v",
+				"openhalodb":  "openhalodb-$v",
 				"openhalo-19": "openhalodb-19",
 				"openhalo19":  "openhalodb-19",
 				"ivorysql":    "ivorysql-$v",
@@ -360,9 +360,17 @@ func TestMimusNativePackages(t *testing.T) {
 				!slices.Equal(imports, want) || len(failed) != 0 || empty != "" {
 				t.Fatalf("install=%v add=%v import=%v/%v/%q", install.Packages, add.Packages, imports, failed, empty)
 			}
+			aliases := platformAliases(tc.osType)
 			for alias, packages := range map[string][]string{"mimus": want[:2], "mimus-extra": want[2:]} {
+				pattern := strings.ReplaceAll(strings.Join(packages, " "), "mimus-19", "mimus-$v")
+				if aliases[alias] != pattern {
+					t.Errorf("%s template = %q, want %q", alias, aliases[alias], pattern)
+				}
 				if got := ResolveExtensionPackages(19, []string{alias}, false); !slices.Equal(got.Packages, packages) {
 					t.Errorf("%s resolved to %v, want %v", alias, got.Packages, packages)
+				}
+				if got := ResolveExtensionPackages(18, []string{alias}, false); !slices.Equal(got.Packages, packages) {
+					t.Errorf("%s with active PG18 resolved to %v, want %v", alias, got.Packages, packages)
 				}
 			}
 			if got := ResolveExtensionPackages(19, want, true); !slices.Equal(got.Packages, want) {
@@ -383,6 +391,34 @@ func TestMimusNativePackages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenHaloAndMimusMixedPackageMajors(t *testing.T) {
+	removalSafetyPlatforms(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			alias             string
+			active, wantMajor int
+			kernel            string
+		}{
+			{"openhalo", 0, 18, "openhalodb-19"},
+			{"openhalodb", 18, 18, "openhalodb-19"},
+			{"aux_mysql", 18, 18, "openhalodb-19"},
+			{"mimus", 0, 19, "mimus-19 mimus-19-contrib"},
+			{"mimus", 18, 18, "mimus-19 mimus-19-contrib"},
+			{"mimus-19-vector", 0, 19, "mimus-19-vector"},
+		} {
+			names := []string{tc.alias, "vector"}
+			want := append(strings.Fields(tc.kernel), Catalog.ExtNameMap["vector"].PackageName(tc.wantMajor))
+			install := ResolveInstallPackages(tc.active, names, false)
+			add := ResolveExtensionPackages(tc.active, names, true)
+			imports, failed, bad := resolveImportPackages(newPackageAliases(Catalog), packageMajor(tc.active, names), names)
+			if !slices.Equal(install.Packages, want) || !slices.Equal(add.Packages, want) ||
+				!slices.Equal(imports, want) || len(failed) != 0 || bad != "" {
+				t.Errorf("%s with active PG%d: install=%v add=%v import=%v/%v/%q, want %v",
+					tc.alias, tc.active, install.Packages, add.Packages, imports, failed, bad, want)
+			}
+		}
+	})
 }
 
 func TestUnknownMimusOperandPreservesPlanMajor(t *testing.T) {
@@ -693,7 +729,7 @@ func TestPlatformAliasesPreservesCompatibilityForkAliases(t *testing.T) {
 			for key, want := range map[string]string{
 				"agens":       "agensgraph-$v",
 				"polar":       "polardb-$v",
-				"openhalo":    "openhalodb-19",
+				"openhalo":    "openhalodb-$v",
 				"ivorysqldb":  "ivorysql-$v",
 				"babelfishpg": "babelfish-$v",
 			} {

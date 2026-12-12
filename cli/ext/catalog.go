@@ -388,9 +388,10 @@ func platformAliases(distroCode string) map[string]string {
 		}
 	}
 	if privatePG19AvailableOn(osCode) {
-		for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19"} {
-			aliases[alias] = OpenHaloPackage
-		}
+		aliases["openhalo"] = openHaloPackagePattern
+		aliases["openhalodb"] = openHaloPackagePattern
+		aliases["openhalo-19"] = OpenHaloPackage
+		aliases["openhalo19"] = OpenHaloPackage
 	}
 	if mimusAvailableOn(osCode) {
 		aliases["mimus"] = mimusKernelPackages

@@ -94,7 +94,7 @@ func TestEmbeddedOpenHaloCatalog(t *testing.T) {
 			t.Fatalf("unexpected OpenHalo majors %v", majors)
 		}
 	}
-	if extension.RpmPkg != OpenHaloPackage || extension.DebPkg != OpenHaloPackage || extension.Source != "openhalodb-19.0.0.tar.gz" {
+	if extension.RpmPkg != "openhalodb-$v" || extension.DebPkg != "openhalodb-$v" || extension.Source != "openhalodb-19.0.0.tar.gz" {
 		t.Fatalf("unexpected OpenHalo packages or source: %q, %q, %q", extension.RpmPkg, extension.DebPkg, extension.Source)
 	}
 	ops := extension.ToInfoData().Operations
@@ -126,14 +126,14 @@ func TestCachedOpenHaloCatalogSelectsTheCurrentKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := catalog.ExtNameMap["aux_mysql"]
-	if row != catalog.ExtPkgMap["openhalo"] || row.Version != "2.0" || row.RpmPkg != OpenHaloPackage || row.GetPkgMatrix() == nil {
+	if row != catalog.ExtPkgMap["openhalo"] || row.Version != "2.0" || row.RpmPkg != "openhalodb-$v" || row.GetPkgMatrix() == nil {
 		t.Fatalf("stale OpenHalo metadata was retained: %+v", row)
 	}
 
-	// A refreshed PG19 catalog can supply a newer extension version.
+	// Older PG19 catalogs can supply a newer extension version with a literal package name.
 	record[9], record[21], record[27], record[32] = "2.1", "{19}", OpenHaloPackage, OpenHaloPackage
 	row, err := parseCatalogExtension(record)
-	if err != nil || row.Version != "2.1" {
+	if err != nil || row.Version != "2.1" || row.RpmPkg != OpenHaloPackage || row.DebPkg != OpenHaloPackage {
 		t.Fatalf("current OpenHalo metadata = %+v, err = %v", row, err)
 	}
 }

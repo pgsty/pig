@@ -237,6 +237,7 @@ func TestRemovalSafetyExplicitAliases(t *testing.T) {
 			{"pgsql-server pgsql-client pg18-client postgresql pgedge ivorysql ivorysqldb orioledb-server", 18},
 			{"babelfish babelfishpg", 17},
 			{"openhalo openhalodb openhalo-19 openhalo19", 18},
+			{"mimus mimus-extra", 18},
 			{"agensgraph agens", 18},
 			{"polardb polar", 15},
 			{"pgtde", 18},
@@ -313,6 +314,12 @@ func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 		}
 		t.Run("openhalo_alias_with_bundled_extension", func(t *testing.T) {
 			removalSafetyBlocked(t, 19, []string{"openhalo-19", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
+		})
+		t.Run("mimus_group_does_not_authorize_native_packages", func(t *testing.T) {
+			for _, pkg := range []string{"mimus-19", "mimus-19-contrib"} {
+				removalSafetyBlocked(t, 18, []string{"mimus", pkg}, true, pkg, "mimus -v 19")
+				removalSafetyBlocked(t, 18, []string{pkg, "mimus"}, true, pkg, "mimus -v 19")
+			}
 		})
 		t.Run("pgtde_group_does_not_authorize_extension", func(t *testing.T) {
 			for _, names := range [][]string{{"pgtde", "pg_tde"}, {"pg_tde", "pgtde"}} {

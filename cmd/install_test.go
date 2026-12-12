@@ -141,6 +141,8 @@ func TestInstallRejectsOptionLikeOperands(t *testing.T) {
 }
 
 func TestInstallExecutionOpenHaloAndProbeErrorsExitCode2(t *testing.T) {
+	// A failed preflight must never reach a real package manager, even on regression.
+	t.Setenv("PATH", t.TempDir())
 	oldPlan, oldRaw, oldVersion, oldPath := installPlan, installNoTranslation, installPgVer, installPgConfig
 	oldOS, oldCode, oldFormat, oldDir, oldCatalog := config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog
 	t.Cleanup(func() {
@@ -156,6 +158,8 @@ func TestInstallExecutionOpenHaloAndProbeErrorsExitCode2(t *testing.T) {
 		args                 []string
 	}{
 		{"openhalo_wrong_pg", "", "requires PostgreSQL 19", 18, []string{"openhalo"}},
+		{"mimus_wrong_pg", "", "requires PostgreSQL 19", 18, []string{"mimus"}},
+		{"mimus_extra_wrong_pg", "", "requires PostgreSQL 19", 18, []string{"mimus-extra"}},
 		{"both_version_and_path", "/tmp/pg_config", "specify only one", 18, []string{"vector"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
