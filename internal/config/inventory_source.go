@@ -598,3 +598,15 @@ func inspectManagedInventoryScript(base *InventorySourceDescriptor, path string,
 		base.Findings = append(base.Findings, "SOURCE_MANAGED_PASSWORD_LITERAL")
 	}
 }
+
+// CheckProjectPaths rejects unsafe local path labels before they become plan
+// fields or suggested commands. filepath.Clean can collapse :// into :/.
+func CheckProjectPaths(paths ...string) error {
+	for _, path := range paths {
+		if !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 ||
+			strings.Contains(path, ":/") || strings.Contains(strings.ToLower(path), "password=") {
+			return errors.New("use local project and inventory paths without connection strings or control characters")
+		}
+	}
+	return nil
+}

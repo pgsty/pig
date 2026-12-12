@@ -155,7 +155,7 @@ func TestScalarExtraVarsAndClusterNamesRejectInjection(t *testing.T) {
 			}
 		})
 	}
-	if err := RemovePgmon("", []string{"../../etc/passwd"}); err == nil {
+	if _, err := buildPgmonRmCommands([]string{"../../etc/passwd"}); err == nil {
 		t.Fatal("RemovePgmon accepted an unsafe cluster path")
 	}
 	for name, build := range map[string]PlaybookBuilder{
@@ -287,14 +287,19 @@ func TestSingleSelectorBuildersRejectExtraArgs(t *testing.T) {
 			}
 		})
 	}
-	if err := RemovePgmon("", []string{"pg-meta", "ignored"}); err == nil {
+	if _, err := buildPgmonRmCommands([]string{"pg-meta", "ignored"}); err == nil {
 		t.Fatal("RemovePgmon should reject an ignored positional argument")
 	}
 }
 
 func TestRemovePgmonUsesPigstyTargetPath(t *testing.T) {
 	home, inventory, _, capture := setupAnsibleRunnerTest(t, "ansible")
-	if err := RemovePgmon(inventory, []string{"pg-test"}); err != nil {
+	removal, err := PrepareRemoval("pgmon-rm", []string{"pg-test"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removal.inventory = inventory
+	if err := removal.Execute(); err != nil {
 		t.Fatalf("RemovePgmon() error = %v", err)
 	}
 
