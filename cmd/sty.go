@@ -48,6 +48,11 @@ var (
 	pigstyGrafanaYes          bool
 	pigstyGrafanaDryRun       bool
 
+	pigstyDeployProgress string
+	pigstyDeployQuiet    int
+	pigstyDeployVerbose  int
+	pigstyDeployNoLog    bool
+
 	pigstyDownloadDir string
 	pigstyVersion     string
 	pigstyGetMirror   bool
@@ -618,19 +623,56 @@ it will use install.yml instead.
 Invocation is explicit consent: deploy starts immediately without a Pig prompt
 or --yes gate. This operation changes the target system; use Ctrl+C to interrupt
 execution if the command was invoked by mistake.
+
+Auto shows a task plan and recent events on a terminal, plain output in pipelines.
+Use -q for milestones, -qq for the recap, or -qqq for errors only.
+Use -v for host events, -vv for native output in the live window, or -vvv
+for the full native stream. Use --progress=raw for interactive plays.
+
+Native output and the private log in ~/.pig/logs/deploy/ may contain secrets.
+Use --no-log to disable recording. JSON and YAML return one result without
+a transcript. The recap describes this run only.
 `,
-	Example: `  pig sty deploy       # run deploy.yml (or install.yml if deploy.yml not found)`,
+	Example: `  pig sty deploy
+  pig sty deploy -v
+  pig sty deploy -qq
+  pig sty deploy --progress=plain
+  pig sty deploy --progress=raw`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1", args, nil, func() error {
-			return pigstyDeployExec(stycli.DeployOptions{
-				PigstyHome:   config.PigstyHome,
-				PigstyConfig: config.PigstyConfig,
-			})
-		})
+		if !stycli.ValidDeployProgress(pigstyDeployProgress) {
+			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid progress mode",
+				"--progress must be auto, tui, plain, or raw", nil, nil)
+		}
+		if pigstyDeployVerbose < 0 || pigstyDeployVerbose > 3 || pigstyDeployQuiet < 0 || pigstyDeployQuiet > 3 ||
+			pigstyDeployQuiet > 0 && (pigstyDeployVerbose > 0 || pigstyDeployProgress == "raw") {
+			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid verbosity",
+				"use -q or -v up to three times, without mixing them or combining -q with raw", nil, nil)
+		}
+		opts := stycli.DeployOptions{
+			PigstyHome:   config.PigstyHome,
+			PigstyConfig: config.PigstyConfig,
+			Progress:     pigstyDeployProgress,
+			Structured:   config.IsStructuredOutput(),
+			Verbosity:    pigstyDeployVerbose - pigstyDeployQuiet,
+			NoLog:        pigstyDeployNoLog,
+		}
+		if opts.Verbosity == 3 {
+			opts.Progress = "raw"
+		}
+		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
+			args, nil, nil, legacyStructuredPolicy{RedactCapturedOutput: true}, func() error { return pigstyDeployExec(opts) })
+		if !opts.Structured && opts.Progress != "raw" && output.StatusCodeOf(err, 0) == output.CodeStyDeployFailed {
+			return silentRuntimeError(cmd, err) // the board already printed the run outcome
+		}
+		return err
 	},
 }
 
 func init() {
+	pigstyDeployCmd.Flags().StringVar(&pigstyDeployProgress, "progress", "auto", "progress display: auto, tui, plain, raw")
+	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployQuiet, "quiet", "q", "reduce output: milestones, recap, errors only")
+	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployVerbose, "verbose", "v", "increase detail: host events, native tail, full Ansible output")
+	pigstyDeployCmd.Flags().BoolVar(&pigstyDeployNoLog, "no-log", false, "do not save the private Ansible transcript")
 	pigstyInitCmd.Flags().StringVarP(&pigstyInitPath, "path", "p", "~/pigsty", "target directory")
 	pigstyInitCmd.Flags().BoolVarP(&pigstyInitForce, "force", "f", false, "overwrite existing pigsty (false by default)")
 	pigstyInitCmd.Flags().BoolVarP(&pigstyInitMirror, "mirror", "m", false, "prefer mirror (pigsty.cc) as primary source")

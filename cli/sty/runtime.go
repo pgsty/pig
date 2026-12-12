@@ -9,7 +9,6 @@ import (
 	"pig/cli/license"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/utils"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -180,6 +179,10 @@ func ListVersionsWithOptions(opts ListOptions) error {
 type DeployOptions struct {
 	PigstyHome   string
 	PigstyConfig string
+	Progress     string
+	Structured   bool
+	Verbosity    int
+	NoLog        bool
 }
 
 func Deploy(opts DeployOptions) error {
@@ -206,11 +209,10 @@ func Deploy(opts DeployOptions) error {
 		return commandFailed(output.CodeStyDeployResourceMissing, err)
 	}
 
-	logrus.Infof("run playbook %s", playbookName)
-	logrus.Warnf("IT'S DANGEROUS TO RUN THIS ON INSTALLED SYSTEM!!! Use Ctrl+C to abort")
-	cmdArgs := []string{"ansible-playbook", "-i", opts.PigstyConfig}
-	cmdArgs = append(cmdArgs, playbookName)
-	return commandFailed(output.CodeStyDeployFailed, utils.CommandInDir(cmdArgs, opts.PigstyHome))
+	if opts.Verbosity > -2 {
+		logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
+	}
+	return commandFailed(output.CodeStyDeployFailed, runDeployment(opts, playbookName))
 }
 
 func resolveDeployPlaybook(home string) (string, error) {
@@ -222,7 +224,7 @@ func resolveDeployPlaybook(home string) (string, error) {
 		return "deploy.yml", nil
 	}
 	if _, err := os.Stat(installPath); err == nil {
-		logrus.Warnf("deploy.yml not found, falling back to install.yml for backward compatibility")
+		logrus.Debugf("deploy.yml not found, falling back to install.yml for backward compatibility")
 		return "install.yml", nil
 	}
 

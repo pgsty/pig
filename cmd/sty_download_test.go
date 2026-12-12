@@ -25,7 +25,6 @@ import (
 	"pig/internal/output"
 	"pig/internal/utils"
 
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -75,7 +74,7 @@ func TestStyDownloadLegacyWrapperStreams(t *testing.T) {
 					pigstyGetExec = func(opts stycli.DownloadOptions) error { chatter(); return stycli.Download(opts) }
 				}
 
-				stdout, stderr, runErr := captureStyDownloadStreams(t, func() error {
+				stdout, stderr, runErr := captureCommandStreams(t, func() error {
 					return command.RunE(command, []string{"v4.6.0"})
 				})
 				if (runErr != nil) != scenario.corrupt || downloads.Load() != 1 {
@@ -144,7 +143,7 @@ func TestStyDownloadLegacyWrapperStreams(t *testing.T) {
 				}
 				if scenario.format == config.OUTPUT_JSON {
 					config.OutputFormat = config.OUTPUT_TEXT
-					stdout, stderr, err := captureStyDownloadStreams(t, func() error {
+					stdout, stderr, err := captureCommandStreams(t, func() error {
 						release := get.VersionInfo{Version: "v4.6.0", DownloadURL: config.RepoPigstyIO + "/src/pigsty-v4.6.0.tgz"}
 						return release.DownloadTo(t.TempDir())
 					})
@@ -225,34 +224,4 @@ func styDownloadArchive(t *testing.T, payload []byte) []byte {
 		t.Fatal(err)
 	}
 	return archive.Bytes()
-}
-
-func captureStyDownloadStreams(t *testing.T, run func() error) (string, string, error) {
-	t.Helper()
-	var streams [2]*os.File
-	for i, name := range []string{"stdout", "stderr"} {
-		file, err := os.CreateTemp(t.TempDir(), name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer file.Close()
-		streams[i] = file
-	}
-	originalOut, originalErr, originalLog := os.Stdout, os.Stderr, logrus.StandardLogger().Out
-	defer func() {
-		os.Stdout, os.Stderr = originalOut, originalErr
-		logrus.SetOutput(originalLog)
-	}()
-	os.Stdout, os.Stderr = streams[0], streams[1]
-	logrus.SetOutput(os.Stderr)
-	runErr := run()
-	var captured [2]string
-	for i, stream := range streams {
-		raw, err := os.ReadFile(stream.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		captured[i] = string(raw)
-	}
-	return captured[0], captured[1], runErr
 }

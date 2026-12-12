@@ -206,6 +206,7 @@ func initLogger(level string, path string) error {
 		logrus.SetFormatter(&logrus.TextFormatter{
 			TimestampFormat: "15:04:05",
 			FullTimestamp:   true,
+			DisableColors:   os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb",
 		})
 
 		logrus.Debugf("stderr logger initialized at level %s", lvl.String())
