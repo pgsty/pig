@@ -120,6 +120,9 @@ func TestInventorySummaryCLI(t *testing.T) {
       vars: {pg_cluster: pg-main, pg_admin_password: PRIVATE_SENTINEL}
       hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}, 10.10.10.21: {pg_seq: 2, pg_role: replica}}
 `, 0600)
+	for _, empty := range []string{"--inventory=", "--home="} {
+		projectCLI(t, dir, 2, "-o", "json", "inv", "summary", empty)
+	}
 	out := projectCLI(t, dir, 0, "-o", "json", "inv", "summary", "-H", "cluster")
 	var r struct {
 		Data struct {
@@ -149,7 +152,7 @@ func TestTemplateAndDeploymentCLI(t *testing.T) {
   children:
     infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
     app: {hosts: {192.0.2.2: {}}}
-  vars: {note: PRIVATE_SENTINEL}
+  vars: {pg_version: 17, note: PRIVATE_SENTINEL}
 `
 	projectFile(t, dir, "project/pigsty.yml", inv, 0600)
 	projectFile(t, dir, "project/conf/ha/trio.yml", strings.NewReplacer("192.0.2.1", "10.10.10.10", "192.0.2.2", "10.10.10.11").Replace(inv), 0600)
@@ -248,6 +251,10 @@ func TestProjectSelectionAndOverwriteCLI(t *testing.T) {
 	projectCLI(t, dir, 2, "-o", "json", "sty", "init", "-H", "custom home", "-p", "other")
 	for _, flag := range []string{"-O=", "--output-file="} {
 		projectCLI(t, dir, 2, "-o", "json", "sty", "conf", "-H", "custom home", "-r", "default", flag)
+	}
+	t.Setenv("SUDO_UID", "1000")
+	if bootstrapProjectHome("/root/pigsty", false) != "" || bootstrapProjectHome(dir, true) != dir {
+		t.Fatal("bootstrap changed projects under sudo")
 	}
 	for _, args := range [][]string{{"sty", "boot", "--"}, {"-H", "relative", "sty", "boot"}, {"sty", "boot", "--home=~/pg"}} {
 		next := bootstrapHomeArgs(args, dir)

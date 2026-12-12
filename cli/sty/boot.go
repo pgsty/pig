@@ -231,7 +231,7 @@ func bootNextActions(data *BootData, selected string) []output.NextAction {
 	case data.PigstyInit == pigstyInitFailed || data.PigstyInit == pigstyInitUnavailable:
 		return []output.NextAction{{Command: "pig sty init" + suffix, Reason: "install the project before configuring it", Required: true}}
 	case data.PigstyInit == pigstyInitExisting && data.PigstyHome != "" && regularFileExists(filepath.Join(data.PigstyHome, "pigsty.yml")):
-		return []output.NextAction{{Command: "pig inv summary" + suffix, Reason: "review the existing inventory"}}
+		return []output.NextAction{{Command: "pig inv summary" + suffix, Reason: "review the inventory. For a stock sample, use pig sty conf -g" + suffix}}
 	default:
 		return []output.NextAction{{Command: "pig sty conf -g" + suffix, Reason: "generate config with random passwords"}}
 	}

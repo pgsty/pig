@@ -18,6 +18,7 @@ func TestConfigureProtectsExistingRevision(t *testing.T) {
 	probes := 0
 	regionDetectFn = func() string { probes++; return "default" }
 	template := filepath.Join(home, "conf/slim.yml")
+	setupFile(t, filepath.Join(home, "slim.yml"), "---\n")
 	setupFile(t, template, setupTemplate+"    # 10.10.10.11: {}\n")
 	for _, name := range []string{"pigsty.yml", "my candidate.yml"} {
 		path := filepath.Join(home, name)
@@ -29,7 +30,7 @@ func TestConfigureProtectsExistingRevision(t *testing.T) {
 		}
 		opts.Force = true
 		r := ConfigureNative(opts)
-		if !r.Success || !strings.Contains(r.Text(), "1 of 2 IPs") || !strings.Contains(r.Text(), "--playbook slim.yml -H ") || probes != before+1 {
+		if !r.Success || !strings.Contains(r.Text(), "1 of 2 IPs") || !strings.Contains(r.Text(), "--playbook slim.yml -H ") || !strings.Contains(r.Text(), " --plan") || probes != before+1 {
 			t.Fatal(r.Text())
 		}
 		if name != "pigsty.yml" && (!strings.Contains(r.Text(), "pig inv diff '") || !strings.Contains(r.Text(), "-i '")) {
@@ -96,5 +97,24 @@ func TestBootHonorsSelectedHome(t *testing.T) {
 	}
 	if got := InitNextActions(home)[0].Command; got != "pig sty boot -H '"+home+"'" {
 		t.Fatal(got)
+	}
+}
+
+func TestCandidateActionsKeepBothPaths(t *testing.T) {
+	dir := t.TempDir()
+	active := filepath.Join(dir, "active file.yml")
+	candidate := filepath.Join(dir, "candidate.yml")
+	setupFile(t, active, setupTemplate)
+	d := ConfigureData{home: dir, defaultOutputPath: filepath.Join(dir, "pigsty.yml"), activeInventoryPath: active, OutputPath: candidate, Draft: true}
+	actions := d.nextActions()
+	if len(actions) != 2 || !actions[0].Required || actions[0].Command != "pig inv edit -H "+dir+" -i "+candidate ||
+		actions[1].Command != "pig inv diff "+candidate+" -H "+dir+" -i '"+active+"'" {
+		t.Fatal(actions)
+	}
+	if err := os.Chmod(active, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if actions := d.nextActions(); len(actions) != 1 || strings.Contains(actions[0].Command, "diff") {
+		t.Fatal(actions)
 	}
 }

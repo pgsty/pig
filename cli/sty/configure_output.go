@@ -14,7 +14,7 @@ import (
 )
 
 func validateConfigureFlags(opts ConfigureOptions) *output.Result {
-	if err := config.CheckProjectPaths(opts.PigstyHome, opts.OutputFile, opts.Mode, opts.Domain, opts.PGVersion, opts.Region); err != nil {
+	if err := config.CheckProjectPaths(opts.PigstyHome, config.PigstyConfig, opts.OutputFile, opts.Mode, opts.Domain, opts.PGVersion, opts.Region); err != nil {
 		return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
 	}
 	if strings.TrimSpace(opts.PigstyHome) == "" {

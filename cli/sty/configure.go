@@ -140,7 +140,12 @@ func (d *ConfigureData) reviewScope(template, candidate *inventory.Document, opt
 		bound = 0
 	}
 	if len(t.Hosts) > 0 && bound < provided && opts.PrimaryIP != "" && !strings.HasPrefix(d.Mode, "build/") {
+		d.previewDeployment = true
 		d.Warnings = append(d.Warnings, fmt.Sprintf("%d of %d IPs bind declared hosts. References and comments do not add hosts.", bound, provided))
+	}
+	if play := templatePlaybook(d.Mode); play != "deploy.yml" && !regularFileExists(filepath.Join(d.home, play)) {
+		d.previewDeployment = true
+		d.Warnings = append(d.Warnings, "Missing "+play+". Check the project before deployment.")
 	}
 	if t.Draft() {
 		d.Warnings = append(d.Warnings, "Review "+t.ReviewReason()+" before deployment.")

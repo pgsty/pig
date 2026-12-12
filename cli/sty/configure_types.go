@@ -99,6 +99,7 @@ type ConfigureData struct {
 	FollowUp            []string                 `json:"follow_up,omitempty" yaml:"follow_up,omitempty"`
 	home                string
 	explicitHome        bool
+	previewDeployment   bool
 	preludePrinted      bool
 	defaultOutputPath   string
 	activeInventoryPath string
@@ -257,13 +258,28 @@ func (d *ConfigureData) nextActions() []output.NextAction {
 		suffix += " -i " + utils.ShellQuoteArg(d.OutputPath)
 	}
 	var actions []output.NextAction
-	if custom && d.activeInventoryPath != "" && filepath.Clean(d.OutputPath) != filepath.Clean(d.activeInventoryPath) && regularFileExists(d.activeInventoryPath) {
-		actions = append(actions, output.NextAction{Command: "pig inv diff " + utils.ShellQuoteArg(d.OutputPath) + home, Reason: "compare the candidate with the active inventory"})
-	} else {
+	active := d.activeInventoryPath
+	compare := custom && active != "" && filepath.Clean(d.OutputPath) != filepath.Clean(active)
+	if compare {
+		info, err := os.Stat(active)
+		compare = err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 == 0
+	}
+	if !compare || d.Draft {
 		actions = append(actions, output.NextAction{Command: "pig inv edit" + suffix, Reason: "review the generated inventory", Required: d.Draft})
 	}
+	if compare {
+		base := home
+		if filepath.Clean(active) != filepath.Clean(d.defaultOutputPath) {
+			base += " -i " + utils.ShellQuoteArg(active)
+		}
+		actions = append(actions, output.NextAction{Command: "pig inv diff " + utils.ShellQuoteArg(d.OutputPath) + base, Reason: "compare the candidate with the active inventory"})
+	}
 	if !d.Draft {
-		actions = append(actions, output.NextAction{Command: deploySuggestion(d.Mode) + suffix, Reason: "deploy this inventory"})
+		command, reason := deploySuggestion(d.Mode)+suffix, "deploy this inventory"
+		if d.previewDeployment {
+			command, reason = command+" --plan", "review the deployment scope"
+		}
+		actions = append(actions, output.NextAction{Command: command, Reason: reason})
 	}
 	return actions
 }

@@ -85,16 +85,17 @@ and controller-side Grafana dashboards.
   pig sty grafana [info|list|boot|init|load|dump|clean|lang|style]
 `,
 	Example: `  Get Started: https://pigsty.io/docs/setup/install/
-  pig sty setup --plan         # preview a standard installation
-  pig sty setup                # prepare and verify
-  pig inv edit                 # optional
-  pig sty deploy               # deploy
+  pig sty template             # compare templates (optional)
+  pig sty setup                # prepare the project and controller
+  pig inv summary              # review the declared hosts and roles
+  pig sty deploy --plan        # preview the playbook and targets
+  pig sty deploy               # start deployment
+  pig sty verify               # check declared services
 
-  Or run each step separately:
-  pig sty init                 # extract and init ~/pigsty
-  pig sty boot                 # install ansible & other deps
-  pig sty conf                 # generate pigsty.yml config file
-  pig sty deploy               # run the deploy.yml playbook`,
+  For custom projects, run init, boot and conf separately in place of setup:
+  pig sty init -H /srv/pigsty
+  pig sty boot -H /srv/pigsty
+  pig sty conf -H /srv/pigsty -g`,
 }
 
 func styConfigureVersionSummary() string {
@@ -175,11 +176,12 @@ func newPigstySetupCommand() *cobra.Command {
 		Short: "Prepare and verify a Pigsty controller without deploying",
 		Long: `Install or reuse one Pigsty project, bootstrap the controller and prepare
 <Home>/pigsty.yml. The default template is meta. Supply up to ten IPv4
-addresses after the template, separated by spaces or commas.
+addresses after the template, separated by spaces or commas. Check the
+template's IP slots with pig sty template NAME. Extra addresses are rejected.
 
 Setup rejects -i/--inventory and preserves existing inventories even with
---force. Edit with pig inv edit if needed, then run pig sty deploy.
-Complete draft inventories before deploying. Use sty init, boot and
+--force. Review the hosts with pig inv summary. Complete drafts with pig inv
+edit before deploying. Use sty init, boot and
 conf separately for custom sources, offline packages or output files.`,
 		Example: `  pig sty setup --plan
   pig sty setup
@@ -376,6 +378,15 @@ func bootstrapHomeArgs(args []string, home string) []string {
 	return append(out, "--home="+home)
 }
 
+// A non-root caller with a project always forwards its absolute -H. If the
+// caller had no project, do not adopt a different one from root's config.
+func bootstrapProjectHome(home string, explicit bool) string {
+	if uid := strings.TrimSpace(os.Getenv("SUDO_UID")); !explicit && uid != "" && uid != "0" {
+		return ""
+	}
+	return home
+}
+
 var pigstyBootCmd = &cobra.Command{
 	Use:         "boot",
 	Short:       "Bootstrap Pigsty",
@@ -438,7 +449,7 @@ command.`,
 		}
 		result := pigstyBootNativeExec(cmd.Context(), stycli.NativeBootstrapOptions{
 			Region:      bootRegion,
-			ProjectHome: config.PigstyHome,
+			ProjectHome: bootstrapProjectHome(config.PigstyHome, cmd.Flags().Changed("home")),
 			PackagePath: pigstyBootPackage,
 			Keep:        pigstyBootKeep,
 		})
@@ -451,7 +462,7 @@ var pigstyConfCmd = &cobra.Command{
 	Short:       "Configure Pigsty",
 	Annotations: ancsAnn("pig sty conf", "action", "volatile", "unsafe", false, "medium", "recommended", "current", 10000),
 	Aliases:     []string{"c", "configure"},
-	Args:        cobra.MatchAll(cobra.MaximumNArgs(1), rejectEmptySelectors(output.MODULE_STY, "home", "ip", "pg", "version", "output-file", "conf", "port")),
+	Args:        cobra.MatchAll(cobra.MaximumNArgs(1), rejectEmptySelectors(output.MODULE_STY, "home", "inventory", "ip", "pg", "version", "output-file", "conf", "port")),
 	Long:        styConfigureLong,
 	Example:     styConfigureExample,
 	RunE: func(cmd *cobra.Command, args []string) error {

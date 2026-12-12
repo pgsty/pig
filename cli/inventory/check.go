@@ -204,7 +204,7 @@ func checkWithRuntime(opts CheckOptions, runtime checkRuntime) *output.Result {
 		data.Targets = topology.Hosts
 		draft = topology.ReviewReason()
 		if draft != "" {
-			data.Findings = append(data.Findings, newCheckFinding("CHECK_DRAFT", inventory.SeverityWarning, checkStageValidate, "all", "", "Review "+draft+" before deployment", 0))
+			data.Findings = append(data.Findings, newCheckFinding("CHECK_DRAFT", inventory.SeverityWarning, checkStageValidate, "all", "", "Review "+draft+" before deployment", output.CodeInventoryDraft))
 		}
 	}
 
