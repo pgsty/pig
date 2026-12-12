@@ -250,7 +250,7 @@ var pbExpireCmd = &cobra.Command{
 	Aliases:     []string{"e"},
 	Short:       "Cleanup expired backups",
 	Annotations: ancsAnn("pig pgbackrest expire", "action", "volatile", "restricted", true, "medium", "recommended", "dbsu", 30000),
-	Args:        cobra.NoArgs,
+	Args:        cobra.MatchAll(cobra.NoArgs, rejectEmptySelectors(output.MODULE_PB, "set")),
 	Long: `Clean up expired backups and WAL archives according to retention policy.
 
 The retention policy is configured in pgbackrest.conf:

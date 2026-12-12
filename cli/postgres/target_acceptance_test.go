@@ -20,7 +20,7 @@ func TestExplicitDataDirReachesEverySQLTool(t *testing.T) {
 [ "$PGAPPNAME" = keep-me ] || exit 73
 printf '%s\000' "$0" "$@" >> "$PIG_TEST_PG_ARGV"
 printf '\000' >> "$PIG_TEST_PG_ARGV"
-case "$*" in *'SELECT datname'*) printf 'app\nreport\n';; esac
+case "$*" in *'SELECT datname'*) printf 'app\000report\000';; esac
 `
 	for _, name := range []string{"psql", "pg_repack"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
@@ -73,6 +73,9 @@ case "$*" in *'SELECT datname'*) printf 'app\nreport\n';; esac
 				{"analyze", func() error { return Analyze(cfg, "app", nil) }},
 				{"freeze", func() error { return Freeze(cfg, "app", nil) }},
 				{"repack", func() error { return Repack(cfg, "app", nil) }},
+				{"repack-table", func() error {
+					return Repack(cfg, "app", &RepackOptions{MaintOptions: MaintOptions{Schema: "public", Table: "orders", Verbose: true}})
+				}},
 				{"vacuum-all", func() error { return Vacuum(cfg, "", &VacuumOptions{MaintOptions: MaintOptions{All: true}}) }},
 				{"analyze-all", func() error { return Analyze(cfg, "", &MaintOptions{All: true}) }},
 				{"freeze-all", func() error { return Freeze(cfg, "", &FreezeOptions{All: true}) }},
@@ -100,6 +103,13 @@ case "$*" in *'SELECT datname'*) printf 'app\nreport\n';; esac
 						args := strings.Split(call, "\x00")
 						assertArgPair(t, args, "-p", port)
 						assertArgPair(t, args, "-h", socket)
+						if action.name == "repack-table" {
+							assertArgPair(t, args, "-d", "app")
+							assertArgPair(t, args, "-t", "public.orders")
+							if !strings.Contains(call, "\x00--elevel=DEBUG\x00") {
+								t.Errorf("missing verbose option: %q", args)
+							}
+						}
 					}
 					if strings.HasSuffix(action.name, "-all") && action.name != "repack-all" && len(calls) != 3 {
 						t.Fatalf("enumeration + two maintenance calls expected, got %d", len(calls))

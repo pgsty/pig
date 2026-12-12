@@ -165,3 +165,51 @@ func TestEarlyOutputParseErrors(t *testing.T) {
 		}
 	}
 }
+
+// Invalid targets must fail before config initialization, confirmation or an
+// external process. Use Execute so the actual exit code is part of the test.
+func TestRejectAmbiguousTargets(t *testing.T) {
+	const key = "PIG_TEST_INVALID_TARGET"
+	if raw := os.Getenv(key); raw != "" {
+		var args []string
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatal(err)
+		}
+		for _, parent := range []*cobra.Command{pgCmd, pbCmd} {
+			rootCmd.AddCommand(parent)
+			parent.PersistentPreRunE = func(*cobra.Command, []string) error {
+				t.Fatal("invalid target reached module initialization")
+				return nil
+			}
+		}
+		os.Args = append([]string{"pig", "-o", "json"}, args...)
+		Execute()
+		t.Fatal("invalid target succeeded")
+	}
+	for _, args := range [][]string{
+		{"pg", "kill", "-d", "", "-x"}, {"pg", "kill", "--user=", "--plan"},
+		{"pg", "kill", "-s", ""}, {"pg", "kill", "--query=", "-x"},
+		{"pg", "vacuum", "app", "-t", "", "-F", "--plan"},
+		{"pg", "analyze", "--schema="}, {"pg", "freeze", "--table="},
+		{"pg", "analyze", ""}, {"pg", "vacuum", "-a", "db", "--plan"},
+		{"pg", "repack", "-a", "-t", "orders"}, {"pg", "repack", "-a", "--schema", "app", "--plan"},
+		{"pg", "repack", "--schema=", "-t", "orders"},
+		{"pb", "expire", "--set="}, {"pb", "expire", "--set", "", "--plan"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := exec.Command(os.Args[0], "-test.run=^TestRejectAmbiguousTargets$")
+			child.Env = cleanSubprocessEnv(t, key+"="+string(raw))
+			out, err := child.CombinedOutput()
+			var exit *exec.ExitError
+			var result output.Result
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || json.Unmarshal(out, &result) != nil || result.Success || result.ExitCode() != 2 {
+				t.Fatalf("expected one parameter error before initialization, got %v: %s", err, out)
+			}
+		})
+	}
+}

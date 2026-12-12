@@ -199,11 +199,11 @@ for arg do
   if [ "$arg" = '-X' ]; then skiprc=true; fi
 done
 if [ "$skiprc" = false ]; then printf 'psqlrc banner\n'; fi
-printf 'app\nreport\n'
+case " $* " in *' -0 '*) printf ' app\000app\000new\nline\000report \000';; *) exit 71;; esac
 printf 'diagnostic\n' >&2
 `})
 	dbs, err := GetAllDatabases(&Config{DbSU: dbsu, PgVersion: 18})
-	if err != nil || !reflect.DeepEqual(dbs, []string{"app", "report"}) {
+	if err != nil || !reflect.DeepEqual(dbs, []string{" app", "app", "new\nline", "report "}) {
 		t.Fatalf("database list polluted: %q, %v", dbs, err)
 	}
 }

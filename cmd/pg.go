@@ -849,9 +849,11 @@ var pgKillCmd = &cobra.Command{
 	Short:       "Kill PostgreSQL connections (dry-run by default)",
 	Aliases:     []string{"k"},
 	Annotations: ancsAnn("pig postgres kill", "action", "volatile", "unsafe", false, "high", "recommended", "dbsu", 1000),
-	Args: cobra.MatchAll(cobra.ExactArgs(0), func(cmd *cobra.Command, _ []string) error {
-		return pgConnectionArgError(cmd, postgres.ValidateKillOptions(pgKillOptions(cmd)))
-	}),
+	Args: cobra.MatchAll(cobra.ExactArgs(0),
+		rejectEmptySelectors(output.MODULE_PG, "database", "user", "state", "query"),
+		func(cmd *cobra.Command, _ []string) error {
+			return pgConnectionArgError(cmd, postgres.ValidateKillOptions(pgKillOptions(cmd)))
+		}),
 	Example: `  pig pg kill                    # show what would be killed (dry-run)
   pig pg kill -x                 # actually kill connections
   pig pg kill --pid 12345 -x     # kill specific PID
@@ -1437,20 +1439,26 @@ The optional database name defaults to postgres. It is a literal name, not a
 libpq connection string: names containing '=' or beginning with postgres:// or
 postgresql:// are rejected. Use the native client for connection strings.
 For a name beginning with '-', put all options before '--', then the name.
---all processes all databases. Vacuum, analyze, and freeze enumerate non-template
+Use --all without a database name. Vacuum, analyze, and freeze enumerate non-template
 databases and validate the full list before maintenance starts.`
 
-func pgMaintenanceArgs(cmd *cobra.Command, args []string) error {
-	if err := cobra.MaximumNArgs(1)(cmd, args); err != nil {
-		return err
-	}
+var pgMaintenanceArgs = cobra.MatchAll(cobra.MaximumNArgs(1),
+	rejectEmptySelectors(output.MODULE_PG, "schema", "table"), pgMaintenanceDatabaseArgs)
+
+func pgMaintenanceDatabaseArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
+	}
+	if args[0] == "" {
+		return preRunParamError(output.MODULE_PG, cmd, "invalid maintenance database", "database name must not be empty")
 	}
 	if err := postgres.ValidateMaintenanceDatabase(args[0]); err != nil {
 		// Args run before module setup. Initialize structured errors here and
 		// omit the raw operand, which may contain a password.
 		return preRunParamError(output.MODULE_PG, cmd, "invalid maintenance database", err.Error())
+	}
+	if pgMaintAll {
+		return preRunParamError(output.MODULE_PG, cmd, "conflicting targets", "use either a database name or --all")
 	}
 	return nil
 }
@@ -1570,10 +1578,12 @@ var pgFreezeCmd = &cobra.Command{
 var pgRepackCmd = &cobra.Command{
 	Use:         "repack [dbname]",
 	Short:       "Repack database tables (requires pg_repack)",
-	Long:        "Repack database tables with pg_repack." + pgMaintenanceDatabaseHelp,
+	Long:        "Repack database tables with pg_repack. Use --all without --schema or --table." + pgMaintenanceDatabaseHelp,
 	Aliases:     []string{"rp"},
 	Annotations: ancsAnn("pig postgres repack", "action", "volatile", "unsafe", true, "medium", "recommended", "dbsu", 300000),
-	Args:        pgMaintenanceArgs,
+	Args: cobra.MatchAll(pgMaintenanceArgs, func(cmd *cobra.Command, args []string) error {
+		return pgConnectionArgError(cmd, postgres.ValidateRepackOptions(firstArg(args), currentPgMaintOptions()))
+	}),
 	Example: `  pig pg repack mydb             # repack all tables in database
   pig pg repack -a               # repack all databases
   pig pg repack mydb -t mytable  # repack specific table
@@ -1588,11 +1598,6 @@ var pgRepackCmd = &cobra.Command{
 			Plan:         pgMaintPlan,
 		}
 		params := maintenanceParams(dbname, map[string]interface{}{"jobs": pgMaintJobs, "plan": pgMaintPlan})
-		if err := postgres.ValidateMaintenanceOptions(pgMaintSchema, pgMaintTable); err != nil {
-			return structuredParamError(
-				output.MODULE_PG, "pig postgres repack", "invalid repack parameters", err.Error(), args, params,
-			)
-		}
 		if pgMaintPlan {
 			return handlePlanOutput(postgres.BuildRepackPlan(pgConfig, dbname, opts))
 		}

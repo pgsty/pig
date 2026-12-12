@@ -221,7 +221,7 @@ func appendMaintOptions(parts *[]string, all bool, schema, table string, verbose
 
 func maintTarget(dbname string, opts *MaintOptions) string {
 	if opts != nil && opts.All {
-		return "all databases"
+		return relationTarget("all databases", opts.Schema, opts.Table)
 	}
 	if dbname == "" {
 		dbname = "postgres"

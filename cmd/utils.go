@@ -180,6 +180,19 @@ func handleCodedCommandError[T output.StatusCoder](cmd *cobra.Command, err error
 	return runtimeCommandError(cmd, wrapCodedError[T](err, fallbackPrefix, fallbackCode))
 }
 
+// Reject explicit empty selectors before their zero value can widen the target.
+// Omitted flags retain the command's default scope.
+func rejectEmptySelectors(module int, names ...string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, _ []string) error {
+		for _, name := range names {
+			if flag := cmd.Flag(name); flag != nil && flag.Changed && flag.Value.String() == "" {
+				return preRunParamError(module, cmd, "invalid target", "--"+name+" must not be empty")
+			}
+		}
+		return nil
+	}
+}
+
 func preRunParamError(module int, cmd *cobra.Command, message, detail string) error {
 	if err := initOutputFormat(); err != nil {
 		return err

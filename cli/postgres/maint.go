@@ -74,7 +74,7 @@ func GetAllDatabases(cfg *Config) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmdArgs = append(cmdArgs, "-X", "-d", "postgres", "-t", "-A", "-c",
+	cmdArgs = append(cmdArgs, "-X", "-d", "postgres", "-t", "-A", "-0", "-c",
 		"SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname")
 
 	// Capture stdout only so diagnostics cannot become database names.
@@ -83,11 +83,15 @@ func GetAllDatabases(cfg *Config) ([]string, error) {
 		return nil, err
 	}
 
+	// psql -0 separates records with NUL. Spaces and newlines are part of names.
 	var dbs []string
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if line != "" {
-			dbs = append(dbs, line)
+	for output != "" {
+		name, rest, ok := strings.Cut(output, "\x00")
+		if !ok || name == "" {
+			return nil, fmt.Errorf("invalid database list from psql")
 		}
+		dbs = append(dbs, name)
+		output = rest
 	}
 	return dbs, nil
 }
@@ -284,22 +288,23 @@ type RepackOptions struct {
 	Plan bool // show what would be repacked without executing
 }
 
-// Repack runs pg_repack on database tables
-func Repack(cfg *Config, dbname string, opts *RepackOptions) error {
-	// Get effective options
-	var schema, table string
-	var all bool
-	var jobs int
-	var plan bool
-	if opts != nil {
-		schema, table = opts.Schema, opts.Table
-		all = opts.All
-		jobs = opts.Jobs
-		plan = opts.Plan
+// ValidateRepackOptions enforces the same target restrictions for plans and execution.
+func ValidateRepackOptions(dbname string, opts MaintOptions) error {
+	if err := validateMaintOptions(dbname, opts.Schema, opts.Table); err != nil {
+		return err
 	}
+	if opts.All && (dbname != "" || opts.Schema != "" || opts.Table != "") {
+		return fmt.Errorf("repack --all cannot be combined with a database name, --schema or --table")
+	}
+	return nil
+}
 
-	// Validate identifiers
-	if err := validateMaintOptions(dbname, schema, table); err != nil {
+// Repack runs pg_repack on database tables.
+func Repack(cfg *Config, dbname string, opts *RepackOptions) error {
+	if opts == nil {
+		opts = &RepackOptions{}
+	}
+	if err := ValidateRepackOptions(dbname, opts.MaintOptions); err != nil {
 		return err
 	}
 
@@ -318,25 +323,26 @@ func Repack(cfg *Config, dbname string, opts *RepackOptions) error {
 		return err
 	}
 
-	if plan {
-		cmdArgs = append(cmdArgs, "-N") // pg_repack dry-run flag
+	if opts.Plan {
+		cmdArgs = append(cmdArgs, "-N")
 	}
-	if jobs > 1 {
-		cmdArgs = append(cmdArgs, "-j", strconv.Itoa(jobs))
+	if opts.Jobs > 1 {
+		cmdArgs = append(cmdArgs, "-j", strconv.Itoa(opts.Jobs))
 	}
-
-	if all {
+	if opts.Verbose {
+		cmdArgs = append(cmdArgs, "--elevel=DEBUG")
+	}
+	if opts.All {
 		cmdArgs = append(cmdArgs, "-a")
 	} else {
 		if dbname == "" {
 			dbname = "postgres"
 		}
 		cmdArgs = append(cmdArgs, "-d", dbname)
-
-		if table != "" {
-			cmdArgs = append(cmdArgs, "-t", joinTableRef(schema, table))
-		} else if schema != "" {
-			cmdArgs = append(cmdArgs, "-c", schema)
+		if opts.Table != "" {
+			cmdArgs = append(cmdArgs, "-t", joinTableRef(opts.Schema, opts.Table))
+		} else if opts.Schema != "" {
+			cmdArgs = append(cmdArgs, "-c", opts.Schema)
 		}
 	}
 
@@ -364,6 +370,9 @@ func validateVacuumTarget(dbname, schema, table string) error {
 func runMaintenance(cfg *Config, dbname string, opts MaintOptions, task maintTask) error {
 	task.schema, task.table = opts.Schema, opts.Table
 	if opts.All {
+		if dbname != "" {
+			return fmt.Errorf("use either a database name or --all")
+		}
 		return runMaintAllDatabases(cfg, &task)
 	}
 	if dbname == "" {

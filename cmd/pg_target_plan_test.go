@@ -119,8 +119,9 @@ func TestPgPlanAndConfirmationPreserveTarget(t *testing.T) {
 			database string
 		}{
 			{[]string{"promote", "--timeout", "17", "--no-wait"}, ""},
-			{[]string{"vacuum", "--full", "--all"}, "app"},
-			{[]string{"repack", "--jobs", "3", "--all"}, "app"},
+			{[]string{"vacuum", "--full", "--all"}, ""},
+			{[]string{"repack", "--jobs", "3", "--all"}, ""},
+			{[]string{"repack", "--schema", "app", "-t", "orders", "-V"}, "db"},
 			{[]string{"vacuum", "--full"}, "--all"},
 			{[]string{"repack", "--jobs", "3"}, "-a"},
 		} {
