@@ -111,7 +111,7 @@ func (t *Topology) visit(group *Group, inheritedRole string, seen map[string]boo
 		g.Members = append(g.Members, DeclaredMember{Host: host.Name, PGRole: declaredRole(&host.Vars, role)})
 	}
 	if len(g.Members) > 0 {
-		for _, module := range []string{"infra", "etcd", "pgsql", "minio", "redis", "vault", "mysql"} {
+		for _, module := range []string{"infra", "etcd", "pgsql", "minio", "redis", "vault", "mysql", "kafka", "mongo", "app"} {
 			if modules[module] || (module == group.Name && (module == "infra" || module == "etcd" || module == "vault")) {
 				g.Modules = append(g.Modules, module)
 			}
@@ -146,13 +146,25 @@ func collectModules(vars *Value, modules map[string]bool) {
 			modules[spec.module] = true
 		}
 	}
+	for _, spec := range scopedModuleSpecs {
+		_, cluster := vars.LookupKey(spec.cluster)
+		_, sequence := vars.LookupKey(spec.sequence)
+		if cluster || sequence {
+			modules[spec.module] = true
+		}
+	}
 	for _, key := range []string{"pg_cluster", "pg_role", "pg_seq"} {
 		if _, ok := vars.LookupKey(key); ok {
 			modules["pgsql"] = true
 		}
 	}
-	if _, ok := vars.LookupKey("mysql_cluster"); ok {
+	_, mysqlCluster := vars.LookupKey("mysql_cluster")
+	_, mysqlSeq := vars.LookupKey("mysql_seq")
+	if mysqlCluster || mysqlSeq {
 		modules["mysql"] = true
+	}
+	if _, ok := vars.LookupKey("apps"); ok {
+		modules["app"] = true
 	}
 }
 

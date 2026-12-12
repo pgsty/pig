@@ -58,3 +58,22 @@ func TestDeclaredTopology(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclaredTopologyModuleKeys(t *testing.T) {
+	doc, err := Parse("test", []byte(`all:
+  children:
+    platform:
+      vars: {kafka_cluster: PRIVATE_SENTINEL, apps: {PRIVATE_SENTINEL: {}}}
+      hosts: {192.0.2.1: {mysql_seq: 1}, 192.0.2.2: {mongo_seq: 1}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	top := doc.Topology()
+	if len(top.Groups) != 1 || !slices.Equal(top.Groups[0].Modules, []string{"mysql", "kafka", "mongo", "app"}) {
+		t.Fatalf("missing module declarations: %+v", top.Groups)
+	}
+	if b, err := json.Marshal(top); err != nil || strings.Contains(string(b), "PRIVATE_SENTINEL") {
+		t.Fatal("module values included in topology")
+	}
+}
