@@ -569,7 +569,7 @@ func classifyInventorySource(base *InventorySourceDescriptor, info os.FileInfo, 
 	default:
 		base.Type = InventorySourceStaticYAML
 		if base.Readable {
-			base.StaticCommands = []string{"list", "show", "validate", "diff"}
+			base.StaticCommands = []string{"summary", "list", "show", "validate", "check", "diff"}
 			if !base.Symlink {
 				base.StaticCommands = append(base.StaticCommands, "edit")
 			} else {

@@ -267,6 +267,7 @@ const (
 	CodeStyInitInvalidArgs             = MODULE_STY + CAT_PARAM + 9      // Invalid Pigsty init version or option combination
 	CodeStyReleaseInvalidArgs          = MODULE_STY + CAT_PARAM + 10     // Invalid Pigsty release selector or version
 	CodeStySetupInvalidArgs            = MODULE_STY + CAT_PARAM + 11     // Invalid setup options or template inputs
+	CodeInventorySummaryInvalidArgs    = MODULE_STY + CAT_PARAM + 12     // Inventory summary requires a static source
 	CodeStyCheckPermissionDenied       = MODULE_STY + CAT_PERM + 1       // Check observed a permission or privilege failure
 	CodeStyGrafanaPermissionDenied     = MODULE_STY + CAT_PERM + 2       // Grafana rejected credentials or authorization
 	CodeStyCMDBPermissionDenied        = MODULE_STY + CAT_PERM + 3       // CMDB connection or private file permissions are insufficient
@@ -292,6 +293,7 @@ const (
 	CodeStyCMDBConfigInvalid           = MODULE_STY + CAT_CONFIG + 5     // CMDB source or connection configuration is invalid
 	CodeStyCMDBUnrepresentable         = MODULE_STY + CAT_CONFIG + 6     // Inventory cannot be represented by the existing CMDB
 	CodeStyCMDBSchemaInvalid           = MODULE_STY + CAT_CONFIG + 7     // Existing Pigsty CMDB baseline is invalid
+	CodeInventoryDraft                 = MODULE_STY + CAT_CONFIG + 8     // Valid declarations still require review
 	CodeStyEditConflict                = MODULE_STY + CAT_STATE + 1      // Inventory changed during an edit session
 	CodeStyGrafanaPlanChanged          = MODULE_STY + CAT_STATE + 2      // Grafana clean plan changed before interactive application
 	CodeStyInitTargetExists            = MODULE_STY + CAT_STATE + 3      // Pigsty init target already exists without --force

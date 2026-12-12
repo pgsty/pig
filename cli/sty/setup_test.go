@@ -497,3 +497,46 @@ func TestSetupRechecksSelectedTemplate(t *testing.T) {
 		t.Fatalf("changed template: %+v", r)
 	}
 }
+
+func TestSetupBindsDeclaredHostsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, extra      string
+		ips              []string
+		hosts, remaining int
+	}{
+		{"one", "\n        # 10.10.10.11: {}\n        # 10.10.10.12: {}", []string{"192.0.2.1", "192.0.2.2"}, 1, -1},
+		{"partial", "\n        10.10.10.11: {}\n        10.10.10.12: {}", []string{"192.0.2.1"}, 3, 2},
+		{"citus", "\n        10.10.10.21: {}\n        10.10.10.22: {}", []string{"192.0.2.1"}, 3, 2},
+		{"full", "\n        10.10.10.11: {}\n        10.10.10.12: {}", []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"}, 3, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := setupFixture(t, true)
+			home := opts.Init.TargetPath
+			opts.Init.Mirror = true
+			networkProbe = func(get.ProbeOptions) get.Network { return get.Network{} }
+			setupFile(t, filepath.Join(home, "conf/test.yml"), strings.Replace(setupTemplate, "10.10.10.10: {}", "10.10.10.10: {}"+tc.extra, 1))
+			s, failure := PrepareSetup(opts, append([]string{"test"}, tc.ips...))
+			if tc.remaining < 0 {
+				if failure == nil || failure.ExitCode() != 2 || !strings.Contains(failure.Message, "accepts 1") {
+					t.Fatalf("extra IP accepted: %v", failure)
+				}
+				return
+			}
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			plan := s.Plan().Text()
+			draft := tc.remaining != 0
+			if !strings.Contains(plan, hostCount(tc.hosts)) || draft != strings.Contains(plan, "example host addresses: 2") {
+				t.Fatal(plan)
+			}
+			if r := s.Execute(t.Context(), true); !r.Success || s.data.LocalReady == draft || s.data.Hosts != tc.hosts || strings.Contains(r.Text(), "pig sty deploy") == draft {
+				t.Fatalf("unexpected result: %s", r.Text())
+			}
+			r := invcli.Check(invcli.CheckOptions{Home: home, Path: s.data.Inventory, Profiles: []string{"ansible"}})
+			if draft != (r.Code == output.CodeInventoryDraft) || r.Data.(*invcli.CheckData).Ready != s.data.LocalReady {
+				t.Fatalf("check: %s", r.Text())
+			}
+		})
+	}
+}

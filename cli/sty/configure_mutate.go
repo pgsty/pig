@@ -70,6 +70,7 @@ func validateConfigureIPReplacementPlanDoc(doc *inventory.Document, mode string,
 			consumed[source] = struct{}{}
 		}
 	}
+	hosts := doc.Topology().Hosts
 	for index, replacement := range primaryIPs {
 		source := fmt.Sprintf("10.10.10.%d", index+10)
 		if source == replacement {
@@ -77,6 +78,10 @@ func validateConfigureIPReplacementPlanDoc(doc *inventory.Document, mode string,
 		}
 		if _, replaced := consumed[replacement]; replaced {
 			continue
+		}
+		// Ansible merges a host across groups even without a duplicate YAML key.
+		if slices.Contains(hosts, source) && slices.Contains(hosts, replacement) {
+			return fmt.Errorf("--ip value at position %d collides with unreplaced template key %s", index+1, replacement)
 		}
 		for _, sourcePath := range doc.PathsByKey(source) {
 			sourceParent, sourceOK := sourcePath.Parent()
@@ -686,33 +691,10 @@ func ensureLocaleSettings(mutation *inventory.Mutation) error {
 	return nil
 }
 
-var configurePasswordKeys = []string{
-	"grafana_admin_password",
-	"pg_admin_password",
-	"pg_monitor_password",
-	"pg_replication_password",
-	"patroni_password",
-	"haproxy_admin_password",
-	"minio_secret_key",
-	"etcd_root_password",
-	"mysql_root_password",
-	"mysql_monitor_password",
-	"mysql_cluster_password",
-}
-
-var configurePasswordTokens = []string{
-	"DBUser.Meta",
-	"DBUser.Viewer",
-	"S3User.Backup",
-	"S3User.Meta",
-	"S3User.Data",
-	"DBUser.Supa",
-	"Vibe.Coding",
-}
-
 func replacePasswordsInMutation(mutation *inventory.Mutation) ([]string, error) {
-	generated := make([]string, 0, len(configurePasswordKeys)+7)
-	for _, key := range configurePasswordKeys {
+	keys, tokens := inventory.TemplatePasswordKeys(), inventory.TemplatePasswordTokens()
+	generated := make([]string, 0, len(keys)+len(tokens))
+	for _, key := range keys {
 		paths := mutation.Document().PathsByKey(key)
 		if len(paths) == 0 {
 			continue
@@ -729,7 +711,7 @@ func replacePasswordsInMutation(mutation *inventory.Mutation) ([]string, error) 
 		generated = append(generated, key)
 	}
 
-	for _, token := range configurePasswordTokens {
+	for _, token := range tokens {
 		pass, err := randomPassword(24)
 		if err != nil {
 			return nil, err

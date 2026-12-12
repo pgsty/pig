@@ -278,7 +278,7 @@ func (s *Setup) verifyAndPublish(dir string) error {
 
 	s.stage("verify", "running")
 	s.view.show(setupVerify, "Check inventory and local tools")
-	if err := verifySetupInventory(dir, path); err != nil {
+	if err := verifySetupInventory(dir, path, s.draft); err != nil {
 		return err
 	}
 	s.done("passed")
@@ -317,13 +317,13 @@ func (s *Setup) verifyAndPublish(dir string) error {
 // Run the same complete static validation, controller tools and Ansible
 // inventory parse as inv check -p ansible. Its findings can contain inventory
 // paths, so only the result category crosses the setup boundary.
-func verifySetupInventory(dir, path string) error {
+func verifySetupInventory(dir, path string, draft bool) error {
 	before, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
 	result := setupCheck(invcli.CheckOptions{Home: dir, Path: path, Profiles: []string{"ansible"}})
-	if !result.Success {
+	if !result.Success && !(draft && result.Code == output.CodeInventoryDraft) {
 		return commandFailedf(result.Code, "local verification failed. Check the inventory, ansible-playbook, ssh and ansible-inventory")
 	}
 	after, err := os.Lstat(path)

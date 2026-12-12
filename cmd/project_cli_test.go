@@ -97,3 +97,35 @@ func TestRemovalCLI(t *testing.T) {
 		projectCLI(t, t.TempDir(), 2, append([]string{"-o", "json", "do"}, strings.Fields(bad)...)...)
 	}
 }
+
+func TestInventorySummaryCLI(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "cluster/pigsty.yml", `all:
+  children:
+    infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+    pg-main:
+      vars: {pg_cluster: pg-main, pg_admin_password: PRIVATE_SENTINEL}
+      hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}, 10.10.10.21: {pg_seq: 2, pg_role: replica}}
+`, 0600)
+	out := projectCLI(t, dir, 0, "-o", "json", "inv", "summary", "-H", "cluster")
+	var r struct {
+		Data struct {
+			HostCount int `json:"host_count"`
+			Draft     bool
+			Groups    []json.RawMessage
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &r); err != nil || !r.Data.Draft || r.Data.HostCount != 2 || len(r.Data.Groups) != 2 || !strings.Contains(out, "primary") {
+		t.Fatal(out)
+	}
+	for _, format := range []string{"text", "yaml"} {
+		if s := projectCLI(t, dir, 0, "-o", format, "inv", "summary", "-H", "cluster"); !strings.Contains(s, "pg-main") || !strings.Contains(s, "replica") {
+			t.Fatal(s)
+		}
+	}
+	projectFile(t, dir, "dynamic", "#/bin/sh\ntouch ran\n", 0700)
+	projectCLI(t, dir, 2, "-o", "json", "inv", "summary", "-i", filepath.Join(dir, "dynamic"))
+	if _, err := os.Stat(filepath.Join(dir, ".pig")); !os.IsNotExist(err) {
+		t.Fatal("summary created config")
+	}
+}

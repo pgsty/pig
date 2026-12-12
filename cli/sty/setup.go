@@ -41,6 +41,7 @@ type SetupData struct {
 	Region             string         `json:"region,omitempty" yaml:"region,omitempty"`
 	Stages             []output.Check `json:"stages" yaml:"stages"`
 	Changed            bool           `json:"changed" yaml:"changed"`
+	Hosts              int            `json:"hosts" yaml:"hosts"`
 	LocalReady         bool           `json:"local_ready" yaml:"local_ready"`
 	RepositoryRollback string         `json:"repository_rollback,omitempty" yaml:"repository_rollback,omitempty"`
 	Warnings           []string       `json:"warnings,omitempty" yaml:"warnings,omitempty"`
@@ -58,6 +59,9 @@ func (d *SetupData) Text() string {
 	}
 	if d.PGVersion != "" {
 		parts = append(parts, "PG "+d.PGVersion)
+	}
+	if d.Hosts > 0 {
+		parts = append(parts, hostCount(d.Hosts))
 	}
 	if d.elapsed != "" {
 		parts = append(parts, d.elapsed)
@@ -93,6 +97,7 @@ type Setup struct {
 	pg               int
 	ips              []string
 	draft            bool
+	review           string
 }
 
 var setupVersionPrefix = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+)?$`)
@@ -250,6 +255,9 @@ func (s *Setup) Plan() *output.Plan {
 	if s.install() {
 		plan.Affects = append(plan.Affects, output.Resource{Type: "download directory", Name: s.opts.Init.DownloadDir})
 		plan.Preconditions = append(plan.Preconditions, output.Check{Name: "release layout and template", Status: "deferred", Detail: "checked after extraction, before bootstrap"})
+	}
+	if s.reuse || s.prepared != nil {
+		plan.Preconditions = append(plan.Preconditions, output.Check{Name: "declared scope", Status: hostCount(s.data.Hosts), Detail: s.review})
 	}
 	if s.draft || s.opts.Conf.Skip {
 		plan.Expected = "Draft inventory. Review placeholder addresses and credentials before deployment."
