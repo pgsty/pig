@@ -539,3 +539,40 @@ func TestEmbeddedCatalogPgpoolAdmAndPgVariablesDEBPG19(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogOperationTargets(t *testing.T) {
+	for _, platform := range []struct{ distro, code string }{{config.DistroDEB, "d13"}, {config.DistroEL, "el9"}} {
+		t.Run(platform.code, func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, platform.distro, "", platform.code, "amd64", loadEmbeddedCatalogForTest(t)))
+			for _, entry := range Catalog.Extensions {
+				info := entry.ToInfoData()
+				if !info.operationsEqual(entry) {
+					t.Fatalf("inconsistent operation rendering for %s", entry.Name)
+				}
+				name := strings.TrimPrefix(info.Operations.Install, "pig ext add ")
+				for _, major := range pgver.ActiveForOS(platform.code) {
+					target := entry.PackageName(major)
+					if target == "" || !entry.Available(major) {
+						continue
+					}
+					got := ResolveExtensionPackages(major, []string{name}, true)
+					if !slices.Contains(got.Packages, target) {
+						t.Errorf("PG%d %s: %q resolves to %v, missing %s", major, entry.Name, info.Operations.Install, got.Packages, target)
+					}
+				}
+			}
+			dev := Catalog.ExtNameMap["pg_statecharts_dev"].ToInfoData().Operations
+			if dev.Install != "pig ext add pg_statecharts_dev" || !strings.Contains(dev.Build, "pig build pkg pg_statecharts;") {
+				t.Errorf("dev install and source package: %+v", dev)
+			}
+			uuid := Catalog.ExtNameMap["uuid-ossp"].ToInfoData()
+			if uuid.Operations.Create != "CREATE EXTENSION \"uuid-ossp\";" || !strings.Contains(uuid.Text(), uuid.Operations.Create) {
+				t.Errorf("uuid-ossp DDL: %+v", uuid.Operations)
+			}
+			pkgs, failed, invalid := resolveImportPackages(newPackageAliases(Catalog), 18, []string{"vector", "unknown_ext", "pgvector", "vector"})
+			if invalid != "" || !slices.Equal(failed, []string{"unknown_ext"}) || !slices.Equal(pkgs, []string{Catalog.ExtNameMap["vector"].PackageName(18)}) {
+				t.Errorf("duplicate import: %v, failed=%v, invalid=%q", pkgs, failed, invalid)
+			}
+		})
+	}
+}

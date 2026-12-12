@@ -143,7 +143,7 @@ func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (p
 		}
 		pkgNames = append(pkgNames, expanded...)
 	}
-	return pkgNames, failed, ""
+	return mergePackageCandidates(pkgNames, nil), failed, ""
 }
 
 // DownloadRPM downloads RPM packages and dependencies with dnf (repotrack on EL7).
@@ -198,7 +198,7 @@ func DownloadDEB(pkgNames []string, workDir string) ([]string, error) {
 
 	// Merge requested packages + dependencies into a large list and remove duplicates.
 	// NOTE: apt-get download does not include dependencies automatically.
-	candidates := mergeDEBCandidates(pkgNames, dependencySet)
+	candidates := mergePackageCandidates(pkgNames, dependencySet)
 	if err := ValidatePackageNames(candidates); err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func DownloadDEB(pkgNames []string, workDir string) ([]string, error) {
 	return candidates, nil
 }
 
-func mergeDEBCandidates(pkgNames []string, dependencySet map[string][]string) []string {
+func mergePackageCandidates(pkgNames []string, dependencySet map[string][]string) []string {
 	if len(pkgNames) == 0 {
 		return nil
 	}
@@ -242,6 +242,9 @@ func mergeDEBCandidates(pkgNames []string, dependencySet map[string][]string) []
 	// Keep deterministic order: requested packages first.
 	for _, pkg := range pkgNames {
 		add(pkg)
+	}
+	if dependencySet == nil {
+		return candidates
 	}
 	// Then their dependencies, per-request order.
 	for _, pkg := range pkgNames {

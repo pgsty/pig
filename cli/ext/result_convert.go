@@ -5,7 +5,9 @@ package ext
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 /********************
@@ -83,29 +85,38 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 		catalogRequiredBy: requiredBy,
 	}
 
-	// Operations
-	info.Operations = &ExtensionOperations{
-		Install: "pig ext add " + e.commandPackage(),
-		Build:   e.GetBuildCommand(),
-	}
+	ops := e.operations()
+	info.Operations = &ops
+	return info
+}
 
+var simpleExtensionName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+func (e *Extension) operations() ExtensionOperations {
+	install := e.commandPackage()
+	// One source package can build a separate binary package for a member.
+	if lead := getLeadExtension(e); lead.RpmPkg != e.RpmPkg || lead.DebPkg != e.DebPkg {
+		install = e.Name
+	}
+	ops := ExtensionOperations{Install: "pig ext add " + install, Build: e.GetBuildCommand()}
 	if e.NeedLoad {
 		libName := e.GetExtraString("lib")
 		if libName == "" {
 			libName = e.Name
 		}
-		info.Operations.Config = fmt.Sprintf("shared_preload_libraries = '%s'", libName)
+		ops.Config = fmt.Sprintf("shared_preload_libraries = '%s'", libName)
 	}
-
 	if e.NeedDDL {
-		if len(e.Requires) > 0 {
-			info.Operations.Create = fmt.Sprintf("CREATE EXTENSION %s CASCADE;", e.Name)
-		} else {
-			info.Operations.Create = fmt.Sprintf("CREATE EXTENSION %s;", e.Name)
+		name := e.Name
+		if !simpleExtensionName.MatchString(name) {
+			name = `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 		}
+		if len(e.Requires) > 0 {
+			name += " CASCADE"
+		}
+		ops.Create = "CREATE EXTENSION " + name + ";"
 	}
-
-	return info
+	return ops
 }
 
 func catalogPackageInfo(name, repository, version string, majors, deps []string) *PackageInfo {

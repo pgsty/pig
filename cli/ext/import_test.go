@@ -144,17 +144,17 @@ func TestDownloadAndExtOpsRejectInvalidResolvedPackageNames(t *testing.T) {
 	}
 }
 
-func TestMergeDEBCandidates(t *testing.T) {
+func TestMergePackageCandidates(t *testing.T) {
 	pkgs := []string{"pkgA", "pkgB", "pkgA"}
 	deps := map[string][]string{
 		"pkgA": {"dep1", "dep2", "dep1"},
 		"pkgB": {"dep2", "dep3"},
 	}
 
-	got := mergeDEBCandidates(pkgs, deps)
+	got := mergePackageCandidates(pkgs, deps)
 	want := []string{"pkgA", "pkgB", "dep1", "dep2", "dep3"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("mergeDEBCandidates() = %#v, want %#v", got, want)
+		t.Errorf("mergePackageCandidates() = %#v, want %#v", got, want)
 	}
 }
 

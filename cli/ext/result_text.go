@@ -266,29 +266,7 @@ func (d *ExtensionInfoData) catalogEntryScore(entry *Extension) int {
 }
 
 func (d *ExtensionInfoData) operationsEqual(entry *Extension) bool {
-	if d.Operations == nil || entry == nil {
-		return false
-	}
-	wantConfig := ""
-	if entry.NeedLoad {
-		libName := entry.GetExtraString("lib")
-		if libName == "" {
-			libName = entry.Name
-		}
-		wantConfig = fmt.Sprintf("shared_preload_libraries = '%s'", libName)
-	}
-	wantCreate := ""
-	if entry.NeedDDL {
-		if len(entry.Requires) > 0 {
-			wantCreate = fmt.Sprintf("CREATE EXTENSION %s CASCADE;", entry.Name)
-		} else {
-			wantCreate = fmt.Sprintf("CREATE EXTENSION %s;", entry.Name)
-		}
-	}
-	return d.Operations.Install == "pig ext add "+entry.commandPackage() &&
-		d.Operations.Build == entry.GetBuildCommand() &&
-		d.Operations.Config == wantConfig &&
-		d.Operations.Create == wantCreate
+	return entry != nil && d.Operations != nil && *d.Operations == entry.operations()
 }
 
 func (d *ExtensionInfoData) propertiesEqual(entry *Extension) bool {
