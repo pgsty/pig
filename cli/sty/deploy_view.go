@@ -407,12 +407,6 @@ func (v *deployView) redraw(now time.Time, final bool) {
 	v.lines = len(lines)
 }
 
-func (v *deployView) refresh(now time.Time) {
-	if v.terminal != nil && v.level > -2 {
-		v.redraw(now, false)
-	}
-}
-
 func (v *deployView) finish(now time.Time, err error) {
 	v.success = err == nil && v.recap.Kind == "recap" && !v.incomplete && v.recap.Hosts > 0 && v.recap.Failures+v.recap.Unreachable == 0
 	if v.level == -3 && err == nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
 
@@ -89,7 +91,7 @@ func TestDeployUnknownParallelAndIncomplete(t *testing.T) {
 		event.Seq = i + 1
 		v.observe(event, v.last)
 	}
-	if v.step != pgInstall || len(v.waiting) != 1 || v.playName() != "PGSQL INIT" || v.title != "Parallel tasks" {
+	if v.step != -1 || v.marks[pgInstall].seen || len(v.waiting) != 1 || v.playName() != "PGSQL INIT" || v.title != "Parallel tasks" {
 		t.Fatalf("parallel progress %+v", v.deployState)
 	}
 	v.observe(deployEvent{Seq: 11, Kind: "unreachable", Host: 2}, v.last)
@@ -379,6 +381,86 @@ func TestDeployLogWriteFailure(t *testing.T) {
 	log.finish(&buf, true)
 	if !strings.Contains(buf.String(), "incomplete Ansible log") || strings.Contains(buf.String(), "secret") {
 		t.Fatal("expected a warning without native data")
+	}
+}
+
+func TestDeployCallbackSearchPath(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command(filepath.Join(dir, "ansible-playbook"))
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "ANSIBLE_CONFIG=controller.cfg"}
+	cfg := filepath.Join(dir, "controller.cfg")
+	if err := os.WriteFile(cfg, []byte("[defaults]\ncallback_plugins = ./custom callbacks\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A missing or incompatible ansible-config must leave the invocation
+	// untouched, so the original stdout callback can still load.
+	if _, _, err := prepareDeployCallback(cmd); err == nil || len(cmd.ExtraFiles) != 0 || len(cmd.Env) != 2 {
+		t.Fatal("overrode an unknown callback path")
+	}
+	probe := `#!/bin/sh
+test "$*" = "dump --format json" && test "$ANSIBLE_CONFIG" = controller.cfg && test -f controller.cfg || exit 1
+test "$ANSIBLE_LOG_PATH" = /dev/null || exit 1
+printf '%s\n' '[{"name":"OTHER","value":"do-not-export-this-setting"},{"name":"DEFAULT_CALLBACK_PLUGIN_PATH","value":["/custom callbacks","/etc/callbacks"]}]'
+`
+	if err := os.WriteFile(filepath.Join(dir, "ansible-config"), []byte(probe), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, cleanup, err := prepareDeployCallback(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	env := strings.Join(cmd.Env, "\n")
+	if !strings.Contains(env, ":/custom callbacks:/etc/callbacks\n") || strings.Contains(env, "do-not-export-this-setting") {
+		t.Fatal("did not preserve exactly the configured plugin search path")
+	}
+}
+
+func TestDeployRecapWithInheritedPipe(t *testing.T) {
+	reader := io.MultiReader(strings.NewReader(`{"kind":"recap","seq":1,"hosts":1}`+"\n"), iotest.ErrReader(os.ErrDeadlineExceeded))
+	events := make(chan deployEvent, 2)
+	readDeployEvents(reader, events)
+	v, _ := testDeployView()
+	for event := range events {
+		v.apply(event, v.last)
+	}
+	v.finish(v.last, nil)
+	if !v.success || v.incomplete {
+		t.Fatal("open descriptor invalidated a complete recap")
+	}
+}
+
+func TestDeployForwardsTermination(t *testing.T) {
+	// Run in a separate test process so a regression cannot terminate go test.
+	mode := os.Getenv("PIG_TEST_DEPLOY_SIGNAL")
+	if mode == "" {
+		for _, mode := range []string{"plain", "raw", "json"} {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestDeployForwardsTermination$")
+			cmd.Env = append(os.Environ(), "PIG_TEST_DEPLOY_SIGNAL="+mode)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", mode, err, out)
+			}
+		}
+		return
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("ANSIBLE_CALLBACK_PLUGINS", "")
+	script := `#!/bin/sh
+trap 'exit 42' TERM
+kill -TERM "$PPID"
+for n in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; done
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "ansible-playbook"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	opts := DeployOptions{PigstyHome: dir, PigstyConfig: "pigsty.yml", Progress: mode, Structured: mode == "json", NoLog: true}
+	var exit *exec.ExitError
+	if !errors.As(runDeployment(opts, "deploy.yml"), &exit) || exit.ExitCode() != 42 {
+		t.Fatal("did not wait for the interrupted playbook")
 	}
 }
 

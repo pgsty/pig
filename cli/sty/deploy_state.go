@@ -337,6 +337,10 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 		}
 		s.title = "Starting play"
 		s.parallel = e.Parallel
+		if s.parallel {
+			// Interleaved results cannot be attributed to a single step.
+			s.step = -1
+		}
 		s.resetTask(now)
 	case "empty":
 		s.title = "No matching hosts"
@@ -344,7 +348,7 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 			s.position = max(s.position, s.playEnd)
 		}
 		if s.play >= 0 {
-			for i := s.step; i <= deployPlays[s.play].last; i++ {
+			for i := deployPlays[s.play].first; i <= deployPlays[s.play].last; i++ {
 				s.marks[i].seen = true
 			}
 		}

@@ -15,6 +15,8 @@ import (
 )
 
 func TestStyDeployOutputLevels(t *testing.T) {
+	// The fake controller provides ansible-playbook without ansible-config.
+	t.Setenv("ANSIBLE_CALLBACK_PLUGINS", "")
 	oldQuiet, oldVerbose, oldNoLog := pigstyDeployQuiet, pigstyDeployVerbose, pigstyDeployNoLog
 	oldMode, oldFormat := pigstyDeployProgress, config.OutputFormat
 	oldHome, oldInv := config.PigstyHome, config.PigstyConfig
@@ -127,6 +129,7 @@ exit "${PIG_TEST_EXIT:-0}"
 
 func TestStyDeployProgressContracts(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ANSIBLE_CALLBACK_PLUGINS", "")
 	prevErrors, prevUsage := pigstyDeployCmd.SilenceErrors, pigstyDeployCmd.SilenceUsage
 	originalMode, originalFormat := pigstyDeployProgress, config.OutputFormat
 	home, inv := config.PigstyHome, config.PigstyConfig

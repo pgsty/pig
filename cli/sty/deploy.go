@@ -2,6 +2,7 @@ package sty
 
 import (
 	"bufio"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -56,20 +58,12 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 		}()
 	}
 
-	if opts.Progress == "raw" && !opts.Structured {
-		if !utils.IsNonInteractive() {
-			cmd.Stdin = os.Stdin
-		}
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if log.file != nil {
-			cmd.Stdout = io.MultiWriter(os.Stdout, log)
-			cmd.Stderr = io.MultiWriter(os.Stderr, log)
-		}
-		return waitDeployment(cmd.Run(), log)
-	}
 	cmd.Stdout, cmd.Stderr = log, log
-	if opts.Structured {
-		return waitDeployment(cmd.Run(), log)
+	if opts.Structured || opts.Progress == "raw" {
+		if !opts.Structured {
+			forwardDeployStreams(cmd, log)
+		}
+		return waitDeployment(observeDeployment(cmd, nil, nil), log)
 	}
 	view := newDeployView(os.Stderr, playbook, opts.Progress)
 	view.level = opts.Verbosity
@@ -84,20 +78,34 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 	}
 	events, cleanup, err := prepareDeployCallback(cmd)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Progress unavailable. Running Ansible once without events.")
-		err = waitDeployment(cmd.Run(), log)
-		view.finish(time.Now(), err)
-		return err
+		if view.level > -2 {
+			fmt.Fprintln(os.Stderr, "Progress unavailable. Running Ansible once without events.")
+		}
+	} else {
+		defer cleanup()
 	}
-	defer cleanup()
-	return observeDeployment(cmd, events, view)
+	err = waitDeployment(observeDeployment(cmd, events, view), log)
+	if cmd.Process == nil {
+		fmt.Fprintln(view.out, "Could not start ansible-playbook. Check the executable and the Pigsty directory.")
+	}
+	view.finish(time.Now(), err)
+	return err
+}
+
+func forwardDeployStreams(cmd *exec.Cmd, log *deployTranscript) {
+	if !utils.IsNonInteractive() {
+		cmd.Stdin = os.Stdin
+	}
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if log.file != nil {
+		cmd.Stdout = io.MultiWriter(os.Stdout, log)
+		cmd.Stderr = io.MultiWriter(os.Stderr, log)
+	}
 }
 
 func waitDeployment(err error, log *deployTranscript) error {
 	if errors.Is(err, exec.ErrWaitDelay) {
-		if log != nil {
-			log.err = err
-		}
+		log.err = err
 		return nil // the playbook succeeded but a descendant held its output open
 	}
 	return err
@@ -106,6 +114,10 @@ func waitDeployment(err error, log *deployTranscript) error {
 // Use a private search path only for this process. A notification callback
 // requires neither the old whitelist nor the newer callbacks_enabled setting.
 func prepareDeployCallback(cmd *exec.Cmd) (*os.File, func(), error) {
+	plugins, err := callbackSearchPath(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
 	dir, err := os.MkdirTemp("", "pig-deploy-")
 	if err != nil {
 		return nil, nil, err
@@ -125,11 +137,10 @@ func prepareDeployCallback(cmd *exec.Cmd) (*os.File, func(), error) {
 		return nil, nil, err
 	}
 
-	plugins := os.Getenv("ANSIBLE_CALLBACK_PLUGINS")
-	if plugins == "" {
-		plugins = "~/.ansible/plugins/callback:/usr/share/ansible/plugins/callback"
+	if plugins != "" {
+		path += ":" + plugins
 	}
-	cmd.Env = append(cmd.Environ(), "ANSIBLE_CALLBACK_PLUGINS="+path+":"+plugins, "PIG_DEPLOY_LABELS="+deployLabels())
+	cmd.Env = append(cmd.Environ(), "ANSIBLE_CALLBACK_PLUGINS="+path, "PIG_DEPLOY_LABELS="+deployLabels())
 	cmd.ExtraFiles = []*os.File{writer} // fd 3
 	return reader, func() {
 		reader.Close()
@@ -138,38 +149,129 @@ func prepareDeployCallback(cmd *exec.Cmd) (*os.File, func(), error) {
 	}, nil
 }
 
+var callbackPathSetting = regexp.MustCompile(`(?im)^\s*(callback_plugins|home)\s*[:=]`)
+
+// ANSIBLE_CALLBACK_PLUGINS replaces the configured path. Only ask Ansible
+// to resolve it when a config can customize it. Never interpret INI values
+// ourselves or run the playbook a second time to discover its configuration.
+func callbackSearchPath(cmd *exec.Cmd) (string, error) {
+	env := make(map[string]string)
+	for _, entry := range cmd.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	if paths, ok := env["ANSIBLE_CALLBACK_PLUGINS"]; ok {
+		return paths, nil
+	}
+	if env["ANSIBLE_HOME"] == "" && !customCallbackPath(cmd.Dir, env) {
+		return "~/.ansible/plugins/callback:/usr/share/ansible/plugins/callback", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	config := exec.CommandContext(ctx, filepath.Join(filepath.Dir(cmd.Path), "ansible-config"), "dump", "--format", "json")
+	// Older Ansible versions resolve an empty log path to the working directory.
+	// Keep the dump out of any log configured in ansible.cfg.
+	config.Dir, config.Env = cmd.Dir, append(cmd.Environ(), "ANSIBLE_LOG_PATH="+os.DevNull)
+	config.WaitDelay = time.Second
+	data, err := config.Output()
+	if err != nil {
+		return "", err
+	}
+	var settings []struct {
+		Name  string
+		Value json.RawMessage
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return "", err
+	}
+	for _, setting := range settings {
+		if setting.Name == "DEFAULT_CALLBACK_PLUGIN_PATH" {
+			var paths []string
+			if err := json.Unmarshal(setting.Value, &paths); err != nil {
+				return "", err
+			}
+			for _, path := range paths {
+				if !filepath.IsAbs(path) || strings.ContainsAny(path, ":\x00\r\n") {
+					return "", errors.New("invalid callback search path")
+				}
+			}
+			return strings.Join(paths, ":"), nil
+		}
+	}
+	return "", errors.New("callback search path unavailable")
+}
+
+func customCallbackPath(dir string, env map[string]string) bool {
+	files := []string{filepath.Join(dir, "ansible.cfg"), filepath.Join(env["HOME"], ".ansible.cfg"), "/etc/ansible/ansible.cfg"}
+	if path := env["ANSIBLE_CONFIG"]; path != "" {
+		if strings.ContainsAny(path, "~$") {
+			return true
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		files = append([]string{path}, files...)
+	}
+	for _, path := range files {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return true
+		}
+		if ext := filepath.Ext(path); ext == ".yml" || ext == ".yaml" {
+			return true
+		}
+		body, err := os.ReadFile(path)
+		if err != nil || callbackPathSetting.Match(body) {
+			return true
+		}
+	}
+	return false
+}
+
+// Every mode owns the same child lifecycle. A supervisor may signal only
+// PIG's PID, including when there is no terminal or progress callback.
 func observeDeployment(cmd *exec.Cmd, reader *os.File, view *deployView) error {
 	interrupts := make(chan os.Signal, 2)
 	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(view.out, "Could not start ansible-playbook. Check the executable and the Pigsty directory.")
 		return err
 	}
-	cmd.ExtraFiles[0].Close()
 
-	events := make(chan deployEvent, 128)
-	go readDeployEvents(reader, events)
+	var events chan deployEvent
+	if reader != nil {
+		cmd.ExtraFiles[0].Close()
+		events = make(chan deployEvent, 128)
+		go readDeployEvents(reader, events)
+	}
 	done := make(chan error, 1)
-	go func() {
-		err := waitDeployment(cmd.Wait(), view.transcript)
-		// Detached descendants may still hold a duplicate of the write end.
-		_ = reader.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-		done <- err
-	}()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	view.refresh(time.Now())
+	go func() { done <- cmd.Wait() }()
+	var refresh <-chan time.Time
+	if view != nil && view.terminal != nil && view.level > -2 {
+		tick := time.NewTicker(200 * time.Millisecond)
+		defer tick.Stop()
+		refresh = tick.C
+		view.redraw(time.Now(), false)
+	}
 	var runErr error
 	for done != nil || events != nil {
 		select {
 		case sig := <-interrupts:
-			view.interrupted = true
+			if view != nil {
+				view.interrupted = true
+			}
 			_ = cmd.Process.Signal(sig)
 		case err := <-done:
 			runErr, done = err, nil
-		case now := <-tick.C:
-			view.refresh(now)
+			if events != nil {
+				// Detached descendants may still hold a duplicate of the write end.
+				_ = reader.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+			}
+		case now := <-refresh:
+			view.redraw(now, false)
 		case event, ok := <-events:
 			if !ok {
 				events = nil
@@ -178,7 +280,6 @@ func observeDeployment(cmd *exec.Cmd, reader *os.File, view *deployView) error {
 			view.observe(event, time.Now())
 		}
 	}
-	view.finish(time.Now(), runErr)
 	return runErr
 }
 
@@ -194,7 +295,9 @@ func readDeployEvents(reader io.Reader, events chan<- deployEvent) {
 		}
 		events <- event
 	}
-	if scanner.Err() != nil {
+	// The deadline is set only after the playbook has exited. A descendant
+	// holding fd 3 open cannot invalidate a recap we already received.
+	if err := scanner.Err(); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 		events <- deployEvent{}
 	}
 }
