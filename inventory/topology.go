@@ -188,6 +188,7 @@ var templatePasswordKeys = []string{
 var templatePasswordTokens = []string{
 	"DBUser.Meta",
 	"DBUser.Viewer",
+	"CHANGE_ME_GRAFANA_VIEW",
 	"S3User.Backup",
 	"S3User.Meta",
 	"S3User.Data",

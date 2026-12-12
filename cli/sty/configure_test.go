@@ -1070,6 +1070,7 @@ func TestMutateTemplatePasswordGeneration(t *testing.T) {
 func TestMutateTemplatePasswordGenerationRewritesCommentTokens(t *testing.T) {
 	content := `all:
   vars:
+    grafana_view_password: CHANGE_ME_GRAFANA_VIEW
     backup_secret: S3User.Backup # example: S3User.Backup
     # minio_users:
     #   - { access_key: pgbackrest, secret_key: S3User.Backup, policy: pgsql }
@@ -1083,7 +1084,7 @@ func TestMutateTemplatePasswordGenerationRewritesCommentTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, token := range []string{"S3User.Backup", "S3User.Meta"} {
+	for _, token := range []string{"S3User.Backup", "S3User.Meta", "CHANGE_ME_GRAFANA_VIEW"} {
 		if strings.Contains(got, token) {
 			t.Fatalf("comment retained public token %q:\n%s", token, got)
 		}
@@ -1264,7 +1265,7 @@ func TestMutateChinaPigstyCorpusActivatesTemplateKeys(t *testing.T) {
 func TestMutatePasswordGenerationPigstyCorpus(t *testing.T) {
 	root := pigstyConfTestRoot(t)
 	tokens := []string{
-		"DBUser.Meta", "DBUser.Viewer", "S3User.Backup", "S3User.Meta",
+		"DBUser.Meta", "DBUser.Viewer", "CHANGE_ME_GRAFANA_VIEW", "S3User.Backup", "S3User.Meta",
 		"S3User.Data", "DBUser.Supa", "Vibe.Coding",
 	}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {

@@ -48,6 +48,7 @@ func TestDeclaredTopology(t *testing.T) {
 		{"192.0.2.2", "10.10.10.50", Review{}},
 		{"192.0.2.1", "10.10.10.100", Review{}},
 		{"arbitrary: PRIVATE_SENTINEL", "pg_admin_password: DBUser.DBA", Review{ExampleCredentials: true}},
+		{"arbitrary: PRIVATE_SENTINEL", "grafana_view_password: CHANGE_ME_GRAFANA_VIEW", Review{ExampleCredentials: true}},
 		{"arbitrary: PRIVATE_SENTINEL", "nested: [{value: 'prefix: DBUser.Meta'}]", Review{ExampleCredentials: true}},
 		{"192.0.2.1", "PRIVATE_SENTINEL", Review{UnresolvedHosts: 2}},
 	} {
