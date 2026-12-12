@@ -292,8 +292,14 @@ func isUsageExecutionError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, errInvalidLogLines) {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unknown command") ||
+	// Cobra flag-group violations do not expose a typed argument error.
+	return strings.HasPrefix(msg, "if any flags in the group [") ||
+		strings.HasPrefix(msg, "at least one of the flags in the group [") ||
+		strings.Contains(msg, "unknown command") ||
 		strings.Contains(msg, "unknown flag") ||
 		strings.Contains(msg, "unknown shorthand flag") ||
 		strings.Contains(msg, "flag needs an argument") ||

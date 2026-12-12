@@ -213,3 +213,37 @@ func TestRejectAmbiguousTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestCommandGroupAndUsageExitCodes(t *testing.T) {
+	const key = "PIG_TEST_USAGE_ARGS"
+	if raw := os.Getenv(key); raw != "" {
+		os.Args = append([]string{"pig", "-o", "json"}, strings.Fields(raw)...)
+		Execute()
+		os.Exit(0)
+	}
+	check := func(args string, want int) {
+		t.Run(args, func(t *testing.T) {
+			t.Parallel()
+			child := exec.Command(os.Args[0], "-test.run=^TestCommandGroupAndUsageExitCodes$")
+			child.Env = cleanSubprocessEnv(t, key+"="+args, "HOME="+t.TempDir())
+			var stdout, stderr bytes.Buffer
+			child.Stdout, child.Stderr = &stdout, &stderr
+			err := child.Run()
+			if child.ProcessState == nil || child.ProcessState.ExitCode() != want || !json.Valid(stdout.Bytes()) {
+				t.Fatalf("want exit %d with JSON, got %v: %.240s %.240s", want, err, stdout.String(), stderr.String())
+			}
+			if want != 0 {
+				var result output.Result
+				if json.Unmarshal(stdout.Bytes(), &result) != nil || result.Success || result.ExitCode() != want {
+					t.Fatalf("expected a parameter error, got %s", &stdout)
+				}
+			}
+		})
+	}
+	for _, group := range []string{"build", "do", "ext", "inventory cmdb", "pt service", "pe", "pb", "pg", "pg service", "repo"} {
+		check(group, 0)
+		check(group+" typo", 2)
+	}
+	check("inventory cmdb init --plan --yes", 2)
+	check("pg log -n 0", 2)
+}

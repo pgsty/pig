@@ -110,6 +110,8 @@ var (
 
 var pgCmd = &cobra.Command{
 	Use:         "postgres",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Short:       "Manage local PostgreSQL server & databases",
 	Aliases:     []string{"pg"},
 	GroupID:     "pigsty",
@@ -1627,6 +1629,8 @@ func maintenanceParams(dbname string, extra map[string]interface{}) map[string]i
 
 var pgSvcCmd = &cobra.Command{
 	Use:         "service",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Aliases:     []string{"svc", "s"},
 	Short:       "Manage postgres systemd service",
 	Annotations: ancsAnn("pig postgres service", "query", "stable", "safe", true, "safe", "none", "root", 100),

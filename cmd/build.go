@@ -40,6 +40,8 @@ var (
 // buildCmd represents the top-level `build` command
 var buildCmd = &cobra.Command{
 	Use:         "build",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Short:       "Build Postgres Extension",
 	Annotations: ancsAnn("pig build", "query", "stable", "safe", true, "safe", "none", "current", 100),
 	Aliases:     []string{"b"},

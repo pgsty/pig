@@ -32,6 +32,8 @@ var (
 // repoCmd represents the top-level `repo` command
 var repoCmd = &cobra.Command{
 	Use:         "repo",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Short:       "Manage Linux software repositories",
 	Aliases:     []string{"r"},
 	GroupID:     "pgext",

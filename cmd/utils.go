@@ -20,6 +20,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 const legacyOutputCaptureLimit = 64 * 1024
@@ -33,6 +34,15 @@ var ansiColorSequence = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // so concurrent command execution cannot cross-contaminate output or config.
 // Callbacks live below cmd and must not re-enter this wrapper.
 var legacyStructuredOutputMu sync.Mutex
+
+// Cobra skips Args on non-runnable groups. Reject typos there, but send
+// bare groups straight to help before loading configuration or probing tools.
+func commandGroupArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return pflag.ErrHelp
+	}
+	return cobra.NoArgs(cmd, args)
+}
 
 func showCommandHelp(command *cobra.Command, _ []string) error { return command.Help() }
 
@@ -508,9 +518,11 @@ func isJSONLogOutput() bool {
 	return config.OutputFormat == config.OUTPUT_JSON
 }
 
+var errInvalidLogLines = errors.New("lines must be positive")
+
 func validateLogLines(lines int) error {
 	if lines <= 0 {
-		return fmt.Errorf("lines must be positive")
+		return errInvalidLogLines
 	}
 	return nil
 }

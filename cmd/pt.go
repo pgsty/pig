@@ -351,6 +351,8 @@ var patroniStopCmd = &cobra.Command{
 
 var patroniSvcCmd = &cobra.Command{
 	Use:         "service",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Aliases:     []string{"svc"},
 	Short:       "Manage the local patroni systemd service",
 	Annotations: ancsAnn("pig patroni service", "query", "stable", "safe", true, "safe", "none", "root", 100),

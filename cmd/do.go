@@ -51,6 +51,8 @@ func doUninstallParams(value *bool) doParams {
 // doCmd represents the pig do management command
 var doCmd = &cobra.Command{
 	Use:         "do",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Short:       "run admin tasks",
 	Annotations: ancsAnn("pig do", "query", "stable", "safe", true, "safe", "none", "current", 100),
 	Aliases:     []string{"d"},

@@ -20,6 +20,8 @@ func newPgExporterCommand() *cobra.Command {
 	opts := &pe.Options{}
 	cmd := &cobra.Command{
 		Use:         "pg_exporter",
+		Args:        commandGroupArgs,
+		RunE:        showCommandHelp,
 		Short:       "Manage pg_exporter and metrics",
 		Annotations: ancsAnn("pig pg_exporter", "query", "stable", "safe", true, "safe", "none", "current", 100),
 		Aliases:     []string{"pe", "pgexp", "pgexporter"},

@@ -206,6 +206,8 @@ func inventoryCMDBAnnotations(name, typ, volatility, parallel string, idempotent
 
 var inventoryCMDBCmd = &cobra.Command{
 	Use:         "cmdb",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Short:       "Exchange Inventory with Pigsty's existing PostgreSQL CMDB (experimental)",
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb", "query", "volatile", "restricted", true, "low", "none", 100),
 	Long: `Use the existing files/cmdb.sql schema and Inventory projections.

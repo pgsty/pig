@@ -26,6 +26,8 @@ var (
 // extCmd represents the installation command
 var extCmd = &cobra.Command{
 	Use:     "ext",
+	Args:    commandGroupArgs,
+	RunE:    showCommandHelp,
 	Short:   "Manage PostgreSQL Extensions (pgext)",
 	Aliases: []string{"e", "ex", "pgext", "extension"},
 	GroupID: "pgext",
@@ -237,7 +239,7 @@ Description:
   pig ext update                     # no-op (safety), requires explicit targets
   pig ext update postgis             # update specific extension
   pig ext update postgis timescaledb # update multiple extensions
-  pig ext up vector -y               # update with auto-confirm
+  pig ext update vector -y           # update with auto-confirm
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Safety: no arguments means no-op (avoid "update everything" surprises).

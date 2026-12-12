@@ -20,6 +20,8 @@ var pbConfig *pgbackrest.Config
 // pbCmd represents the pgbackrest command
 var pbCmd = &cobra.Command{
 	Use:         "pgbackrest",
+	Args:        commandGroupArgs,
+	RunE:        showCommandHelp,
 	Short:       "Manage pgBackRest backup & restore",
 	Aliases:     []string{"pb"},
 	GroupID:     "pigsty",
