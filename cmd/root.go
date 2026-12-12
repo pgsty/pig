@@ -71,7 +71,11 @@ func initAllForCommand(cmd *cobra.Command) error {
 	if commandSkipsConfig(cmd) {
 		return nil
 	}
-	if err := config.InitConfigWithOptions(inventory, pigstyHome, commandInitOptions(cmd)); err != nil {
+	selectedHome := pigstyHome
+	if cmd == pigstySetupCmd && !cmd.Flags().Changed("home") && cmd.Flags().Changed("path") {
+		selectedHome = cmd.Flag("path").Value.String()
+	}
+	if err := config.InitConfigWithOptions(inventory, selectedHome, commandInitOptions(cmd)); err != nil {
 		return fmt.Errorf("%w: %w", errConfigInit, err)
 	}
 	if configuredLicense := config.GetLicense(); configuredLicense != "" {
@@ -131,7 +135,7 @@ func commandSkipsEnvironment(cmd *cobra.Command) bool {
 		if path == "pig sty conf" {
 			return false
 		}
-		return path != "pig sty boot"
+		return path != "pig sty boot" && path != "pig sty __setup-boot"
 	}
 	return false
 }

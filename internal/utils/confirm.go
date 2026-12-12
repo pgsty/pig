@@ -18,8 +18,12 @@ import (
 // EOF (closed stdin, e.g. cron) aborts — non-interactive callers must pass
 // --yes. Piped input like `echo y | pig ...` is a valid wrapper pattern.
 func Confirm(warning, action string) error {
-	fmt.Fprintf(os.Stderr, "\n%sWARNING: %s%s\n", ColorYellow, warning, ColorReset)
-	fmt.Fprintf(os.Stderr, "Continue with %s%s%s? [y/N]: ", ColorBold, action, ColorReset)
+	yellow, bold, reset := ColorYellow, ColorBold, ColorReset
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		yellow, bold, reset = "", "", ""
+	}
+	fmt.Fprintf(os.Stderr, "\n%sWARNING: %s%s\n", yellow, warning, reset)
+	fmt.Fprintf(os.Stderr, "Continue with %s%s%s? [y/N]: ", bold, action, reset)
 
 	reader := bufio.NewReader(os.Stdin)
 	input, err := reader.ReadString('\n')

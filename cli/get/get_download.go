@@ -64,6 +64,7 @@ type progressReader struct {
 	lastWidth   int
 	printed     bool
 	out         io.Writer
+	report      func(read, total int64)
 }
 
 func (p *progressReader) Read(buf []byte) (int, error) {
@@ -73,6 +74,10 @@ func (p *progressReader) Read(buf []byte) (int, error) {
 	}
 
 	p.readBytes += int64(n)
+	if p.report != nil {
+		p.report(p.readBytes, p.total)
+		return n, err
+	}
 	if p.out == nil || config.IsStructuredOutput() {
 		return n, err
 	}
@@ -155,7 +160,7 @@ func md5sumFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func shouldSkipExistingFile(targetPath string, expectedChecksum string) (bool, error) {
+func shouldSkipExistingFile(targetPath string, expectedChecksum string, quiet bool) (bool, error) {
 	info, err := os.Stat(targetPath)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -173,22 +178,30 @@ func shouldSkipExistingFile(targetPath string, expectedChecksum string) (bool, e
 			return false, fmt.Errorf("failed to checksum existing file: %w", err)
 		}
 		if strings.EqualFold(existingChecksum, expectedChecksum) {
-			logrus.Infof("file exists with matching checksum, skipping: %s", targetPath)
+			if !quiet {
+				logrus.Infof("file exists with matching checksum, skipping: %s", targetPath)
+			}
 			return true, nil
 		}
-		logrus.Warnf("existing file checksum differs; preserving it until replacement is verified: %s", targetPath)
+		if !quiet {
+			logrus.Warnf("existing file checksum differs; preserving it until replacement is verified: %s", targetPath)
+		}
 		return false, nil
 	}
 
 	if err := archive.ValidateTarGz(targetPath); err == nil {
-		logrus.Infof("complete source archive exists, skipping download: %s", targetPath)
+		if !quiet {
+			logrus.Infof("complete source archive exists, skipping download: %s", targetPath)
+		}
 		return true, nil
 	}
-	logrus.Warnf("existing source archive is incomplete or invalid; preserving it until replacement is verified: %s", targetPath)
+	if !quiet {
+		logrus.Warnf("existing source archive is incomplete or invalid; preserving it until replacement is verified: %s", targetPath)
+	}
 	return false, nil
 }
 
-func downloadToTemp(url, targetDir, filename string) (tempPath, checksum string, sizeMiB float64, err error) {
+func downloadToTemp(url, targetDir, filename string, report func(int64, int64)) (tempPath, checksum string, sizeMiB float64, err error) {
 	resp, err := utils.DefaultClient().Get(url)
 	if err != nil {
 		return "", "", 0, fmt.Errorf("failed to download file: %w", err)
@@ -221,6 +234,7 @@ func downloadToTemp(url, targetDir, filename string) (tempPath, checksum string,
 		filename: filename,
 		sizeMiB:  sizeMiB,
 		out:      downloadProgressWriter(),
+		report:   report,
 	}
 
 	n, err := io.CopyBuffer(io.MultiWriter(out, h), reader, make([]byte, 32*1024))
@@ -261,6 +275,13 @@ func commitDownload(tempPath, targetPath string) error {
 
 // DownloadTo validates and atomically installs this release archive under targetDir.
 func (v VersionInfo) DownloadTo(targetDir string) error {
+	return v.DownloadToWithProgress(targetDir, nil)
+}
+
+// DownloadToWithProgress lets the caller own progress display. A non-nil
+// callback receives byte counts (total can be unknown) instead of terminal
+// text. The normal download, checksum and archive checks still apply.
+func (v VersionInfo) DownloadToWithProgress(targetDir string, report func(read, total int64)) error {
 	if !releaseVersion.MatchString(v.Version) {
 		return fmt.Errorf("invalid version: %s", v.Version)
 	}
@@ -273,7 +294,7 @@ func (v VersionInfo) DownloadTo(targetDir string) error {
 	filename := fmt.Sprintf("pigsty-%s.tgz", v.Version)
 	targetPath := filepath.Join(targetDir, filename)
 
-	skip, err := shouldSkipExistingFile(targetPath, v.Checksum)
+	skip, err := shouldSkipExistingFile(targetPath, v.Checksum, report != nil)
 	if err != nil {
 		return err
 	}
@@ -282,8 +303,10 @@ func (v VersionInfo) DownloadTo(targetDir string) error {
 	}
 
 	// Start download
-	logrus.Infof("downloading: %s", v.DownloadURL)
-	tempPath, downloadedChecksum, sizeMiB, err := downloadToTemp(v.DownloadURL, targetDir, filename)
+	if report == nil {
+		logrus.Infof("downloading: %s", v.DownloadURL)
+	}
+	tempPath, downloadedChecksum, sizeMiB, err := downloadToTemp(v.DownloadURL, targetDir, filename, report)
 	if err != nil {
 		return err
 	}
@@ -308,7 +331,9 @@ func (v VersionInfo) DownloadTo(targetDir string) error {
 	}
 	committed = true
 
-	logrus.Infof("downloaded: %s (%.1f MiB, %s)", targetPath, sizeMiB, downloadedChecksum)
+	if report == nil {
+		logrus.Infof("downloaded: %s (%.1f MiB, %s)", targetPath, sizeMiB, downloadedChecksum)
+	}
 	return nil
 }
 

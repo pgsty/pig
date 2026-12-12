@@ -41,9 +41,25 @@ func Init(opts InitOptions) error {
 	}
 
 	network := get.ProbeNetwork(get.ProbeOptions{ChinaMirror: opts.Mirror})
+	srcTarball, version, err := downloadPigstySource(network, version, opts.DownloadDir, nil)
+	if err != nil {
+		return err
+	}
+	if err := installPigsty(srcTarball, opts.TargetPath, installOptions{
+		Overwrite: opts.Force, AcceptEULA: eulaAccepted,
+	}); err != nil {
+		logrus.Errorf("failed to install pigsty src %s: %v", version, err)
+		return commandFailed(output.CodeStyInitFailed, err)
+	}
+	return nil
+}
+
+func downloadPigstySource(network get.Network, version, dir string, report func(int64, int64)) ([]byte, string, error) {
 	var ver *get.VersionInfo
 	if network.Versions == nil {
-		logrus.Warnf("Fail to get pigsty version list, use the built-in version %s", config.PigstyVersion)
+		if report == nil {
+			logrus.Warnf("Fail to get pigsty version list, use the built-in version %s", config.PigstyVersion)
+		}
 		if version == "latest" {
 			version = config.PigstyVersion
 		}
@@ -53,30 +69,32 @@ func Init(opts InitOptions) error {
 		ver = network.LookupVersion(version)
 	}
 	if ver == nil {
-		logrus.Errorf("invalid pigsty version: %v", version)
-		return commandFailedf(output.CodeStyInitInvalidArgs, "invalid pigsty version: %s", version)
+		if report == nil {
+			logrus.Errorf("invalid pigsty version: %v", version)
+		}
+		return nil, version, commandFailedf(output.CodeStyInitInvalidArgs, "invalid pigsty version: %s", version)
 	}
 	version = ver.Version
 
-	logrus.Infof("Get pigsty src %s from %s to %s", ver.Version, ver.DownloadURL, opts.DownloadDir)
-	if err := ver.DownloadTo(opts.DownloadDir); err != nil {
-		logrus.Errorf("failed to download pigsty src %s: %v", version, err)
-		return commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to download pigsty src %s: %w", version, err))
+	if report == nil {
+		logrus.Infof("Get pigsty src %s from %s to %s", ver.Version, ver.DownloadURL, dir)
+	}
+	if err := ver.DownloadToWithProgress(dir, report); err != nil {
+		if report == nil {
+			logrus.Errorf("failed to download pigsty src %s: %v", version, err)
+		}
+		return nil, version, commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to download pigsty src %s: %w", version, err))
 	}
 
-	srcPath := filepath.Join(opts.DownloadDir, fmt.Sprintf("pigsty-%s.tgz", version))
+	srcPath := filepath.Join(dir, fmt.Sprintf("pigsty-%s.tgz", version))
 	srcTarball, err := os.ReadFile(srcPath)
 	if err != nil {
-		logrus.Errorf("failed to load pigsty src %s: %v", version, err)
-		return commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to load pigsty src %s: %w", version, err))
+		if report == nil {
+			logrus.Errorf("failed to load pigsty src %s: %v", version, err)
+		}
+		return nil, version, commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to load pigsty src %s: %w", version, err))
 	}
-	if err := installPigsty(srcTarball, opts.TargetPath, installOptions{
-		Overwrite: opts.Force, AcceptEULA: eulaAccepted,
-	}); err != nil {
-		logrus.Errorf("failed to install pigsty src %s: %v", version, err)
-		return commandFailed(output.CodeStyInitFailed, err)
-	}
-	return nil
+	return srcTarball, version, nil
 }
 
 type DownloadOptions struct {

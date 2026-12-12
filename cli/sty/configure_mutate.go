@@ -686,22 +686,33 @@ func ensureLocaleSettings(mutation *inventory.Mutation) error {
 	return nil
 }
 
+var configurePasswordKeys = []string{
+	"grafana_admin_password",
+	"pg_admin_password",
+	"pg_monitor_password",
+	"pg_replication_password",
+	"patroni_password",
+	"haproxy_admin_password",
+	"minio_secret_key",
+	"etcd_root_password",
+	"mysql_root_password",
+	"mysql_monitor_password",
+	"mysql_cluster_password",
+}
+
+var configurePasswordTokens = []string{
+	"DBUser.Meta",
+	"DBUser.Viewer",
+	"S3User.Backup",
+	"S3User.Meta",
+	"S3User.Data",
+	"DBUser.Supa",
+	"Vibe.Coding",
+}
+
 func replacePasswordsInMutation(mutation *inventory.Mutation) ([]string, error) {
-	prefixKeys := []string{
-		"grafana_admin_password",
-		"pg_admin_password",
-		"pg_monitor_password",
-		"pg_replication_password",
-		"patroni_password",
-		"haproxy_admin_password",
-		"minio_secret_key",
-		"etcd_root_password",
-		"mysql_root_password",
-		"mysql_monitor_password",
-		"mysql_cluster_password",
-	}
-	generated := make([]string, 0, len(prefixKeys)+7)
-	for _, key := range prefixKeys {
+	generated := make([]string, 0, len(configurePasswordKeys)+7)
+	for _, key := range configurePasswordKeys {
 		paths := mutation.Document().PathsByKey(key)
 		if len(paths) == 0 {
 			continue
@@ -718,16 +729,7 @@ func replacePasswordsInMutation(mutation *inventory.Mutation) ([]string, error) 
 		generated = append(generated, key)
 	}
 
-	globalTokens := []string{
-		"DBUser.Meta",
-		"DBUser.Viewer",
-		"S3User.Backup",
-		"S3User.Meta",
-		"S3User.Data",
-		"DBUser.Supa",
-		"Vibe.Coding",
-	}
-	for _, token := range globalTokens {
+	for _, token := range configurePasswordTokens {
 		pass, err := randomPassword(24)
 		if err != nil {
 			return nil, err

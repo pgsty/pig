@@ -19,9 +19,17 @@ import (
 const BootResultKind = "pig.sty.boot/v2"
 
 type NativeBootstrapOptions struct {
-	Region      string
-	PackagePath string
-	Keep        bool
+	Region         string
+	PackagePath    string
+	Keep           bool
+	ControllerOnly bool // setup owns project installation and the follow-up commands
+	progress       func(string)
+}
+
+func (opts NativeBootstrapOptions) report(step string) {
+	if opts.progress != nil {
+		opts.progress(step)
+	}
 }
 
 type BootData struct {
@@ -109,8 +117,10 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 	if bootEUID() != 0 {
 		return output.Fail(output.CodeStyBootstrapPermissionDenied, "native bootstrap requires root privileges").WithData(data)
 	}
+	opts.report("controller")
 	prepareBootstrapLocale(ctx, data)
 
+	opts.report("ansible")
 	ansibleErr := bootVerifyAnsible(ctx)
 	if ansibleErr != nil {
 		data.Ansible = "missing"
@@ -129,6 +139,7 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 		// The locales package may only have arrived with the controller
 		// package set, so a repair that failed before installation gets one
 		// retry before Ansible is verified again.
+		opts.report("verify")
 		retryBootstrapLocale(ctx, data)
 		if err := bootVerifyAnsible(ctx); err != nil {
 			data.Ansible = "failed"
@@ -152,6 +163,7 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 		appendBootWarning(data, "controller helpers", err)
 	}
 
+	opts.report("ssh")
 	sshStatus, sshErr := bootEnsureSSH(ctx)
 	data.LocalSSH = sshStatus
 	if sshErr != nil {
@@ -162,6 +174,11 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 			data.Changed = true
 		}
 		writeBootStatus("ssh", "ok")
+	}
+
+	if opts.ControllerOnly {
+		writeBootOK("bootstrap complete")
+		return output.OK("Pigsty controller bootstrap complete", data)
 	}
 
 	pigsty, pigstyErr := bootEnsurePigsty(ctx, opts.Region)
@@ -290,12 +307,14 @@ func bootstrapAnsible(opts NativeBootstrapOptions, data *BootData, pkg string, h
 		return prepareOfflineBootstrap(opts, data, pkg, hasLocalRepo, true)
 	}
 	region := strings.TrimSpace(opts.Region)
+	opts.report("repos")
 	result := bootRepos([]string{"node", "pigsty"}, repo.AddOptions{
-		Region: region,
-		Mirror: region == "china",
-		Remove: overwrite,
-		Update: true,
-		Quiet:  true,
+		Region:        region,
+		Mirror:        region == "china",
+		Remove:        overwrite,
+		Update:        true,
+		Quiet:         true,
+		RequireSigned: true,
 	})
 	recordBootRepositoryRollback(data, result)
 	if result == nil {
@@ -323,6 +342,7 @@ func bootstrapAnsible(opts NativeBootstrapOptions, data *BootData, pkg string, h
 	} else {
 		data.Mode = "online"
 	}
+	opts.report("install")
 	if err := bootInstall(0, controllerBootstrapPackages(), install.PackageOptions{Yes: true, NoTranslation: true, Quiet: true}); err != nil {
 		return failOnlineRepositoryReplacement(data, result, overwrite,
 			fmt.Sprintf("failed to install controller packages: %v", err))
@@ -333,6 +353,7 @@ func bootstrapAnsible(opts NativeBootstrapOptions, data *BootData, pkg string, h
 func prepareOfflineBootstrap(opts NativeBootstrapOptions, data *BootData, pkg string, hasLocalRepo, installController bool) *output.Result {
 	overwrite := !opts.Keep
 	repoDir := bootRepoDir
+	opts.report("offline")
 	data.Mode, data.RepositoryDir = "offline", repoDir
 	if !hasLocalRepo {
 		data.PackagePath = pkg
@@ -369,6 +390,7 @@ func prepareOfflineBootstrap(opts NativeBootstrapOptions, data *BootData, pkg st
 	}
 	data.Changed = true
 	if installController {
+		opts.report("install")
 		if err := bootInstall(0, controllerBootstrapPackages(), install.PackageOptions{Yes: true, NoTranslation: true, LocalOnly: true, Quiet: true}); err != nil {
 			return failOfflineRepositoryReplacement(data, backupInfo, overwrite,
 				fmt.Sprintf("failed to install controller packages from local repository: %v", err))

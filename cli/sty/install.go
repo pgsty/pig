@@ -27,6 +27,9 @@ const DefaultDir = "~/pigsty"
 type installOptions struct {
 	Overwrite  bool
 	AcceptEULA bool
+	// Setup validates the private project and provisions the controller
+	// before publishing it. Standalone init only extracts the release.
+	prepareProject func(stage string) error
 }
 
 // installPigsty stages a complete final tree beside the target and
@@ -41,7 +44,7 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 	if err != nil {
 		return err
 	}
-	if targetExists {
+	if targetExists && options.prepareProject == nil {
 		logrus.Warnf("overwriting existing directory transactionally: %s", resolvedTarget)
 	}
 
@@ -77,7 +80,12 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 			return fmt.Errorf("failed to stage existing installation: %w", err)
 		}
 	}
-	if err := extractPigsty(srcTarball, stage); err != nil {
+	if options.prepareProject == nil {
+		err = extractPigsty(srcTarball, stage)
+	} else {
+		err = extractPigstyProject(srcTarball, stage, true)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to stage pigsty archive: %w", err)
 	}
 	for i := len(preservedDirectoryModes) - 1; i >= 0; i-- {
@@ -88,8 +96,13 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 	}
 	if license.Manager.Valid {
 		licensePath := filepath.Join(stage, "EULA.md")
-		if err := os.WriteFile(licensePath, embeddedEULA, 0644); err != nil {
+		if err := utils.AtomicWriteFile(licensePath, embeddedEULA, 0644); err != nil {
 			return fmt.Errorf("failed to stage EULA: %w", err)
+		}
+	}
+	if options.prepareProject != nil {
+		if err := options.prepareProject(stage); err != nil {
+			return err
 		}
 	}
 	if err := os.Chmod(stage, rootMode); err != nil {
@@ -102,6 +115,9 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 		return err
 	}
 	stageOwned = false
+	if options.prepareProject != nil {
+		return nil
+	}
 
 	logrus.Infof("pigsty installed: %s", resolvedTarget)
 	logrus.Infof("next steps:")
@@ -295,7 +311,14 @@ func unusedSiblingPath(parent, pattern string) (string, error) {
 // files (pigsty.yml and files/pki/*) from an existing installation under
 // internal/archive's decompression-bomb and symlink safety limits.
 func extractPigsty(data []byte, dst string) error {
+	return extractPigstyProject(data, dst, false)
+}
+
+func extractPigstyProject(data []byte, dst string, setup bool) error {
 	return archive.ExtractTarGzOverlay(bytes.NewReader(data), dst, func(relPath string) bool {
+		if setup && setupProtectedFile(relPath, dst) {
+			return true
+		}
 		if isProtectedFile(relPath, dst) {
 			logrus.Debugf("skipping protected file: %s", relPath)
 			return true
