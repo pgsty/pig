@@ -165,6 +165,15 @@ func TestBuildExpirePlanEmbedsDryRunOutput(t *testing.T) {
 		t.Fatalf("unexpected policy confirmation: %s, %s", plan.Confirmation, plan.NextActions[0].Command)
 	}
 
+	if plan.Affects[0].Name != "auto" || !strings.Contains(plan.Affects[0].Detail, "multiple repositories") {
+		t.Errorf("unqualified expire scope: %+v", plan.Affects)
+	}
+	cfg.Repo = "2"
+	selected := BuildExpirePlan(cfg, &ExpireOptions{})
+	if selected.Affects[0].Name != "repo2" || !strings.Contains(selected.Command, "--repo 2") {
+		t.Errorf("explicit repository lost: %+v", selected)
+	}
+
 	if gotStanza != "pg-meta" {
 		t.Errorf("dry-run should run against the resolved stanza, got %q", gotStanza)
 	}

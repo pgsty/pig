@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"pig/cli/ext"
@@ -2433,5 +2434,31 @@ func TestQuietRestorePreservesOtherDiagnostics(t *testing.T) {
 	})
 	if got != "independent diagnostic" {
 		t.Fatalf("stderr = %q", got)
+	}
+}
+
+func TestPITRUsesOneEffectiveRecoveryTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, input := range []string{"2026-12-01 08:24:05.800+08", "2026-12-01", "9:30:00", "12:30:00.123", "2026-12-01T12:34:56+05:30"} {
+			original := &Options{Time: input, Plan: true}
+			opts := withRecoveryTime(original)
+			want := pgbackrest.NormalizeRestoreTime(input)
+			if original.Time != input || !strings.Contains(want, " ") || strings.Contains(want, ".") {
+				t.Fatalf("input %q changed or did not resolve to an absolute second: %q", input, want)
+			}
+			time.Sleep(24 * time.Hour)
+			plan := BuildPlan(&SystemState{DataDir: "/managed"}, opts)
+			_, result := targetTypeValueFromOptions(opts)
+			for _, got := range []string{plan.Command, plan.Expected, fmt.Sprint(plan.Affects), fmt.Sprint(plan.Preconditions),
+				plan.NextActions[0].Command, restoreOptionsFromPITR(opts).Time, result} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("input %q: missing pinned target %q in %q", input, want, got)
+				}
+			}
+		}
+	})
+	plan := BuildPlan(&SystemState{}, &Options{Time: "2026-12-01 08:24:05.800+08", Plan: true})
+	if strings.Contains(fmt.Sprint(plan), ".800") || !strings.Contains(plan.Expected, "08:24:05+08") {
+		t.Fatalf("plan describes a different instant: %+v", plan)
 	}
 }

@@ -211,8 +211,20 @@ func runWorkflow(opts *Options, showPlan bool, out io.Writer) workflowOutcome {
 	return outcome
 }
 
+// Pin relative clocks on a private copy before checks, confirmation or service
+// changes. A restore that crosses midnight must keep the reviewed date.
+func withRecoveryTime(opts *Options) *Options {
+	if opts == nil || opts.Time == "" {
+		return opts
+	}
+	pinned := *opts
+	pinned.Time = pgbackrest.NormalizeRestoreTime(opts.Time)
+	return &pinned
+}
+
 // Execute performs the PITR workflow for text CLI mode.
 func Execute(opts *Options) error {
+	opts = withRecoveryTime(opts)
 	out := pitrOutputWriter(opts)
 	outcome := runWorkflow(opts, true, out)
 	if outcome.err != nil {
@@ -235,6 +247,7 @@ func ExecuteResult(opts *Options) *output.Result {
 	if err := ValidateOptions(opts); err != nil {
 		return output.Fail(output.CodePITRInvalidArgs, err.Error())
 	}
+	opts = withRecoveryTime(opts)
 	if !opts.Plan && !opts.Yes {
 		cfg, _, err := pgbackrest.ConfirmationConfig(pgbackrestConfigFromPITR(opts))
 		if err != nil {

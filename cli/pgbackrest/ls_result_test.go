@@ -212,7 +212,7 @@ pg1-path=/third
 	}
 	rows, err := loadStanzaList(cfg)
 	want := []StanzaListItem{
-		{Name: "two", PGPath: "/second", PGPort: "5432"},
+		{Name: "two", PGPath: "/first", PGPort: "5432"},
 		{Name: "one", PGPort: "5432"},
 		{Name: "two", PGPath: "/third", PGPort: "5432"},
 	}
@@ -265,5 +265,27 @@ printf '[selected]\npg1-path=/fixture/data\n'
 	t.Setenv("PATH", dir)
 	if got := GetPgPathFromConfig(path, "selected", "fixture-dbsu"); got != "/fixture/data" {
 		t.Fatalf("target from native config path = %q", got)
+	}
+}
+
+func TestStanzaListMatchesFirstRestorePathAndItsPort(t *testing.T) {
+	for _, tc := range []struct{ config, path, port string }{
+		{"pg2-port=5402\npg1-path=/one\npg2-path=/two\npg1-port=5401\n", "/one", "5401"},
+		{"pg2-port=5402\npg2-path=/two\npg1-path=/one\npg1-port=5401\n", "/two", "5402"},
+		{"pg-path=/legacy\npg1-port=5401\n", "/legacy", "5401"},
+		{"pg2-path=/two\npg1-port=5401\n", "/two", "5432"},
+	} {
+		cfg := &Config{ConfigPath: writePgBackRestConfig(t, "[demo]\n"+tc.config), Stanza: "demo"}
+		rows, err := loadStanzaList(cfg)
+		if err != nil || len(rows) != 1 || rows[0].PGPath != tc.path || rows[0].PGPort != tc.port {
+			t.Fatalf("config %q: rows=%+v, err=%v", tc.config, rows, err)
+		}
+		opts := &RestoreOptions{Default: true}
+		if plan := BuildRestorePlan(cfg, opts); plan.Affects[0].Name != tc.path {
+			t.Fatalf("config %q: plan=%+v", tc.config, plan.Affects)
+		}
+		if args := buildRestoreArgs(cfg, opts, ""); !slices.Contains(args, "--pg1-path="+tc.path) {
+			t.Fatalf("config %q: args=%q", tc.config, args)
+		}
 	}
 }

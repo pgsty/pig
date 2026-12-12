@@ -2,7 +2,6 @@
 package pgbackrest
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -68,10 +67,8 @@ var (
 	sectionRegex = regexp.MustCompile(`^\[([^\]:]+)\]`)
 	// repoConfigRegex matches repo config lines like "repo1-type = posix"
 	repoConfigRegex = regexp.MustCompile(`^(repo\d+)-(.+?)\s*=\s*(.+)$`)
-	// pgPathRegex matches pg path config like "pg1-path = /pg/data"
-	pgPathRegex = regexp.MustCompile(`^pg\d*-path\s*=\s*(.+)$`)
-	// pgPortRegex matches pg port config like "pg1-port = 5432"
-	pgPortRegex = regexp.MustCompile(`^pg\d*-port\s*=\s*(.+)$`)
+	// An unnumbered pg-path/pg-port denotes pg1.
+	pgSettingRegex = regexp.MustCompile(`^pg(\d*)-(path|port)\s*=\s*(.+)$`)
 )
 
 // GetStanza extracts the first non-global stanza name from config file.
@@ -106,10 +103,7 @@ func ListStanzaNames(configPath, dbsu string) ([]string, error) {
 		return nil, fmt.Errorf("%w: cannot read config file: %v", ErrConfigNotFound, err)
 	}
 
-	rows, err := parseStanzaConfigs(content)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing config file: %w", err)
-	}
+	rows := parseStanzaConfigs(content, "")
 	var stanzas []string
 	for _, row := range rows {
 		stanzas = append(stanzas, row.Name)
@@ -117,29 +111,15 @@ func ListStanzaNames(configPath, dbsu string) ([]string, error) {
 	return stanzas, nil
 }
 
-// GetPgPathFromConfig reads pg1-path from the stanza section in config file.
-// Uses DBSU privilege escalation if needed.
+// GetPgPathFromConfig uses the same first path in file order as stanza listing.
 func GetPgPathFromConfig(configPath, stanza, dbsu string) string {
 	content, err := readConfigFile(configPath, dbsu)
 	if err != nil {
 		return ""
 	}
-
-	inStanza := false
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if matches := sectionRegex.FindStringSubmatch(line); matches != nil {
-			inStanza = matches[1] == stanza
-			continue
-		}
-		if inStanza {
-			if matches := pgPathRegex.FindStringSubmatch(line); matches != nil {
-				return strings.TrimSpace(matches[1])
-			}
+	for _, row := range parseStanzaConfigs(content, stanza) {
+		if row.Name == stanza && row.PGPath != "" {
+			return row.PGPath
 		}
 	}
 	return ""

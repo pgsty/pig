@@ -45,7 +45,6 @@ type RestoreOptions struct {
 var (
 	lsnRegex      = regexp.MustCompile(`^[0-9A-Fa-f]+/[0-9A-Fa-f]+$`)
 	dateOnlyRegex = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	timeOnlyRegex = regexp.MustCompile(`^\d{2}:\d{2}:\d{2}$`)
 	timelineRegex = regexp.MustCompile(`^(latest|current|[1-9][0-9]*|0x[0-9A-Fa-f]+)$`)
 )
 
@@ -349,14 +348,11 @@ func normalizeTime(t string) string {
 	// Time only: 12:00:00 -> today 12:00:00+TZ. The target date is constructed
 	// explicitly: parsing a bare clock time would land in year 0, where Go
 	// resolves LMT offsets (e.g. +08:05 for Asia/Shanghai).
-	if timeOnlyRegex.MatchString(t) {
-		if parsed, err := time.ParseInLocation("15:04:05", t, loc); err == nil {
-			now := time.Now().In(loc)
-			target := time.Date(now.Year(), now.Month(), now.Day(),
-				parsed.Hour(), parsed.Minute(), parsed.Second(), 0, loc)
-			return target.Format("2006-01-02 15:04:05") + localOffsetSuffix(target)
-		}
-		return t
+	if parsed, err := time.ParseInLocation("15:04:05", t, loc); err == nil {
+		now := time.Now().In(loc)
+		target := time.Date(now.Year(), now.Month(), now.Day(),
+			parsed.Hour(), parsed.Minute(), parsed.Second(), 0, loc)
+		return target.Format("2006-01-02 15:04:05") + localOffsetSuffix(target)
 	}
 
 	// Datetime without timezone: 2025-01-01 12:00:00 -> 2025-01-01 12:00:00+TZ

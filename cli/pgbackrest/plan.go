@@ -161,6 +161,12 @@ func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
 	if _, ambiguous := errors.AsType[ambiguousStanzas](configErr); ambiguous {
 		return blockedStanzaPlan(buildExpireCommand(cmdCfg, opts, true, false), confirmation, configErr)
 	}
+	repo := "auto"
+	if effCfg.Repo != "" {
+		repo = "repo" + effCfg.Repo
+	} else {
+		target += " (pgBackRest may expire backups in multiple repositories)"
+	}
 	plan := &output.Plan{
 		Command:      buildExpireCommand(cmdCfg, opts, true, false),
 		Boundary:     pgBackRestBoundary,
@@ -171,7 +177,7 @@ func BuildExpirePlan(cfg *Config, opts *ExpireOptions) *output.Plan {
 			{Step: 3, Description: "Execute pgBackRest expire only when run without --plan"},
 		},
 		Affects: []output.Resource{
-			{Type: "repository", Name: restoreRepoName(effCfg), Impact: "delete", Detail: target},
+			{Type: "repository", Name: repo, Impact: "delete", Detail: target},
 		},
 		Expected: "Expired backups and WAL archives are removed by pgBackRest policy",
 		Risks: []string{

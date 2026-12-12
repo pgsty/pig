@@ -156,7 +156,7 @@ func withSelectedStanza(opts *Options, cfg *pgbackrest.Config) *Options {
 // BuildPlan constructs a structured execution plan for PITR.
 // The plan content must remain consistent with actual execution steps (NFR9).
 func BuildPlan(state *SystemState, opts *Options) *output.Plan {
-	opts = withSelectedStanza(opts, statePBConfig(state))
+	opts = withSelectedStanza(withRecoveryTime(opts), statePBConfig(state))
 	return &output.Plan{
 		Command:       buildCommand(opts),
 		Boundary:      buildPITRBoundary(state),
@@ -319,6 +319,7 @@ func ConfirmationOperation() output.OperationMeta {
 }
 
 func ConfirmationNextActions(opts *Options) []output.NextAction {
+	opts = withRecoveryTime(opts)
 	return []output.NextAction{
 		{Command: buildCommandWith(opts, false, true), Reason: "execute PITR after explicit confirmation", Required: true},
 		{Command: buildCommandWith(opts, true, false), Reason: "preview PITR prechecks and lifecycle steps", Required: false},

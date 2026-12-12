@@ -2,6 +2,7 @@ package pgbackrest
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"sort"
 	"strconv"
@@ -131,11 +132,7 @@ func loadStanzaList(cfg *Config) ([]StanzaListItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := parseStanzaConfigs(content)
-	if err != nil {
-		return nil, fmt.Errorf("error reading config: %w", err)
-	}
-	return rows, nil
+	return parseStanzaConfigs(content, ""), nil
 }
 
 // Listing repositories and stanzas only requires a readable configuration.
@@ -255,37 +252,41 @@ func repoDisplayLocation(repo RepoListItem) string {
 	}
 }
 
-func parseStanzaConfigs(content string) ([]StanzaListItem, error) {
+// Keep the first path in each stanza, pairing it only with the same instance's
+// port. Ports may appear before their paths. An explicit stanza bypasses the
+// listing filter, as it does for restore.
+func parseStanzaConfigs(content, selected string) []StanzaListItem {
 	var stanzas []StanzaListItem
 	var current *StanzaListItem
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-
+	var instance string
+	var ports map[string]string
+	for line := range strings.SplitSeq(content, "\n") {
+		line = strings.TrimSpace(line)
 		if matches := sectionRegex.FindStringSubmatch(line); matches != nil {
 			section := matches[1]
 			current = nil
-			if !strings.HasPrefix(section, "global") {
-				stanzas = append(stanzas, StanzaListItem{Name: section, PGPort: "5432"})
-				current = &stanzas[len(stanzas)-1]
+			if (selected == "" && strings.HasPrefix(section, "global")) || (selected != "" && section != selected) {
+				continue
 			}
+			stanzas = append(stanzas, StanzaListItem{Name: section, PGPort: "5432"})
+			current = &stanzas[len(stanzas)-1]
+			instance, ports = "1", make(map[string]string)
 			continue
 		}
-
-		if current != nil {
-			if matches := pgPathRegex.FindStringSubmatch(line); matches != nil {
-				current.PGPath = strings.TrimSpace(matches[1])
-			}
-			if matches := pgPortRegex.FindStringSubmatch(line); matches != nil {
-				current.PGPort = strings.TrimSpace(matches[1])
-			}
+		if current == nil {
+			continue
 		}
+		matches := pgSettingRegex.FindStringSubmatch(line)
+		if matches == nil {
+			continue
+		}
+		index, value := cmp.Or(matches[1], "1"), strings.TrimSpace(matches[3])
+		if matches[2] == "port" {
+			ports[index] = value
+		} else if current.PGPath == "" {
+			instance, current.PGPath = index, value
+		}
+		current.PGPort = cmp.Or(ports[instance], "5432")
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return stanzas, nil
+	return stanzas
 }
