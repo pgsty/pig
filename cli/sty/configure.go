@@ -135,9 +135,16 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 
 func (d *ConfigureData) reviewScope(template, candidate *inventory.Document, opts ConfigureOptions, provided int) {
 	t := candidate.Topology()
-	bound := min(provided, templateHostSlots(d.Mode, template.Topology()))
-	if opts.Skip {
-		bound = 0
+	// conf replaces by octet even across a gap. Count only mappings that
+	// moved a host declaration, independently of setup's consecutive slots.
+	declared := template.Topology().Hosts
+	bound := 0
+	if !opts.Skip {
+		for _, pair := range d.IPReplacements {
+			if slices.Contains(declared, pair.From) && slices.Contains(t.Hosts, pair.To) {
+				bound++
+			}
+		}
 	}
 	if len(t.Hosts) > 0 && bound < provided && opts.PrimaryIP != "" && !strings.HasPrefix(d.Mode, "build/") {
 		d.previewDeployment = true

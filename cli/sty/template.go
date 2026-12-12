@@ -64,7 +64,7 @@ func (d *TemplateData) Text() string {
 		}
 	}
 	if d.Skipped > 0 {
-		lines = append(lines, fmt.Sprintf("Skipped %d unreadable or unsupported templates.", d.Skipped))
+		lines = append(lines, fmt.Sprintf("Unreadable or unsupported templates · %d skipped", d.Skipped))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -200,6 +200,9 @@ func Templates(home, name, version string) *output.Result {
 		data.Home, data.Source = "", "examples"
 		data.Templates = starterCatalog(name, pg)
 		if len(data.Templates) == 0 {
+			if pg != 0 && name != "" && len(starterCatalog(name, 0)) > 0 {
+				return unsupportedTemplateMajor(name, pg)
+			}
 			return output.Fail(output.CodeStyConfigureTemplateNotFound, "no matching built-in example. Use -H with an installed project for its full catalog")
 		}
 		return output.OK("Built-in examples · install Pigsty for the project catalog", data)
@@ -260,6 +263,10 @@ func (d *TemplateData) scan(pg int) error {
 	return nil
 }
 
+func unsupportedTemplateMajor(mode string, pg int) *output.Result {
+	return output.Fail(output.CodeStyConfigureInvalidArgs, fmt.Sprintf("%s cannot select PostgreSQL %d. List alternatives with pig sty template --pg %d", mode, pg, pg))
+}
+
 func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *output.Result) {
 	mode, path, err := resolveTemplatePath(home, name)
 	if err != nil {
@@ -272,7 +279,7 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 	prepared, err := preparePGTemplate(doc, mode, pg)
 	if err != nil || pg != 0 && prepared.EffectivePGVersion != pg {
 		if pg != 0 {
-			return TemplateInfo{}, output.Fail(output.CodeStyConfigureInvalidArgs, fmt.Sprintf("%s cannot select PostgreSQL %d. List alternatives with pig sty template --pg %d", mode, pg, pg))
+			return TemplateInfo{}, unsupportedTemplateMajor(mode, pg)
 		}
 		return TemplateInfo{}, output.Fail(output.CodeStyInventoryInvalid, "could not prepare the selected template")
 	}

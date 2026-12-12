@@ -118,3 +118,22 @@ func TestCandidateActionsKeepBothPaths(t *testing.T) {
 		t.Fatal(actions)
 	}
 }
+
+func TestConfigureCountsHostBindingsAcrossGaps(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	template := strings.Replace(setupTemplate, "10.10.10.10: {}", "10.10.10.10: {}\n        # 10.10.10.11: {}\n        10.10.10.12: {}", 1)
+	setupFile(t, filepath.Join(home, "conf", "meta.yml"), template)
+	r := ConfigureNative(ConfigureOptions{PigstyHome: home, Mode: "meta", Region: "default", Generate: true,
+		PrimaryIP: "192.0.2.10,192.0.2.11,192.0.2.12", DisablePreflight: true, NonInteractive: true})
+	if !r.Success {
+		t.Fatal(r.Text())
+	}
+	d := r.Data.(*ConfigureData)
+	if len(d.IPReplacements) != 3 || d.HostCount != 2 || d.BoundIPs != 2 || !strings.Contains(r.Text(), "2 of 3 IPs") || !strings.Contains(r.Text(), "--plan") {
+		t.Fatal(r.Text())
+	}
+	if item, fail := inspectTemplate(home, "meta", 0, false); fail != nil || item.IPSlots != 1 || item.Hosts != 2 {
+		t.Fatal(item, fail)
+	}
+}

@@ -24,7 +24,6 @@ func (d *SummaryData) Text() string {
 	var rows [][]string
 	for _, g := range d.Groups {
 		if len(rows) == 12 {
-			lines = append(lines, fmt.Sprintf("%d more groups in -o json", len(d.Groups)-len(rows)))
 			break
 		}
 		var hosts []string
@@ -40,8 +39,11 @@ func (d *SummaryData) Text() string {
 	if len(rows) != 0 {
 		lines = append(lines, strings.TrimSuffix(output.RenderTable([]string{"GROUP", "MODULES", "N", "DECLARED MEMBERS"}, rows), "\n"))
 	}
+	if len(rows) < len(d.Groups) {
+		lines = append(lines, fmt.Sprintf("Showing %d of %d groups. Use -o json for all members.", len(rows), len(d.Groups)))
+	}
 	if d.Draft {
-		lines = append(lines, "Review "+d.ReviewReason()+" before deployment.")
+		lines = append(lines, "Draft · "+d.ReviewReason()+". Review before deployment.")
 	}
 	return strings.Join(lines, "\n")
 }

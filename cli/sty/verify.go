@@ -76,8 +76,8 @@ func (d *VerifyData) Text() string {
 		lines = append(lines, "  Patroni · "+strings.Join(leaders, ", "))
 	}
 	lines = append(lines, issues...)
-	if more := d.Unknown + d.Failed - len(issues); more > 0 {
-		lines = append(lines, fmt.Sprintf("  %d more results in -o json", more))
+	if total := d.Unknown + d.Failed; total > len(issues) {
+		lines = append(lines, fmt.Sprintf("Showing %d of %d issues. Use -o json for all checks.", len(issues), total))
 	}
 	return strings.Join(lines, "\n")
 }

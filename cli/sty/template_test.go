@@ -11,6 +11,9 @@ import (
 
 func TestTemplateCatalogIsLocalAndUsesRenderer(t *testing.T) {
 	home := t.TempDir()
+	if r := Templates(home, "infra", "17"); r.ExitCode() != 2 || !strings.Contains(r.Message, "template --pg 17") {
+		t.Fatal(r.Text())
+	}
 	r := Templates(home, "trio", "17")
 	if !r.Success || r.Data.(*TemplateData).Source != "examples" || r.Data.(*TemplateData).Templates[0].IPSlots != 3 {
 		t.Fatal(r.Text())
