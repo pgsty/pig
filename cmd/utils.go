@@ -193,15 +193,6 @@ func emptySelector(cmd *cobra.Command, names []string) string {
 	return ""
 }
 
-func rejectEmptySelectors(module int, names ...string) cobra.PositionalArgs {
-	return func(cmd *cobra.Command, _ []string) error {
-		if name := emptySelector(cmd, names); name != "" {
-			return preRunParamError(module, cmd, "invalid target", "--"+name+" must not be empty")
-		}
-		return nil
-	}
-}
-
 // Project commands validate before controller discovery. Show one synopsis
 // without echoing unexpected positionals or printing the entire flag catalog.
 func projectArgs(module int, count cobra.PositionalArgs, selectors ...string) cobra.PositionalArgs {
