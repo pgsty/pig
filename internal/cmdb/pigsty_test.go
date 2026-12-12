@@ -208,15 +208,7 @@ func TestInspectManagedInventoryScriptRefusesThirdPartyWithoutMutation(t *testin
 }
 
 func TestDisablePlanIsReadOnlyAndRefusesThirdPartyDirective(t *testing.T) {
-	home, err := os.MkdirTemp(".", ".cmdb-disable-plan-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, err = filepath.Abs(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := symlinkFreeTempDir(t)
 	configPath := filepath.Join(home, "ansible.cfg")
 	before := []byte("[defaults]\ninventory = inventory.sh\n")
 	if err := os.WriteFile(configPath, before, 0o600); err != nil {
@@ -257,15 +249,7 @@ func TestDisablePlanIsReadOnlyAndRefusesThirdPartyDirective(t *testing.T) {
 }
 
 func TestEnablePlanRechecksUnchangedManagedScriptBeforeSwitch(t *testing.T) {
-	home, err := os.MkdirTemp(".", ".cmdb-enable-plan-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, err = filepath.Abs(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := symlinkFreeTempDir(t)
 	configPath := filepath.Join(home, "ansible.cfg")
 	configBefore := []byte("[defaults]\ninventory = pigsty.yml\n")
 	if err := os.WriteFile(configPath, configBefore, 0o600); err != nil {
@@ -307,15 +291,7 @@ func TestEnablePlanRechecksUnchangedManagedScriptBeforeSwitch(t *testing.T) {
 func TestEnablePlanRollsBackScriptWhenConfigCommitFails(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "existing"}[existing], func(t *testing.T) {
-			home, err := os.MkdirTemp(".", ".cmdb-enable-rollback-*")
-			if err != nil {
-				t.Fatal(err)
-			}
-			home, err = filepath.Abs(home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(home)
+			home := symlinkFreeTempDir(t)
 			configPath := filepath.Join(home, "ansible.cfg")
 			configBefore := []byte("[defaults]\ninventory = pigsty.yml\n")
 			if err := os.WriteFile(configPath, configBefore, 0o600); err != nil {
@@ -371,15 +347,7 @@ func TestEnablePlanRollsBackScriptWhenConfigCommitFails(t *testing.T) {
 }
 
 func TestDisablePigstyInventoryUsesNarrowPatch(t *testing.T) {
-	home, err := os.MkdirTemp(".", ".cmdb-source-test-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, err = filepath.Abs(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := symlinkFreeTempDir(t)
 	configPath := filepath.Join(home, "ansible.cfg")
 	before := []byte("[defaults]\n# inventory note\ninventory   = inventory.sh  # active\nroles_path = roles\n\n[ssh_connection]\npipelining = True\n")
 	if err := os.WriteFile(configPath, before, 0o640); err != nil {

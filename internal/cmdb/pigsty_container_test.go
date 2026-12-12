@@ -194,15 +194,7 @@ func testContainerSourceSwitch(t *testing.T, expectedTarget string) {
 	if !exists {
 		t.Fatal("container connection has no test password")
 	}
-	home, err := os.MkdirTemp(".", ".cmdb-container-source-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, err = filepath.Abs(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := symlinkFreeTempDir(t)
 	passfile := filepath.Join(home, "pgpass")
 	line := strings.Join([]string{parsed.Hostname(), parsed.Port(), strings.TrimPrefix(parsed.Path, "/"), parsed.User.Username(), password}, ":") + "\n"
 	if err := os.WriteFile(passfile, []byte(line), 0o600); err != nil {
