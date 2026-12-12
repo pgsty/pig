@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,11 +68,10 @@ func TestDoRemoveUninstallFlagsAreIndependent(t *testing.T) {
 
 func TestDoForwardsNativeArgsPrivately(t *testing.T) {
 	home, inventory, format := config.PigstyHome, config.PigstyConfig, config.OutputFormat
-	level, logger := logrus.GetLevel(), logrus.StandardLogger().Out
+	level := logrus.GetLevel()
 	t.Cleanup(func() {
 		config.PigstyHome, config.PigstyConfig, config.OutputFormat = home, inventory, format
 		logrus.SetLevel(level)
-		logrus.SetOutput(logger)
 	})
 	dir := t.TempDir()
 	config.PigstyHome, config.PigstyConfig = dir, filepath.Join(dir, "inventory.yml")
@@ -82,7 +80,10 @@ func TestDoForwardsNativeArgsPrivately(t *testing.T) {
 	}
 	script := `#!/bin/sh
 printf '%s\n' "$@" > "$RECORD"
-if [ "$ECHO_ARGS" = yes ]; then printf '%s\n' "$*" >&2; fi
+if [ "$OUTPUT_MODE" != text ]; then
+    printf '%s\n' "$*"
+    printf '%s\n' "$*" >&2
+fi
 exit "$STATUS"
 `
 	if err := os.WriteFile(filepath.Join(dir, "ansible-playbook"), []byte(script), 0700); err != nil {
@@ -99,20 +100,15 @@ exit "$STATUS"
 					path := filepath.Join(t.TempDir(), "argv")
 					t.Setenv("RECORD", path)
 					t.Setenv("STATUS", status)
-					if mode != "text" && status == "1" {
-						t.Setenv("ECHO_ARGS", "yes")
-					}
-					var logs bytes.Buffer
-					logrus.SetOutput(&logs)
-					var err error
-					stdout := captureStdout(t, func() {
-						err = command.RunE(command, []string{"pg-app", "app", "-e", marker})
+					t.Setenv("OUTPUT_MODE", mode)
+					stdout, stderr, err := captureCommandStreams(t, func() error {
+						return command.RunE(command, []string{"pg-app", "app", "-e", marker})
 					})
-					if (err == nil) != (status == "0") || strings.Contains(stdout+logs.String(), marker) || (err != nil && strings.Contains(err.Error(), marker)) {
+					if (err == nil) != (status == "0") || strings.Contains(stdout+stderr, marker) || (err != nil && strings.Contains(err.Error(), marker)) {
 						t.Fatalf("unexpected status or unredacted output for %s", command.Name())
 					}
-					if mode != "text" && !strings.Contains(stdout, "pg-app") {
-						t.Fatal("missing public target information")
+					if mode != "text" && (!strings.Contains(stdout, "pg-app") || !strings.Contains(stdout, "output_redacted")) {
+						t.Fatal("missing public target information or redaction indicator")
 					}
 					if argv, err := os.ReadFile(path); err != nil || !strings.HasSuffix(string(argv), "-e\n"+marker+"\n") {
 						t.Fatalf("native arguments not forwarded: %v", err)
