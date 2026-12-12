@@ -17,14 +17,18 @@ type doParams func() map[string]interface{}
 type doExecutor func(args []string) error
 
 func doRunE(operation string, params doParams, execute doExecutor) func(*cobra.Command, []string) error {
-	return func(_ *cobra.Command, args []string) error {
+	return func(cmd *cobra.Command, args []string) error {
 		var values map[string]interface{}
 		if params != nil {
 			values = params()
 		}
-		return runLegacyStructured(output.MODULE_DO, operation, args, values, func() error {
-			return execute(args)
-		})
+		run := func() error { return execute(args) }
+		// Only these playbooks forward opaque arguments after the two PIG
+		// operands. Ansible can echo those values even on failure.
+		if len(args) > 2 && (cmd.Name() == "pgsql-user" || cmd.Name() == "pgsql-db") {
+			return runLegacyStructuredSensitiveWithNextActions(output.MODULE_DO, operation, args[:2], values, nil, run)
+		}
+		return runLegacyStructured(output.MODULE_DO, operation, args, values, run)
 	}
 }
 

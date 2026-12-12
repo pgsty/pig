@@ -8,20 +8,17 @@ import (
 	"path/filepath"
 	"pig/internal/config"
 	"pig/internal/utils"
-	"strings"
 
 	"github.com/sirupsen/logrus"
 )
 
 // RunPlaybook runs the ansible playbook with the given inventory and args
 func RunPlaybook(inventory string, args []string) error {
-	logrus.Debugf("run playbook with inventory: %s, args: %v", inventory, strings.Join(args, " "))
 	return runAnsibleTool("ansible-playbook", inventory, args)
 }
 
 // RunAnsible will run ansible command on pigsty home dir
 func RunAnsible(inventory string, args []string) error {
-	logrus.Debugf("run ansible command: %s", strings.Join(args, " "))
 	return runAnsibleTool("ansible", inventory, args)
 }
 
@@ -75,6 +72,7 @@ func runAnsibleTool(binary, inventory string, args []string) error {
 		command = append(command, "-i", inventory)
 	}
 	command = append(command, args...)
-	logrus.Infof("run: %s", strings.Join(command, " "))
+	// Native arguments may include extra variables supplied after "--".
+	logrus.Infof("run: %s (%d arguments)", binary, len(command)-1)
 	return utils.CommandInDir(command, config.PigstyHome)
 }

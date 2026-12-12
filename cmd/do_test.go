@@ -1,8 +1,16 @@
 package cmd
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"pig/internal/config"
+
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/cobra"
 )
 
 func TestDoCommandUseStringsDescribeArgs(t *testing.T) {
@@ -56,5 +64,61 @@ func TestDoRemoveUninstallFlagsAreIndependent(t *testing.T) {
 	}
 	if doPgsqlRmUninstall || !doRedisRmUninstall {
 		t.Fatalf("redis flag leaked: pgsql=%v redis=%v", doPgsqlRmUninstall, doRedisRmUninstall)
+	}
+}
+
+func TestDoForwardsNativeArgsPrivately(t *testing.T) {
+	home, inventory, format := config.PigstyHome, config.PigstyConfig, config.OutputFormat
+	level, logger := logrus.GetLevel(), logrus.StandardLogger().Out
+	t.Cleanup(func() {
+		config.PigstyHome, config.PigstyConfig, config.OutputFormat = home, inventory, format
+		logrus.SetLevel(level)
+		logrus.SetOutput(logger)
+	})
+	dir := t.TempDir()
+	config.PigstyHome, config.PigstyConfig = dir, filepath.Join(dir, "inventory.yml")
+	if err := os.WriteFile(config.PigstyConfig, []byte("all: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$RECORD"
+if [ "$ECHO_ARGS" = yes ]; then printf '%s\n' "$*" >&2; fi
+exit "$STATUS"
+`
+	if err := os.WriteFile(filepath.Join(dir, "ansible-playbook"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	logrus.SetLevel(logrus.DebugLevel)
+	const marker = "example_value=PRIVATE_TEST_MARKER"
+	for _, mode := range []string{"text", "json", "yaml"} {
+		for _, status := range []string{"0", "1"} {
+			for _, command := range []*cobra.Command{doPgsqlUserCmd, doPgsqlDbCmd} {
+				t.Run(command.Name()+"/"+mode+"/"+status, func(t *testing.T) {
+					config.OutputFormat = mode
+					path := filepath.Join(t.TempDir(), "argv")
+					t.Setenv("RECORD", path)
+					t.Setenv("STATUS", status)
+					if mode != "text" && status == "1" {
+						t.Setenv("ECHO_ARGS", "yes")
+					}
+					var logs bytes.Buffer
+					logrus.SetOutput(&logs)
+					var err error
+					stdout := captureStdout(t, func() {
+						err = command.RunE(command, []string{"pg-app", "app", "-e", marker})
+					})
+					if (err == nil) != (status == "0") || strings.Contains(stdout+logs.String(), marker) || (err != nil && strings.Contains(err.Error(), marker)) {
+						t.Fatalf("unexpected status or unredacted output for %s", command.Name())
+					}
+					if mode != "text" && !strings.Contains(stdout, "pg-app") {
+						t.Fatal("missing public target information")
+					}
+					if argv, err := os.ReadFile(path); err != nil || !strings.HasSuffix(string(argv), "-e\n"+marker+"\n") {
+						t.Fatalf("native arguments not forwarded: %v", err)
+					}
+				})
+			}
+		}
 	}
 }

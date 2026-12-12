@@ -63,7 +63,7 @@ func runCommand(args []string, dir string, extraEnv []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command specified")
 	}
-	logrus.Debugf("executing command: %v", args)
+	logrus.Debugf("executing command: %s", args[0])
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = dir
 	if len(extraEnv) > 0 {
