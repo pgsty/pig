@@ -14,29 +14,16 @@ var (
 	doRedisRmUninstall bool
 )
 
-type doParams func() map[string]interface{}
-type doExecutor func(args []string) error
-
-func doRunE(operation string, params doParams, execute doExecutor) func(*cobra.Command, []string) error {
+func doPlaybooksRunE(operation string, build do.PlaybookBuilder) func(*cobra.Command, []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		var values map[string]interface{}
-		if params != nil {
-			values = params()
-		}
-		return runLegacyStructured(output.MODULE_DO, operation, args, values, func() error {
-			return execute(args)
+		return runLegacyStructured(output.MODULE_DO, operation, args, nil, func() error {
+			commands, err := build(args)
+			if err != nil {
+				return err
+			}
+			return do.RunPlaybooks(config.PigstyConfig, commands)
 		})
 	}
-}
-
-func doPlaybooksRunE(operation string, params doParams, build do.PlaybookBuilder) func(*cobra.Command, []string) error {
-	return doRunE(operation, params, func(args []string) error {
-		commands, err := build(args)
-		if err != nil {
-			return err
-		}
-		return do.RunPlaybooks(config.PigstyConfig, commands)
-	})
 }
 
 func isDoRemoval(cmd *cobra.Command) bool {
@@ -115,7 +102,7 @@ var doPgsqlAddCmd = &cobra.Command{
 	  pig do pa        pg-test 10.10.10.12 10.10.10.13
 	  `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-add", nil, do.BuildPgsqlAddCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-add", do.BuildPgsqlAddCommands),
 }
 
 var doPgsqlRmCmd = &cobra.Command{
@@ -146,7 +133,7 @@ var doPgsqlUserCmd = &cobra.Command{
   pig do pg-user    pg-meta dbuser_view
   pig do pu         pg-test test`,
 	Args: cobra.MinimumNArgs(2),
-	RunE: doPlaybooksRunE("pig do pgsql-user", nil, do.BuildPgsqlUserCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-user", do.BuildPgsqlUserCommands),
 }
 
 var doPgsqlDbCmd = &cobra.Command{
@@ -161,7 +148,7 @@ var doPgsqlDbCmd = &cobra.Command{
   pig do pgsql-db pg-meta meta
   pig do pg-db    pg-test test`,
 	Args: cobra.MinimumNArgs(2),
-	RunE: doPlaybooksRunE("pig do pgsql-db", nil, do.BuildPgsqlDBCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-db", do.BuildPgsqlDBCommands),
 }
 
 var doPgsqlExtCmd = &cobra.Command{
@@ -176,7 +163,7 @@ var doPgsqlExtCmd = &cobra.Command{
   pig do pe        pg-meta citus pgvector
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-ext", nil, do.BuildPgsqlExtCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-ext", do.BuildPgsqlExtCommands),
 }
 
 var doPgsqlHbaCmd = &cobra.Command{
@@ -191,7 +178,7 @@ var doPgsqlHbaCmd = &cobra.Command{
   pig do ph        pg-meta
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-hba", nil, do.BuildPgsqlHBACommands),
+	RunE: doPlaybooksRunE("pig do pgsql-hba", do.BuildPgsqlHBACommands),
 }
 
 var doPgsqlSvcCmd = &cobra.Command{
@@ -206,7 +193,7 @@ var doPgsqlSvcCmd = &cobra.Command{
   pig do ps        pg-meta
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-svc", nil, do.BuildPgsqlServiceCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-svc", do.BuildPgsqlServiceCommands),
 }
 
 var doPgmonAddCmd = &cobra.Command{
@@ -221,7 +208,7 @@ var doPgmonAddCmd = &cobra.Command{
   pig do ma        pg-foobar
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doPlaybooksRunE("pig do pgmon-add", nil, do.BuildPgmonAddCommands),
+	RunE: doPlaybooksRunE("pig do pgmon-add", do.BuildPgmonAddCommands),
 }
 
 var doPgmonRmCmd = &cobra.Command{
@@ -251,7 +238,7 @@ var doNodeAddCmd = &cobra.Command{
   pig do na       10.10.10.10,10.10.10.11 # add multiple nodes
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do node-add", nil, do.BuildNodeAddCommands),
+	RunE: doPlaybooksRunE("pig do node-add", do.BuildNodeAddCommands),
 }
 
 var doNodeRmCmd = &cobra.Command{
@@ -283,7 +270,7 @@ var doNodeRepoCmd = &cobra.Command{
 	  modules: local,infra,pgsql,node,extra,mysql,mongo,redis,haproxy,grafana,kube,...
 	  `,
 	Args: cobra.MaximumNArgs(2),
-	RunE: doPlaybooksRunE("pig do node-repo", nil, do.BuildNodeRepoCommands),
+	RunE: doPlaybooksRunE("pig do node-repo", do.BuildNodeRepoCommands),
 }
 
 var doNodePkgCmd = &cobra.Command{
@@ -300,7 +287,7 @@ var doNodePkgCmd = &cobra.Command{
   PS: make sure required repo is available on target nodes
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do node-pkg", nil, do.BuildNodePackageCommands),
+	RunE: doPlaybooksRunE("pig do node-pkg", do.BuildNodePackageCommands),
 }
 
 var doRepoBuildCmd = &cobra.Command{
@@ -313,7 +300,7 @@ var doRepoBuildCmd = &cobra.Command{
   pig do repo-build   # rebuild infra repo
   `,
 	Args: cobra.NoArgs,
-	RunE: doPlaybooksRunE("pig do repo-build", nil, do.BuildRepoBuildCommands),
+	RunE: doPlaybooksRunE("pig do repo-build", do.BuildRepoBuildCommands),
 }
 
 var doRedisAddCmd = &cobra.Command{
@@ -329,7 +316,7 @@ var doRedisAddCmd = &cobra.Command{
   pig do ra        10.10.10.11 6379 6380      # init specific redis instances
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do redis-add", nil, do.BuildRedisAddCommands),
+	RunE: doPlaybooksRunE("pig do redis-add", do.BuildRedisAddCommands),
 }
 
 var doRedisRmCmd = &cobra.Command{

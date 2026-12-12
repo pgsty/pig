@@ -70,11 +70,15 @@ func runAnsibleTool(binary, inventory string, args []string) error {
 		inventory = config.PigstyConfig
 	}
 
+	command := ansibleCommand(binary, inventory, args)
+	logrus.Infof("run: %s", strings.Join(command, " "))
+	return utils.CommandInDir(command, config.PigstyHome)
+}
+
+func ansibleCommand(binary, inventory string, args []string) []string {
 	command := []string{binary}
 	if inventory != "" {
 		command = append(command, "-i", inventory)
 	}
-	command = append(command, args...)
-	logrus.Infof("run: %s", strings.Join(command, " "))
-	return utils.CommandInDir(command, config.PigstyHome)
+	return append(command, args...)
 }

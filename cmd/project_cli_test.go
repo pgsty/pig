@@ -29,7 +29,9 @@ func projectCLI(t *testing.T, dir string, exit int, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestProjectCommandProcess$", "--"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = cleanSubprocessEnv(t, "PIG_TEST_PROJECT_CLI=1", "PATH="+dir, "HOME="+dir, "PWD="+dir,
+	// The helper is a synchronous CLI process. Avoid the race runtime's
+	// one-second exit delay on every individual invocation in shuffled CI.
+	cmd.Env = cleanSubprocessEnv(t, "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0", "PIG_TEST_PROJECT_CLI=1", "PATH="+dir, "HOME="+dir, "PWD="+dir,
 		"PIGSTY_CONFIG=", "PIGSTY_HOME=", "PIGSTY_INVENTORY=", "PIG_NON_INTERACTIVE=1", "PIG_NO_SUDO=1")
 	cmd.Stdin = strings.NewReader("yes\n")
 	var stderr strings.Builder
@@ -63,6 +65,7 @@ func TestRemovalCLI(t *testing.T) {
 		{"pg-rm", "pg-test 192.0.2.1", "192.0.2.1,&pg-test", 1},
 		{"pgsql-rm", "pg-test --uninstall", "pg_rm_pkg=true", 1},
 		{"redis-rm", "192.0.2.1 6379 6380", "redis_port=6380", 2},
+		{"node-rm", "~^pg-(test|dev)[0-9]+$", "~^pg-(test|dev)[0-9]+$", 1},
 		{"node-rm", "pg-test 192.0.2.1", "pg-test,192.0.2.1", 1},
 		{"pgmon-rm", "pg-test", "/infra/targets/pgrds/pg-test.yml", 1},
 	} {
@@ -80,6 +83,11 @@ func TestRemovalCLI(t *testing.T) {
 			}
 			if err := json.Unmarshal([]byte(plan), &p); err != nil || p.Confirmation != "required" || len(p.Actions) != tc.calls || !strings.Contains(p.Actions[tc.calls-1].Description, tc.action) {
 				t.Fatal(plan)
+			}
+			for _, action := range p.Actions {
+				if !strings.Contains(action.Description, " -i ") || !strings.Contains(action.Description, "project/pigsty.yml") {
+					t.Fatal(plan)
+				}
 			}
 			projectCLI(t, dir, 2, append(args, "--plan", "-y")...)
 			projectCLI(t, dir, 7, args...)

@@ -237,10 +237,6 @@ func runLegacyStructured(module int, command string, args []string, params map[s
 	return runLegacyStructuredContract(module, command, "", args, params, nil, fn)
 }
 
-func runLegacyStructuredKind(module int, command, kind string, args []string, params map[string]interface{}, fn func() error) error {
-	return runLegacyStructuredContract(module, command, kind, args, params, nil, fn)
-}
-
 func runLegacyStructuredSensitiveWithNextActions(module int, command string, args []string, params map[string]interface{}, nextActions func() []output.NextAction, fn func() error) error {
 	return runLegacyStructuredContractWithPolicy(module, command, "", args, params, nextActions, legacyStructuredPolicy{RedactCapturedOutput: true}, fn)
 }

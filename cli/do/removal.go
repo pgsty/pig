@@ -2,7 +2,6 @@ package do
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -21,7 +20,7 @@ type Removal struct {
 
 // Keep normal host/group patterns, intersections and exclusions. Never let
 // --limit load an @file or an empty pattern, or echo a connection string.
-var removalSelector = regexp.MustCompile(`^[A-Za-z0-9_.*?:!&\[\]~-]+$`)
+var removalSelector = regexp.MustCompile(`^[A-Za-z0-9_.*?:!&\[\]~^$()+|\\-]+$`)
 
 func PrepareRemoval(name string, args []string, uninstall bool) (*Removal, error) {
 	r := &Removal{command: "pig do " + name, inventory: config.PigstyConfig, binary: "ansible-playbook"}
@@ -73,17 +72,21 @@ func (r *Removal) Plan() *output.Plan {
 		p.Affects = append(p.Affects, output.Resource{Type: "inventory", Name: r.inventory})
 	}
 	for i, args := range r.calls {
-		p.Actions = append(p.Actions, output.Action{Step: i + 1, Description: r.binary + " " + utils.ShellQuoteArgs(args)})
+		p.Actions = append(p.Actions, output.Action{Step: i + 1, Description: r.invocation(args)})
 	}
 	return p
+}
+
+func (r *Removal) invocation(args []string) string {
+	return utils.ShellQuoteArgs(ansibleCommand(r.binary, r.inventory, args))
 }
 
 func (r *Removal) Confirmation() string {
 	var calls []string
 	for _, call := range r.calls {
-		calls = append(calls, utils.ShellQuoteArgs(call))
+		calls = append(calls, r.invocation(call))
 	}
-	return fmt.Sprintf("%s on %s", strings.Join(calls, " then "), r.inventory)
+	return strings.Join(calls, " then ")
 }
 
 func (r *Removal) Execute() error {
