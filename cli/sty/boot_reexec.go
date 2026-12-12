@@ -27,6 +27,10 @@ type ReexecOutcome struct {
 // Go extractor. Existing package/repository helpers still execute ordinary
 // dnf/apt and file commands after the child is root.
 func ReexecBootstrapAsRoot(args []string, stderr io.Writer) ReexecOutcome {
+	return reexecBootstrap(args, stderr, config.IsStructuredOutput(), config.IsStructuredOutput() || os.Getenv("PIG_NON_INTERACTIVE") != "")
+}
+
+func reexecBootstrap(args []string, stderr io.Writer, capture, nonInteractive bool) ReexecOutcome {
 	if os.Getenv("PIG_NO_SUDO") == "1" || os.Getenv("PIG_NO_SUDO") == "true" {
 		return ReexecOutcome{ExitCode: 3, Err: fmt.Errorf("PIG_NO_SUDO forbids sudo")}
 	}
@@ -46,22 +50,25 @@ func ReexecBootstrapAsRoot(args []string, stderr io.Writer) ReexecOutcome {
 		return ReexecOutcome{ExitCode: 3, Err: err, ResourceMissing: true}
 	}
 	sudoArgs := []string{"--", executable}
-	if os.Getenv("PIG_NON_INTERACTIVE") != "" || config.IsStructuredOutput() {
+	if nonInteractive {
 		sudoArgs = append([]string{"-n"}, sudoArgs...)
 	}
 	childArgs := append(sudoArgs, args...)
-	cmd := exec.Command("sudo", childArgs...)
+	return runBootstrapChild(exec.Command("sudo", childArgs...), stderr, capture, nonInteractive)
+}
+
+func runBootstrapChild(cmd *exec.Cmd, stderr io.Writer, capture, nonInteractive bool) ReexecOutcome {
 	var stdout bytes.Buffer
-	if config.IsStructuredOutput() {
+	if capture {
 		cmd.Stdout = &stdout
 	} else {
 		cmd.Stdout = os.Stdout
-		if os.Getenv("PIG_NON_INTERACTIVE") == "" {
-			cmd.Stdin = os.Stdin
-		}
+	}
+	if !nonInteractive {
+		cmd.Stdin = os.Stdin
 	}
 	cmd.Stderr = stderr
-	err = cmd.Run()
+	err := cmd.Run()
 	if err == nil {
 		return ReexecOutcome{Output: stdout.Bytes(), Started: true}
 	}

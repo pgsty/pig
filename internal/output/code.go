@@ -265,6 +265,7 @@ const (
 	CodeStyCMDBInvalidArgs             = MODULE_STY + CAT_PARAM + 8      // Invalid CMDB source or operation arguments
 	CodeStyInitInvalidArgs             = MODULE_STY + CAT_PARAM + 9      // Invalid Pigsty init version or option combination
 	CodeStyReleaseInvalidArgs          = MODULE_STY + CAT_PARAM + 10     // Invalid Pigsty release selector or version
+	CodeStySetupInvalidArgs            = MODULE_STY + CAT_PARAM + 11     // Invalid setup options or template inputs
 	CodeStyCheckPermissionDenied       = MODULE_STY + CAT_PERM + 1       // Check observed a permission or privilege failure
 	CodeStyGrafanaPermissionDenied     = MODULE_STY + CAT_PERM + 2       // Grafana rejected credentials or authorization
 	CodeStyCMDBPermissionDenied        = MODULE_STY + CAT_PERM + 3       // CMDB connection or private file permissions are insufficient
@@ -275,6 +276,7 @@ const (
 	CodeStyGrafanaNetworkFailed        = MODULE_STY + CAT_NETWORK + 2    // Grafana endpoint could not be reached within bounds
 	CodeStyCMDBConnectionFailed        = MODULE_STY + CAT_NETWORK + 3    // Native PostgreSQL CMDB could not be reached within bounds
 	CodeStyReleaseMetadataUnavailable  = MODULE_STY + CAT_NETWORK + 4    // Release metadata endpoints are unavailable
+	CodeStySetupDownloadFailed         = MODULE_STY + CAT_NETWORK + 5    // Could not retrieve the selected source
 	CodeStyConfigureTemplateNotFound   = MODULE_STY + CAT_RESOURCE + 1   // Configure template file not found
 	CodeStyInventoryNotFound           = MODULE_STY + CAT_RESOURCE + 2   // Inventory file not found
 	CodeStyCheckResourceMissing        = MODULE_STY + CAT_RESOURCE + 3   // Pigsty home or required project layout is unavailable
@@ -293,6 +295,7 @@ const (
 	CodeStyGrafanaPlanChanged          = MODULE_STY + CAT_STATE + 2      // Grafana clean plan changed before interactive application
 	CodeStyInitTargetExists            = MODULE_STY + CAT_STATE + 3      // Pigsty init target already exists without --force
 	CodeStyCMDBSourceChanged           = MODULE_STY + CAT_STATE + 6      // Static source bytes changed during a planned operation
+	CodeStySetupConflict               = MODULE_STY + CAT_STATE + 7      // Unsafe target or changed project
 	CodeStyConfigureFailed             = MODULE_STY + CAT_OPERATION + 1  // Configure generation failed
 	CodeStyConfigureWriteFailed        = MODULE_STY + CAT_OPERATION + 2  // Configure output write failed
 	CodeStyEditFailed                  = MODULE_STY + CAT_OPERATION + 3  // Editor or fragment replacement failed
@@ -308,8 +311,10 @@ const (
 	CodeStyBootstrapFailed             = MODULE_STY + CAT_OPERATION + 13 // Pigsty bootstrap execution failed
 	CodeStyReleaseDownloadFailed       = MODULE_STY + CAT_OPERATION + 15 // Pigsty release download failed
 	CodeStyDeployFailed                = MODULE_STY + CAT_OPERATION + 16 // ansible-playbook execution failed
+	CodeStySetupFailed                 = MODULE_STY + CAT_OPERATION + 17 // Setup stage failed
 	CodeStyGrafanaConfirmationRequired = MODULE_STY + CAT_CONFIRM + 1    // Grafana deletion requires explicit confirmation
 	CodeStyCMDBConfirmationRequired    = MODULE_STY + CAT_CONFIRM + 2    // CMDB mutation requires explicit consent
+	CodeStySetupConfirmationRequired   = MODULE_STY + CAT_CONFIRM + 4    // Controller changes require consent
 	CodeStyInitEULARequired            = MODULE_STY + CAT_CONFIRM + 3    // Pigsty Pro init requires explicit EULA acceptance
 )
 

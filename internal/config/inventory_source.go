@@ -452,6 +452,12 @@ func validLegacyConnectionToken(token string) bool {
 	return true
 }
 
+// InventorySourceForHome resolves the active source for a caller-selected
+// project without changing process-wide Home or Inventory settings.
+func InventorySourceForHome(home string) InventorySourceDescriptor {
+	return resolveInventorySource("", home)
+}
+
 func resolveInventorySource(explicit, pigstyHome string) InventorySourceDescriptor {
 	descriptor := InventorySourceDescriptor{Home: pigstyHome, Tier: InventorySourceUnconfigured, Type: InventorySourceMissing}
 	cwd, err := os.Getwd()

@@ -70,6 +70,7 @@ var styCmd = &cobra.Command{
 	Long: `Manage the local Pigsty installation, releases, configuration, deployment,
 and controller-side Grafana dashboards.
 
+  pig sty setup [CONF [IP...]]         # install, bootstrap and configure without deploying
   pig sty init                         # install Pigsty (~/pigsty by default)
   pig sty boot                         # install Ansible and prepare offline pkg
   pig sty conf                         # generate pigsty.yml through Inventory APIs
@@ -79,6 +80,12 @@ and controller-side Grafana dashboards.
   pig sty grafana [info|list|boot|init|load|dump|clean|lang|style]
 `,
 	Example: `  Get Started: https://pigsty.io/docs/setup/install/
+  pig sty setup --plan         # preview a standard installation
+  pig sty setup                # prepare and verify
+  pig inv edit                 # optional
+  pig sty deploy               # deploy
+
+  Or run each step separately:
   pig sty init                 # extract and init ~/pigsty
   pig sty boot                 # install ansible & other deps
   pig sty conf                 # generate pigsty.yml config file
@@ -129,6 +136,105 @@ const styConfigureExample = `
   pig sty conf --domain infra.example.com
   pig sty conf full -g -O ha.yml     # full HA template with random passwords to ha.yml
 `
+
+var pigstySetupCmd = newPigstySetupCommand()
+
+func newPigstySetupCommand() *cobra.Command {
+	var opts stycli.SetupOptions
+	var plan, yes bool
+	cmd := &cobra.Command{
+		Use:   "setup [CONF [IP...]]",
+		Short: "Prepare and verify a Pigsty controller without deploying",
+		Long: `Install or reuse one Pigsty project, bootstrap the controller and prepare
+<Home>/pigsty.yml. The default template is meta. Supply up to ten IPv4
+addresses after the template, separated by spaces or commas.
+
+Setup rejects -i/--inventory and preserves existing inventories even with
+--force. Edit with pig inv edit if needed, then run pig sty deploy.
+Complete draft inventories before deploying. Use sty init, boot and
+conf separately for custom sources, offline packages or output files.`,
+		Example: `  pig sty setup --plan
+  pig sty setup
+  pig sty setup rich --pg 17 -v 4.6.0
+  pig sty setup trio 10.0.0.10 10.0.0.11 10.0.0.12
+  pig sty setup -p /srv/pigsty -n -y -o json`,
+		Annotations: ancsAnn("pig sty setup", "action", "volatile", "unsafe", true, "high", "required", "current", 90000),
+		Args:        rejectEmptySelectors(output.MODULE_STY, "path", "home", "dir", "version", "pg", "domain", "port", "progress"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return silentRuntimeError(cmd, runPigstySetup(cmd, args, opts, plan, yes))
+		},
+	}
+	f := cmd.Flags()
+	f.StringVarP(&opts.Init.TargetPath, "path", "p", "", "project Home (defaults to configured Home or ~/pigsty)")
+	f.StringVarP(&opts.Init.DownloadDir, "dir", "d", "/tmp", "Pigsty source download directory")
+	f.StringVarP(&opts.Init.Version, "version", "v", "", "Pigsty release or prefix (default latest for a new project)")
+	f.BoolVarP(&opts.Init.Force, "force", "f", false, "refresh project source, preserving inventory, ansible.cfg and PKI")
+	f.BoolVarP(&opts.Init.Mirror, "mirror", "m", false, "prefer pigsty.cc and use the china region")
+	f.BoolVar(&opts.Init.AcceptEULA, "accept-eula", false, "accept the Pigsty Pro EULA separately")
+	f.BoolVarP(&opts.Keep, "keep", "k", false, "keep existing system repositories")
+	f.StringVarP(&opts.Conf.PGVersion, "pg", "V", "", "PostgreSQL major version (default from template)")
+	f.StringVar(&opts.Conf.Domain, "domain", stycli.DefaultConfigureDomain, "replace the i.pigsty placeholder domain")
+	f.BoolVarP(&opts.Conf.Generate, "generate", "g", true, "generate passwords in a new inventory")
+	f.BoolVarP(&opts.Conf.NonInteractive, "non-interactive", "n", false, "disable prompts (execution requires --yes)")
+	f.StringVar(&opts.Conf.SSHPort, "port", "", "SSH port for configuration preflight only")
+	f.BoolVarP(&opts.Conf.UseProxy, "proxy", "x", false, "write proxy environment to a new inventory")
+	f.BoolVarP(&opts.Conf.Skip, "skip", "s", false, "create a draft with placeholder IPs and skip admin SSH/sudo checks")
+	f.StringVar(&opts.Progress, "progress", "auto", "progress display: auto, tui or plain")
+	f.BoolVar(&plan, "plan", false, "preview local steps without downloads or system changes")
+	f.BoolVarP(&yes, "yes", "y", false, "confirm project and controller changes")
+	return cmd
+}
+
+func runPigstySetup(cmd *cobra.Command, args []string, opts stycli.SetupOptions, plan, yes bool) error {
+	if cmd.Flags().Changed("inventory") {
+		return handleAuxResult(output.Fail(output.CodeStySetupInvalidArgs, "setup uses <Home>/pigsty.yml. Omit --inventory"))
+	}
+	if plan && yes {
+		return handleAuxResult(output.Fail(output.CodeStySetupInvalidArgs, "--plan and --yes are mutually exclusive"))
+	}
+	if opts.Init.TargetPath == "" {
+		opts.Init.TargetPath = config.PigstyHome
+	}
+	if cmd.Flags().Changed("home") || cmd.Flags().Changed("path") {
+		opts.ExplicitHome = config.PigstyHome
+	}
+	for _, name := range []string{"pg", "domain", "generate", "port", "proxy", "skip"} {
+		opts.ConfigureRequested = opts.ConfigureRequested || cmd.Flags().Changed(name)
+	}
+	opts.GenerateSet = cmd.Flags().Changed("generate")
+	opts.Conf.NonInteractive = opts.Conf.NonInteractive || config.IsStructuredOutput() || os.Getenv("PIG_NON_INTERACTIVE") != "" || !utils.StdinIsTerminal()
+	setup, failure := stycli.PrepareSetup(opts, args)
+	if failure != nil {
+		return handleAuxResult(failure)
+	}
+	if plan {
+		return handlePlanOutput(setup.Plan())
+	}
+	if !yes && !opts.Conf.NonInteractive {
+		warning, action := setup.Confirmation()
+		if err := requireTextHighRiskConfirmation(false, warning, action); err != nil {
+			// The prompt already reported cancellation. Keep exit 7 without
+			// printing the non-interactive --yes diagnostic as well.
+			return &utils.ExitCodeError{Code: output.ExitCode(output.CodeStySetupConfirmationRequired), Err: err, Silent: true}
+		}
+		yes = true
+	}
+	return handleAuxResult(setup.Execute(cmd.Context(), yes))
+}
+
+func newSetupBootWorker() *cobra.Command {
+	var region string
+	var keep bool
+	cmd := &cobra.Command{
+		Use: stycli.SetupBootWorkerCommand, Hidden: true, Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return handleAuxResult(stycli.BootstrapSetupWorker(cmd.Context(), region, keep))
+		},
+	}
+	cmd.Flags().StringVar(&region, "region", "", "bootstrap region")
+	cmd.Flags().BoolVar(&keep, "keep", false, "preserve system repositories")
+	return cmd
+}
 
 var pigstyInitCmd = &cobra.Command{
 	Use:         "init [version]",
@@ -708,5 +814,5 @@ func init() {
 		pigstyGrafanaLoadCmd, pigstyGrafanaInitCmd, pigstyGrafanaDumpCmd, pigstyGrafanaCleanCmd,
 		pigstyGrafanaLangCmd, pigstyGrafanaStyleCmd,
 	)
-	styCmd.AddCommand(pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
+	styCmd.AddCommand(pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
 }

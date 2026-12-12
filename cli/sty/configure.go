@@ -102,18 +102,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		warnings = append(warnings, warning)
 	}
 
-	mutationResult, err := renderTemplateDocument(prepared, mutationOptions{
-		Mode:             mode,
-		PrimaryIP:        primaryIP,
-		PrimaryIPs:       primaryIPs,
-		Domain:           domain,
-		Region:           region,
-		PGVersion:        pgVer,
-		Proxy:            buildProxyEnv(opts.UseProxy),
-		CPUCount:         configureCPUCount(opts.CPUCount),
-		LocaleAvailable:  detectLocaleAvailable(opts.LocaleAvailable),
-		GeneratePassword: opts.Generate,
-	})
+	mutationResult, err := renderConfiguredInventory(opts, prepared, mode, primaryIPs, domain, region, pgVer)
 	if err != nil {
 		return output.Fail(output.CodeStyConfigureFailed, err.Error())
 	}
@@ -138,6 +127,21 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		warnings: warnings, preludePrinted: preludePrinted,
 	})
 	return output.OK(configureSuccessMessage(home, outputPath), data)
+}
+
+func renderConfiguredInventory(opts ConfigureOptions, prepared *templateMutationResult, mode string, primaryIPs []string, domain, region string, pgVer int) (*templateMutationResult, error) {
+	return renderTemplateDocument(prepared, mutationOptions{
+		Mode:             mode,
+		PrimaryIP:        primaryIPs[0],
+		PrimaryIPs:       primaryIPs,
+		Domain:           domain,
+		Region:           region,
+		PGVersion:        pgVer,
+		Proxy:            buildProxyEnv(opts.UseProxy),
+		CPUCount:         configureCPUCount(opts.CPUCount),
+		LocaleAvailable:  detectLocaleAvailable(opts.LocaleAvailable),
+		GeneratePassword: opts.Generate,
+	})
 }
 
 func configurePreludePrinter(prelude *ConfigureData, printed *bool) func() {
@@ -291,7 +295,10 @@ func configurePathsSameFile(sourcePath, outputPath string) (bool, error) {
 }
 
 func detectRegionFromNetworkCondition() string {
-	network := networkProbe(get.ProbeOptions{})
+	return regionFromNetwork(networkProbe(get.ProbeOptions{}))
+}
+
+func regionFromNetwork(network get.Network) string {
 	if region := strings.ToLower(strings.TrimSpace(network.Region)); region != "" {
 		return region
 	}
