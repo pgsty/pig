@@ -168,6 +168,7 @@ func TestVerifyScopeAndUnknowns(t *testing.T) {
 	for _, input := range []string{
 		strings.Replace(raw, "pg_seq: 1", "pg_seq: 1, ansible_host: 192.0.2.3", 1),
 		strings.Replace(raw, `"{{ PRIVATE_SENTINEL }}"`, "65536", 1),
+		strings.Replace(raw, `"{{ PRIVATE_SENTINEL }}"`, "5432.0", 1),
 		strings.Replace(raw, `"{{ PRIVATE_SENTINEL }}"`, "-1", 1),
 		strings.Replace(raw, `"{{ PRIVATE_SENTINEL }}"`, "0", 1),
 		"all: {vars: {admin_ip: 127.0.0.1}, children: {other: {hosts: {127.0.0.1: {}}}}}\n",
@@ -192,6 +193,16 @@ func TestVerifyScopeAndUnknowns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := probeTargets(doc, doc.Topology()); len(got) != 3 || got[0].port != 6431 || got[1].Status != "disabled" || got[2].Status != "disabled" {
+		t.Fatal(got)
+	}
+}
+
+func TestVerifyOpaquePGCluster(t *testing.T) {
+	h := probeHost{address: "127.0.0.1", settings: map[string]probeSetting{
+		"pg_cluster": {unknown: true}, "patroni_enabled": {value: "false"},
+	}}
+	got := h.checks()
+	if len(got) != 3 || got[0].Status != "unknown" || got[1].Status != "disabled" || got[2].Status != "unknown" {
 		t.Fatal(got)
 	}
 }

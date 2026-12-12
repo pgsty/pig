@@ -51,7 +51,7 @@ func (h *probeHost) collect(vars *inventory.Value, rank int) {
 			continue
 		}
 		next := probeSetting{rank: rank}
-		if value.Scalar == nil || value.Alias != "" || value.Tag != "" && !strings.HasPrefix(value.Tag, "!!") {
+		if !literalProbeValue(value) {
 			next.unknown = true
 		} else {
 			next.value = fmt.Sprint(value.Scalar.Value)
@@ -62,6 +62,17 @@ func (h *probeHost) collect(vars *inventory.Value, rank int) {
 		}
 		h.settings[key] = next
 	}
+}
+
+func literalProbeValue(v *inventory.Value) bool {
+	if v.Scalar == nil || v.Alias != "" || v.Tag != "" && !strings.HasPrefix(v.Tag, "!!") {
+		return false
+	}
+	switch v.Scalar.Kind {
+	case inventory.StringScalar, inventory.BoolScalar, inventory.IntegerScalar:
+		return true
+	}
+	return false
 }
 
 func (h *probeHost) get(key, fallback string) (string, bool) {
@@ -149,6 +160,11 @@ func (h *probeHost) service(name, key, method string, port int) ServiceCheck {
 		check.Status = "disabled"
 		return check
 	}
+	cluster, identified := h.get("pg_cluster", "")
+	switch name {
+	case "postgres", "patroni", "pgbouncer":
+		known = known && identified && cluster != ""
+	}
 	if name == "patroni" {
 		mode, ok := h.get("patroni_mode", "default")
 		if mode == "remove" && ok {
@@ -156,10 +172,9 @@ func (h *probeHost) service(name, key, method string, port int) ServiceCheck {
 			return check
 		}
 		ssl, literal := h.boolean("patroni_ssl_enabled", false)
-		cluster, identified := h.get("pg_cluster", "")
-		role, _ := h.get("pg_role", "")
+		role, literalRole := h.get("pg_role", "")
 		check.cluster, check.expectLeader, check.tls = cluster, role == "primary", ssl
-		known = known && ok && literal && identified && cluster != ""
+		known = known && ok && literal && literalRole
 	}
 	raw, resolved := h.get(key+"_port", strconv.Itoa(port))
 	number, err := strconv.ParseUint(raw, 10, 16)
