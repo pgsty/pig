@@ -268,6 +268,7 @@ const (
 	CodeStyReleaseInvalidArgs          = MODULE_STY + CAT_PARAM + 10     // Invalid Pigsty release selector or version
 	CodeStySetupInvalidArgs            = MODULE_STY + CAT_PARAM + 11     // Invalid setup options or template inputs
 	CodeInventorySummaryInvalidArgs    = MODULE_STY + CAT_PARAM + 12     // Inventory summary requires a static source
+	CodeStyDeployInvalidArgs           = MODULE_STY + CAT_PARAM + 13     // Invalid playbook or project selector
 	CodeStyCheckPermissionDenied       = MODULE_STY + CAT_PERM + 1       // Check observed a permission or privilege failure
 	CodeStyGrafanaPermissionDenied     = MODULE_STY + CAT_PERM + 2       // Grafana rejected credentials or authorization
 	CodeStyCMDBPermissionDenied        = MODULE_STY + CAT_PERM + 3       // CMDB connection or private file permissions are insufficient
@@ -314,6 +315,7 @@ const (
 	CodeStyBootstrapFailed             = MODULE_STY + CAT_OPERATION + 13 // Pigsty bootstrap execution failed
 	CodeStyReleaseDownloadFailed       = MODULE_STY + CAT_OPERATION + 15 // Pigsty release download failed
 	CodeStyDeployFailed                = MODULE_STY + CAT_OPERATION + 16 // ansible-playbook execution failed
+	CodeStyDeployNoHosts               = MODULE_STY + CAT_OPERATION + 18 // Completed recap reports zero hosts
 	CodeStySetupFailed                 = MODULE_STY + CAT_OPERATION + 17 // Setup stage failed
 	CodeStyGrafanaConfirmationRequired = MODULE_STY + CAT_CONFIRM + 1    // Grafana deletion requires explicit confirmation
 	CodeStyCMDBConfirmationRequired    = MODULE_STY + CAT_CONFIRM + 2    // CMDB mutation requires explicit consent

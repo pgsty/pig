@@ -41,6 +41,8 @@ type SetupData struct {
 	Region             string         `json:"region,omitempty" yaml:"region,omitempty"`
 	Stages             []output.Check `json:"stages" yaml:"stages"`
 	Changed            bool           `json:"changed" yaml:"changed"`
+	Playbook           string         `json:"playbook,omitempty" yaml:"playbook,omitempty"`
+	FollowUp           []string       `json:"follow_up,omitempty" yaml:"follow_up,omitempty"`
 	Hosts              int            `json:"hosts" yaml:"hosts"`
 	LocalReady         bool           `json:"local_ready" yaml:"local_ready"`
 	RepositoryRollback string         `json:"repository_rollback,omitempty" yaml:"repository_rollback,omitempty"`
@@ -74,6 +76,9 @@ func (d *SetupData) Text() string {
 	}
 	for _, warning := range d.Warnings {
 		lines = append(lines, "  ! "+warning)
+	}
+	if d.LocalReady && len(d.FollowUp) > 0 {
+		lines = append(lines, "  Separate steps after deployment: "+strings.Join(d.FollowUp, ", "))
 	}
 	for i, action := range d.next {
 		line := "  → " + action.Command
@@ -259,6 +264,9 @@ func (s *Setup) Plan() *output.Plan {
 	if s.reuse || s.prepared != nil {
 		plan.Preconditions = append(plan.Preconditions, output.Check{Name: "declared scope", Status: hostCount(s.data.Hosts), Detail: s.review})
 	}
+	if s.data.Playbook != "" {
+		plan.Expected = "Review the inventory before deploying separately with " + s.data.Playbook + "."
+	}
 	if s.draft || s.opts.Conf.Skip {
 		plan.Expected = "Draft inventory. Review placeholder addresses and credentials before deployment."
 	}
@@ -411,9 +419,16 @@ func (s *Setup) nextActions() []output.NextAction {
 	if !s.data.LocalReady {
 		return []output.NextAction{{Command: edit, Reason: "complete the draft inventory", Required: true}}
 	}
+	deploy := deploySuggestion(s.data.Mode) + suffix
+	reason := "deploy Pigsty"
+	if s.reuse {
+		// A retained inventory has no reliable template provenance.
+		deploy += " --plan"
+		reason = "review the deployment scope"
+	}
 	return []output.NextAction{
 		{Command: edit, Reason: "edit the inventory (optional)"},
-		{Command: "pig sty deploy" + suffix, Reason: "deploy Pigsty"},
+		{Command: deploy, Reason: reason},
 	}
 }
 

@@ -129,3 +129,78 @@ func TestInventorySummaryCLI(t *testing.T) {
 		t.Fatal("summary created config")
 	}
 }
+
+func TestTemplateAndDeploymentCLI(t *testing.T) {
+	dir := t.TempDir()
+	inv := `all:
+  children:
+    infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+    app: {hosts: {192.0.2.2: {}}}
+  vars: {note: PRIVATE_SENTINEL}
+`
+	projectFile(t, dir, "project/pigsty.yml", inv, 0600)
+	projectFile(t, dir, "project/conf/ha/trio.yml", strings.NewReplacer("192.0.2.1", "10.10.10.10", "192.0.2.2", "10.10.10.11").Replace(inv), 0600)
+	projectFile(t, dir, "project/infra.yml", "- hosts: localhost\n- hosts: infra\n", 0600)
+	projectFile(t, dir, "project/install.yml", "- hosts: all\n", 0600)
+	projectFile(t, dir, "project/dynamic", "#!/bin/sh\necho bad > ran\n", 0700)
+	projectFile(t, dir, "ansible-playbook", `#!/bin/sh
+echo "$*" >> "$HOME/ran"
+echo PRIVATE_SENTINEL
+printf '%s\n' '{"kind":"recap","seq":1,"hosts":2}' >&3
+`, 0700)
+	if out := projectCLI(t, dir, 0, "-o", "json", "sty", "template", "trio", "--pg", "17", "-H", "project"); !strings.Contains(out, "ha/trio") || !strings.Contains(out, `"ip_slots":2`) {
+		t.Fatal(out)
+	}
+	projectCLI(t, dir, 2, "-o", "json", "sty", "template", "--pg=", "-H", "project")
+	base := []string{"-o", "json", "sty", "deploy", "-H", "project"}
+	call := func(exit int, args ...string) string { return projectCLI(t, dir, exit, append(base, args...)...) }
+	if out := call(0, "--plan"); !strings.Contains(out, "install.yml") || !strings.Contains(out, "2 hosts") {
+		t.Fatal(out)
+	}
+	if out := call(0, "--plan", "--playbook", "infra.yml", "-v"); !strings.Contains(out, "infra.yml -v") || !strings.Contains(out, "1 host + localhost") || strings.Contains(out, "install.yml") {
+		t.Fatal(out)
+	}
+	if out := call(0, "--plan", "-i", filepath.Join(dir, "project/dynamic")); !strings.Contains(out, "deferred") {
+		t.Fatal(out)
+	}
+	call(6, "--plan", "--playbook", "slim.yml")
+	call(6, "--plan", "--playbook", "deploy.yml")
+	call(2, "--playbook", "../infra.yml")
+	call(2, "--playbook=")
+	call(2, "--inventory=")
+	if err := os.Mkdir(filepath.Join(dir, "project/deploy.yml"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	call(6, "--plan")
+	for _, file := range []string{"ran", "project/ran", ".pig"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			t.Fatal("preview wrote", file)
+		}
+	}
+	call(0, "--playbook", "infra.yml", "-v", "--no-log")
+	if b, err := os.ReadFile(filepath.Join(dir, "ran")); err != nil || strings.Count(string(b), "\n") != 1 || !strings.HasSuffix(string(b), "project/pigsty.yml infra.yml -v\n") {
+		t.Fatalf("wrong invocation: %s %v", b, err)
+	}
+}
+
+func TestEmptyDeploymentCLI(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"pigsty.yml", "deploy.yml"} {
+		projectFile(t, dir, "project/"+name, "---\n", 0600)
+	}
+	projectFile(t, dir, "ansible-playbook", `#!/bin/sh
+echo run >> "$HOME/ran"
+printf '%s\n' '{"kind":"recap","seq":1,"hosts":0}' >&3
+`, 0700)
+	for _, mode := range []string{"plain", "raw"} {
+		for _, format := range []string{"text", "json", "yaml"} {
+			s := projectCLI(t, dir, 1, "-o", format, "sty", "deploy", "--no-log", "-H", "project", "--progress", mode)
+			if format != "text" && !strings.Contains(s, "200818") {
+				t.Fatal(s)
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "ran")); err != nil || strings.Count(string(b), "run") != 6 {
+		t.Fatal("unexpected retry", string(b))
+	}
+}

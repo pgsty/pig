@@ -264,24 +264,19 @@ func (s *Setup) loadExisting(dir string) error {
 
 func (s *Setup) loadTemplate(dir string) error {
 	mode, path, err := resolveTemplatePath(dir, s.opts.Conf.Mode)
-	if err != nil {
-		return commandFailedf(output.CodeStyConfigureTemplateNotFound, "template not found under conf/")
+	if errors.Is(err, errOutsideTemplate) {
+		return setupConflict(err.Error())
 	}
-	root, err := filepath.EvalSymlinks(filepath.Join(dir, "conf"))
 	if err != nil {
-		return err
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || !strings.HasPrefix(real, root+string(os.PathSeparator)) {
-		return setupConflict("template must resolve inside the project's conf directory")
+		return commandFailedf(output.CodeStyConfigureTemplateNotFound, "template not found under conf/. List names with pig sty template")
 	}
 	if !s.install() {
-		s.templateRevision, err = os.Stat(real)
+		s.templateRevision, err = os.Stat(path)
 		if err != nil {
 			return err
 		}
 	}
-	doc, err := inventory.Load(real)
+	doc, err := inventory.Load(path)
 	if err != nil {
 		return commandFailedf(output.CodeStyInventoryInvalid, "could not parse the selected template")
 	}
@@ -292,6 +287,7 @@ func (s *Setup) loadTemplate(dir string) error {
 	if err != nil {
 		return commandFailedf(output.StatusCodeOf(err, output.CodeStyInventoryInvalid), "cannot prepare this template with the selected PostgreSQL major")
 	}
+	s.data.Playbook, s.data.FollowUp = recommendedPlaybook(dir, mode), templateFollowUp(mode)
 	s.data.Mode, s.data.PGVersion = mode, formatOptionalPGVersion(s.prepared.EffectivePGVersion)
 	if err := s.validateIPs(); err != nil {
 		return err

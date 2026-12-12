@@ -49,6 +49,8 @@ var (
 	pigstyGrafanaDryRun       bool
 
 	pigstyDeployProgress string
+	pigstyDeployPlaybook string
+	pigstyDeployPlan     bool
 	pigstyDeployQuiet    int
 	pigstyDeployVerbose  int
 	pigstyDeployNoLog    bool
@@ -70,6 +72,7 @@ var styCmd = &cobra.Command{
 	Long: `Manage the local Pigsty installation, releases, configuration, deployment,
 and controller-side Grafana dashboards.
 
+  pig sty template [NAME] [--pg MAJOR] # compare templates and IP slots
   pig sty setup [CONF [IP...]]         # install, bootstrap and configure without deploying
   pig sty init                         # install Pigsty (~/pigsty by default)
   pig sty boot                         # install Ansible and prepare offline pkg
@@ -136,6 +139,26 @@ const styConfigureExample = `
   pig sty conf --domain infra.example.com
   pig sty conf full -g -O ha.yml     # full HA template with random passwords to ha.yml
 `
+
+func newStyTemplateCommand() *cobra.Command {
+	var major string
+	cmd := &cobra.Command{
+		Use:         "template [name]",
+		Short:       "Compare configuration templates, host counts and playbooks",
+		Long:        "Read this project's conf/ without running Ansible. Before installation, show a short list of built-in examples. IP slots count consecutive host addresses accepted by setup. Use --pg to filter by PostgreSQL major.",
+		Example:     "  pig sty template\n  pig sty template trio\n  pig sty template --pg 17 -H ./pigsty",
+		Annotations: ancsAnn("pig sty template", "query", "stable", "safe", true, "safe", "none", "current", 1000),
+		Args:        cobra.MatchAll(cobra.MaximumNArgs(1), rejectEmptySelectors(output.MODULE_STY, "home", "pg")),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
+				return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyConfigureInvalidArgs, "expected a template name")))
+			}
+			return silentRuntimeError(cmd, handleAuxResult(stycli.Templates(config.PigstyHome, firstArg(args), major)))
+		},
+	}
+	cmd.Flags().StringVar(&major, "pg", "", "filter by PostgreSQL major")
+	return cmd
+}
 
 var pigstySetupCmd = newPigstySetupCommand()
 
@@ -719,10 +742,13 @@ var pigstyDeployCmd = &cobra.Command{
 		map[string]string{"consent": "invocation"},
 	),
 	Aliases: []string{"d", "de"},
-	Args:    cobra.NoArgs,
-	Long: `Deploy Pigsty using the deploy.yml playbook
+	Args:    cobra.MatchAll(cobra.NoArgs, rejectEmptySelectors(output.MODULE_STY, "home", "inventory", "playbook")),
+	Long: `Preview or run a Pigsty installation playbook.
 
-This command runs the deploy.yml playbook from your Pigsty installation.
+--plan reads local files only. Explicitly select --playbook slim.yml for a
+minimal installation or --playbook infra.yml for monitoring only.
+
+The default is deploy.yml in the selected project.
 For backward compatibility, if deploy.yml doesn't exist but install.yml does,
 it will use install.yml instead.
 
@@ -739,12 +765,17 @@ Native output and the private log in ~/.pig/logs/deploy/ may contain secrets.
 Use --no-log to disable recording. JSON and YAML return one result without
 a transcript. The recap describes this run only.
 `,
-	Example: `  pig sty deploy
+	Example: `  pig sty deploy --plan
+  pig sty deploy --playbook slim.yml
+  pig sty deploy
   pig sty deploy -v
   pig sty deploy -qq
   pig sty deploy --progress=plain
   pig sty deploy --progress=raw`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if !stycli.ValidDeployPlaybook(pigstyDeployPlaybook) {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyDeployInvalidArgs, "choose --playbook deploy.yml, slim.yml or infra.yml")))
+		}
 		if !stycli.ValidDeployProgress(pigstyDeployProgress) {
 			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid progress mode",
 				"--progress must be auto, tui, plain, or raw", nil, nil)
@@ -755,6 +786,7 @@ a transcript. The recap describes this run only.
 				"use -q or -v up to three times, without mixing them or combining -q with raw", nil, nil)
 		}
 		opts := stycli.DeployOptions{
+			Playbook:     pigstyDeployPlaybook,
 			PigstyHome:   config.PigstyHome,
 			PigstyConfig: config.PigstyConfig,
 			Progress:     pigstyDeployProgress,
@@ -762,19 +794,33 @@ a transcript. The recap describes this run only.
 			Verbosity:    pigstyDeployVerbose - pigstyDeployQuiet,
 			NoLog:        pigstyDeployNoLog,
 		}
+		if pigstyDeployPlan {
+			plan, failure := opts.Plan()
+			if failure != nil {
+				return silentRuntimeError(cmd, handleAuxResult(failure))
+			}
+			return handlePlanOutput(plan)
+		}
 		if opts.Verbosity == 3 {
 			opts.Progress = "raw"
 		}
 		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
-			args, nil, nil, legacyStructuredPolicy{RedactCapturedOutput: true}, func() error { return pigstyDeployExec(opts) })
-		if !opts.Structured && opts.Progress != "raw" && output.StatusCodeOf(err, 0) == output.CodeStyDeployFailed {
+			args, nil, nil, legacyStructuredPolicy{RedactCapturedOutput: true, FailureHints: map[int]string{
+				output.CodeStyDeployNoHosts:           "Ansible processed no hosts. Check the playbook and pig inv summary.",
+				output.CodeStyDeployDependencyMissing: "Install ansible-playbook on the controller.",
+				output.CodeStyDeployResourceMissing:   "Check the project, inventory and playbook with pig sty deploy --plan.",
+			}}, func() error { return pigstyDeployExec(opts) })
+		code := output.StatusCodeOf(err, 0)
+		if !opts.Structured && opts.Progress != "raw" && (code == output.CodeStyDeployFailed || code == output.CodeStyDeployNoHosts) {
 			return silentRuntimeError(cmd, err) // the board already printed the run outcome
 		}
-		return err
+		return runtimeCommandError(cmd, err)
 	},
 }
 
 func init() {
+	pigstyDeployCmd.Flags().BoolVar(&pigstyDeployPlan, "plan", false, "preview local inputs and declared scope without running Ansible")
+	pigstyDeployCmd.Flags().StringVar(&pigstyDeployPlaybook, "playbook", "", "select deploy.yml, slim.yml or infra.yml")
 	pigstyDeployCmd.Flags().StringVar(&pigstyDeployProgress, "progress", "auto", "progress display: auto, tui, plain, raw")
 	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployQuiet, "quiet", "q", "reduce output: milestones, recap, errors only")
 	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployVerbose, "verbose", "v", "increase detail: host events, native tail, full Ansible output")
@@ -814,5 +860,5 @@ func init() {
 		pigstyGrafanaLoadCmd, pigstyGrafanaInitCmd, pigstyGrafanaDumpCmd, pigstyGrafanaCleanCmd,
 		pigstyGrafanaLangCmd, pigstyGrafanaStyleCmd,
 	)
-	styCmd.AddCommand(pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
+	styCmd.AddCommand(newStyTemplateCommand(), pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
 }

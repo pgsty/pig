@@ -48,6 +48,8 @@ type legacyCommandData struct {
 
 type legacyStructuredPolicy struct {
 	RedactCapturedOutput bool
+	// Constant diagnostics selected by code, never from a subprocess.
+	FailureHints map[int]string
 }
 
 type captureResult struct {
@@ -280,6 +282,9 @@ func runLegacyStructuredContractWithPolicy(module int, command, kind string, arg
 			WithData(data)
 		if policy.RedactCapturedOutput {
 			result.Detail = "sensitive command failed; output and error details withheld"
+			if hint := policy.FailureHints[code]; hint != "" {
+				result.Detail = hint
+			}
 			data.OutputRedacted = true
 		}
 		return handleAuxResult(result)

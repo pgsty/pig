@@ -208,6 +208,9 @@ func normalizeConfigureMode(mode string) (string, error) {
 	return clean, nil
 }
 
+var templateGroups = []string{"ha", "fork", "app", "demo", "build"}
+var errOutsideTemplate = errors.New("template must resolve inside the project conf directory")
+
 // resolveTemplatePath returns the canonical mode as well as its path, so build
 // preflight and version-pinning rules do not depend on how the mode was spelled.
 func resolveTemplatePath(home, requestedMode string) (string, string, error) {
@@ -221,7 +224,7 @@ func resolveTemplatePath(home, requestedMode string) (string, string, error) {
 	}
 	candidates := []string{mode}
 	if !strings.Contains(mode, "/") {
-		for _, group := range []string{"ha", "fork", "app", "demo", "build"} {
+		for _, group := range templateGroups {
 			candidates = append(candidates, group+"/"+mode)
 		}
 	}
@@ -235,6 +238,14 @@ func resolveTemplatePath(home, requestedMode string) (string, string, error) {
 			return "", "", fmt.Errorf("failed to inspect template conf/%s.yml: %w", candidate, err)
 		}
 		if info.Mode().IsRegular() {
+			root, err := filepath.EvalSymlinks(confDir)
+			if err != nil {
+				return "", "", err
+			}
+			real, err := filepath.EvalSymlinks(target)
+			if err != nil || !strings.HasPrefix(real, root+string(os.PathSeparator)) {
+				return "", "", errOutsideTemplate
+			}
 			return candidate, target, nil
 		}
 	}

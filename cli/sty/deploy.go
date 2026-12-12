@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"pig/internal/output"
 	"pig/internal/utils"
 )
 
@@ -32,11 +33,7 @@ func ValidDeployProgress(mode string) bool {
 }
 
 func runDeployment(opts DeployOptions, playbook string) (runErr error) {
-	args := []string{"-i", opts.PigstyConfig, playbook}
-	if opts.Verbosity > 0 {
-		args = append(args, "-"+strings.Repeat("v", opts.Verbosity))
-	}
-	cmd := exec.Command("ansible-playbook", args...)
+	cmd := exec.Command("ansible-playbook", opts.arguments(playbook)...)
 	cmd.Dir = opts.PigstyHome
 	cmd.Env = append(cmd.Environ(), "PYTHONUNBUFFERED=1")
 	// A detached child may inherit stdout/stderr. Do not wait indefinitely
@@ -59,15 +56,17 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 	}
 
 	cmd.Stdout, cmd.Stderr = log, log
-	if opts.Structured || opts.Progress == "raw" {
-		if !opts.Structured {
-			forwardDeployStreams(cmd, log)
-		}
-		return waitDeployment(observeDeployment(cmd, nil, nil), log)
+	silent := opts.Structured || opts.Progress == "raw"
+	if opts.Progress == "raw" && !opts.Structured {
+		forwardDeployStreams(cmd, log)
 	}
 	view := newDeployView(os.Stderr, playbook, opts.Progress)
 	view.level = opts.Verbosity
 	view.transcript = log
+	if silent {
+		// Keep only the recap, without changing the native stream.
+		view.level, view.terminal = -3, nil
+	}
 	if view.level == 2 {
 		if view.terminal != nil {
 			log.tail = make(deployTail, 0, deployTailRows)
@@ -85,6 +84,12 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 		defer cleanup()
 	}
 	err = waitDeployment(observeDeployment(cmd, events, view), log)
+	if err == nil && !view.incomplete && view.recap.Kind == "recap" && view.recap.Hosts == 0 {
+		err = commandFailedf(output.CodeStyDeployNoHosts, "Ansible processed no hosts. Check the playbook and pig inv summary")
+	}
+	if silent {
+		return err
+	}
 	if cmd.Process == nil {
 		fmt.Fprintln(view.out, "Could not start ansible-playbook. Check the executable and the Pigsty directory.")
 	}

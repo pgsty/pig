@@ -1,0 +1,89 @@
+package sty
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestTemplateCatalogIsLocalAndUsesRenderer(t *testing.T) {
+	home := t.TempDir()
+	r := Templates(home, "trio", "17")
+	if !r.Success || r.Data.(*TemplateData).Source != "examples" || r.Data.(*TemplateData).Templates[0].IPSlots != 3 {
+		t.Fatal(r.Text())
+	}
+	if files, err := os.ReadDir(home); err != nil || len(files) != 0 {
+		t.Fatal("catalog changed project")
+	}
+	for name, body := range setupProjectFiles() {
+		setupFile(t, filepath.Join(home, name), body)
+	}
+	for _, name := range []string{"slim", "infra", "rich", "supabase", "vibe", "pg19"} {
+		source := setupTemplate
+		if name == "pg19" {
+			source = strings.Replace(source, "pg_version: 18", "pg_version: 19", 1)
+		}
+		setupFile(t, filepath.Join(home, "conf", name+".yml"), source+"    # PRIVATE_SENTINEL 10.10.10.11: {}\n")
+	}
+	setupFile(t, filepath.Join(home, "conf", "bad.yml"), "all: [PRIVATE_SENTINEL")
+	setupFile(t, filepath.Join(home, "outside.yml"), "PRIVATE_SENTINEL")
+	if err := os.Symlink("../outside.yml", filepath.Join(home, "conf/escape.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("meta.yml", filepath.Join(home, "conf/alias.yml")); err != nil {
+		t.Fatal(err)
+	}
+	r = Templates(home, "", "")
+	b, _ := json.Marshal(r)
+	if !r.Success || r.Data.(*TemplateData).Skipped != 2 || len(r.Data.(*TemplateData).Templates) != 9 || strings.Contains(string(b), "PRIVATE_SENTINEL") {
+		t.Fatal(r.Text())
+	}
+	for _, tc := range []struct {
+		name, pg, play string
+		slots          int
+	}{
+		{"trio", "17", "deploy.yml", 3}, {"./conf/slim.yml", "", "slim.yml", 1}, {"infra", "", "infra.yml", 1}, {"alias", "", "deploy.yml", 1}, {"supabase", "18", "deploy.yml", 1}, {"vibe", "", "deploy.yml", 1},
+	} {
+		r := Templates(home, tc.name, tc.pg)
+		if !r.Success {
+			t.Fatal(r.Text())
+		}
+		item := r.Data.(*TemplateData).Templates[0]
+		if item.Playbook != tc.play || item.IPSlots != tc.slots || item.Hosts != tc.slots || tc.pg != "" && !slices.Contains(item.SupportedPG, item.PGVersion) {
+			t.Fatal(r.Text())
+		}
+	}
+	for _, tc := range [][2]string{{"escape", ""}, {"rich", "19"}, {"pg19", "17"}, {"not-there", ""}, {"infra", "17"}, {"../meta", ""}, {"bad", ""}, {"meta", "abc"}} {
+		if result := Templates(home, tc[0], tc[1]); result.Success || strings.Contains(result.Text(), "PRIVATE_SENTINEL") {
+			t.Fatal(result.Text())
+		}
+	}
+	if r = Templates(home, "", "19"); !r.Success || strings.Contains(r.Text(), "rich") || !strings.Contains(r.Text(), "pg19") {
+		t.Fatal(r.Text())
+	}
+}
+
+func TestSetupSuggestsOnlyTheSelectedInstallation(t *testing.T) {
+	for _, mode := range []string{"slim", "infra", "supabase", "vibe"} {
+		t.Run(mode, func(t *testing.T) {
+			opts := setupFixture(t, true)
+			setupFile(t, filepath.Join(opts.Init.TargetPath, "conf", mode+".yml"), setupTemplate)
+			s := prepareFixture(t, opts, mode, "192.0.2.1")
+			s.data.LocalReady = true
+			action := s.nextActions()[1].Command
+			if !strings.Contains(action, " -H ") || !strings.Contains(s.Plan().Expected, templatePlaybook(mode)) {
+				t.Fatal(action)
+			}
+			if mode == "slim" || mode == "infra" {
+				if !strings.Contains(action, "--playbook "+mode+".yml") {
+					t.Fatal(action)
+				}
+			} else if strings.Contains(action, "--playbook") || len(s.data.FollowUp) != 2 {
+				t.Fatal("unexpected automatic playbook", action)
+			}
+		})
+	}
+}
