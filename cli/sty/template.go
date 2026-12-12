@@ -39,7 +39,7 @@ func (d *TemplateData) Text() string {
 	for _, t := range d.Templates {
 		major := "-"
 		if t.PGVersion > 0 {
-			major = strconv.Itoa(t.PGVersion)
+			major = templateMajorLabel(t.PGVersion)
 		}
 		rows = append(rows, []string{t.Name, strconv.Itoa(t.Hosts), strconv.Itoa(t.IPSlots), major, t.Playbook, t.Purpose})
 	}
@@ -50,7 +50,11 @@ func (d *TemplateData) Text() string {
 	if len(d.Templates) == 1 {
 		t := d.Templates[0]
 		if len(t.SupportedPG) > 0 {
-			lines = append(lines, "Selectable PG majors: "+strings.Trim(fmt.Sprint(t.SupportedPG), "[]"))
+			majors := make([]string, 0, len(t.SupportedPG))
+			for _, major := range t.SupportedPG {
+				majors = append(majors, templateMajorLabel(major))
+			}
+			lines = append(lines, "Selectable PG majors: "+strings.Join(majors, ", "))
 		}
 		if t.Hosts > t.IPSlots {
 			lines = append(lines, "Review remaining addresses in the inventory before deploying.")
@@ -63,6 +67,13 @@ func (d *TemplateData) Text() string {
 		lines = append(lines, fmt.Sprintf("Skipped %d unreadable or unsupported templates.", d.Skipped))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func templateMajorLabel(major int) string {
+	if pgver.IsBeta(major) {
+		return strconv.Itoa(major) + " (beta)"
+	}
+	return strconv.Itoa(major)
 }
 
 // A short orientation before the first setup. Never merge these examples into
@@ -146,7 +157,7 @@ func starterCatalog(name string, pg int) []TemplateInfo {
 		if name != "" && name != item.name && name != filepath.Base(item.name) {
 			continue
 		}
-		if validateTemplateMajor(item.name, pg) != nil || pg != 0 && item.name == "infra" {
+		if validateTemplateMajor(item.name, pg) != nil {
 			continue
 		}
 		major := pg
@@ -259,7 +270,7 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 		return TemplateInfo{}, output.Fail(output.CodeStyInventoryInvalid, "could not parse the selected template")
 	}
 	prepared, err := preparePGTemplate(doc, mode, pg)
-	if err != nil || pg != 0 && (mode == "infra" || prepared.EffectivePGVersion != pg) {
+	if err != nil || pg != 0 && prepared.EffectivePGVersion != pg {
 		if pg != 0 {
 			return TemplateInfo{}, output.Fail(output.CodeStyConfigureInvalidArgs, fmt.Sprintf("%s cannot select PostgreSQL %d. List alternatives with pig sty template --pg %d", mode, pg, pg))
 		}
@@ -272,7 +283,7 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 	}
 	play := templateInfo(mode, len(t.Hosts), templateHostSlots(mode, t), major, templatePurpose(mode, t))
 	play.Playbook = recommendedPlaybook(home, mode)
-	if detail && mode != "infra" {
+	if detail {
 		for _, v := range pgver.InstallableAsc() {
 			if candidate, err := preparePGTemplate(doc, mode, v); err == nil && candidate.EffectivePGVersion == v {
 				play.SupportedPG = append(play.SupportedPG, v)

@@ -280,6 +280,11 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	templateVersion := configureTemplatePGVersion(globals, mode)
 	major, kernel := resolveTemplatePGVersion(mode, requested, templateVersion)
 	scopes := templatePGScopes(doc, kernel, major)
+	// A version in a nested list of remote monitoring targets does not
+	// configure PostgreSQL on any inventory host.
+	if requested != 0 && templateVersion == 0 && kernel == "" && !slices.ContainsFunc(scopes, pgScope.declaresPG) {
+		return nil, commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s has no PostgreSQL settings. Omit --pg", mode)
+	}
 	if citusUnsupported(mode, scopes) {
 		return &templateMutationResult{
 			Document: doc, EffectivePGVersion: templateVersion,
@@ -395,8 +400,10 @@ func validateTemplateMajor(mode string, requested int) error {
 	}
 	var supported []int
 	switch mode {
+	case "infra":
+		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s does not configure a PostgreSQL cluster. Omit --pg", mode)
 	case "demo/kernel":
-		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s defines per-cluster PostgreSQL majors and does not accept -v", mode)
+		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s defines per-cluster PostgreSQL majors and does not accept --pg", mode)
 	case "fat", "rich", "vibe", "docker", "supabase", "app/supa", "fork/pgsql", "demo/demo", "demo/saas":
 		supported = []int{15, 16, 17, 18}
 	case "ha/citus", "build/oss":

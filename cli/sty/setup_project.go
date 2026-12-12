@@ -292,6 +292,11 @@ func (s *Setup) loadTemplate(dir string) error {
 	if err := s.validateIPs(); err != nil {
 		return err
 	}
+	if play := templatePlaybook(mode); play != "deploy.yml" {
+		if _, err := resolveDeployPlaybook(dir, play); err != nil {
+			return commandFailedf(output.CodeStyDeployResourceMissing, "%s needs %s in the selected project", mode, play)
+		}
+	}
 	return s.previewScope()
 }
 

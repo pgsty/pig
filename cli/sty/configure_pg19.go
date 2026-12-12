@@ -61,6 +61,15 @@ func templatePGScopes(doc *inventory.Document, kernel string, major int) []pgSco
 	return scopes
 }
 
+func (s pgScope) declaresPG() bool {
+	for _, key := range []string{"pg_cluster", "pg_version", "pg_conf", "pg_packages", "pg_extensions"} {
+		if _, ok := s.vars.LookupKey(key); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func citusUnsupported(mode string, scopes []pgScope) bool {
 	dedicated := mode == "citus" || mode == "ha/citus" || mode == "fork/citus"
 	return slices.ContainsFunc(scopes, func(s pgScope) bool {

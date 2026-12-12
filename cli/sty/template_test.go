@@ -71,6 +71,12 @@ func TestSetupSuggestsOnlyTheSelectedInstallation(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			opts := setupFixture(t, true)
 			setupFile(t, filepath.Join(opts.Init.TargetPath, "conf", mode+".yml"), setupTemplate)
+			if mode == "slim" || mode == "infra" {
+				if _, failure := PrepareSetup(opts, []string{mode, "192.0.2.1"}); failure == nil || failure.ExitCode() != 6 || !strings.Contains(failure.Message, mode+".yml") {
+					t.Fatal("missing installation playbook", failure)
+				}
+				setupFile(t, filepath.Join(opts.Init.TargetPath, mode+".yml"), "---\n")
+			}
 			s := prepareFixture(t, opts, mode, "192.0.2.1")
 			s.data.LocalReady = true
 			action := s.nextActions()[1].Command
@@ -85,5 +91,28 @@ func TestSetupSuggestsOnlyTheSelectedInstallation(t *testing.T) {
 				t.Fatal("unexpected automatic playbook", action)
 			}
 		})
+	}
+}
+
+func TestTemplatePGSelectionMatchesDeclarations(t *testing.T) {
+	home := t.TempDir()
+	setupFile(t, filepath.Join(home, "conf", "demo", "redis.yml"), "all: {children: {redis: {hosts: {10.10.10.10: {}}}}}\n")
+	setupFile(t, filepath.Join(home, "conf", "meta.yml"), setupTemplate)
+	for _, name := range []string{"redis", "infra"} {
+		if name == "infra" {
+			setupFile(t, filepath.Join(home, "conf", name+".yml"), setupTemplate)
+		}
+		if r := Templates(home, name, "17"); r.ExitCode() != 2 {
+			t.Fatal(r.Text())
+		}
+		if r := ConfigureNative(ConfigureOptions{PigstyHome: home, Mode: name, PGVersion: "17", NonInteractive: true}); r.ExitCode() != 2 {
+			t.Fatal(r.Text())
+		}
+	}
+	if r := Templates(home, "", "17"); !r.Success || len(r.Data.(*TemplateData).Templates) != 1 {
+		t.Fatal(r.Text())
+	}
+	if r := Templates(home, "meta", "20"); !r.Success || !strings.Contains(r.Text(), "20 (beta)") {
+		t.Fatal(r.Text())
 	}
 }
