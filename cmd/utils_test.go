@@ -542,3 +542,34 @@ func TestRunLegacyStructuredTruncatedFailureIsPureJSON(t *testing.T) {
 func trimJSONSpace(b []byte) []byte {
 	return []byte(strings.TrimSpace(string(b)))
 }
+
+// captureCommandStreams records the CLI output and routes logrus to the captured stderr.
+func captureCommandStreams(t *testing.T, run func() error) (string, string, error) {
+	t.Helper()
+	var streams [2]*os.File
+	for i, name := range []string{"stdout", "stderr"} {
+		file, err := os.CreateTemp(t.TempDir(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		streams[i] = file
+	}
+	originalOut, originalErr, originalLog := os.Stdout, os.Stderr, logrus.StandardLogger().Out
+	defer func() {
+		os.Stdout, os.Stderr = originalOut, originalErr
+		logrus.SetOutput(originalLog)
+	}()
+	os.Stdout, os.Stderr = streams[0], streams[1]
+	logrus.SetOutput(os.Stderr)
+	runErr := run()
+	var captured [2]string
+	for i, stream := range streams {
+		raw, err := os.ReadFile(stream.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		captured[i] = string(raw)
+	}
+	return captured[0], captured[1], runErr
+}
