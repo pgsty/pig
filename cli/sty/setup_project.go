@@ -287,7 +287,10 @@ func (s *Setup) loadTemplate(dir string) error {
 	if err != nil {
 		return commandFailedf(output.StatusCodeOf(err, output.CodeStyInventoryInvalid), "cannot prepare this template with the selected PostgreSQL major")
 	}
-	s.data.Playbook, s.data.FollowUp = recommendedPlaybook(dir, mode), templateFollowUp(mode)
+	s.data.Playbook, s.data.FollowUp = recommendedPlaybook(dir, mode), templateFollowUp(mode, s.prepared.Document)
+	if note := templateReview(mode); note != "" {
+		s.warn(note)
+	}
 	s.data.Mode, s.data.PGVersion = mode, formatOptionalPGVersion(s.prepared.EffectivePGVersion)
 	if err := s.validateIPs(); err != nil {
 		return err

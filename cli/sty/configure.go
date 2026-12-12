@@ -154,6 +154,9 @@ func (d *ConfigureData) reviewScope(template, candidate *inventory.Document, opt
 		d.previewDeployment = true
 		d.Warnings = append(d.Warnings, "Missing "+play+". Check the project before deployment.")
 	}
+	if note := templateReview(d.Mode); note != "" {
+		d.Warnings = append(d.Warnings, note)
+	}
 	if t.Draft() {
 		d.Warnings = append(d.Warnings, "Review "+t.ReviewReason()+" before deployment.")
 	}

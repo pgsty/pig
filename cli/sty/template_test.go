@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"pig/internal/output"
 )
 
 func TestTemplateCatalogIsLocalAndUsesRenderer(t *testing.T) {
@@ -117,5 +119,63 @@ func TestTemplatePGSelectionMatchesDeclarations(t *testing.T) {
 	}
 	if r := Templates(home, "meta", "20"); !r.Success || !strings.Contains(r.Text(), "20 (beta)") {
 		t.Fatal(r.Text())
+	}
+}
+
+func TestTemplateGuidanceStaysSeparateFromDeployment(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		apps    bool
+		plays   string
+		preview bool
+	}{
+		{"app/keycloak", true, "docker.yml app.yml", false},
+		{"app/insforge", true, "docker.yml app.yml", true},
+		{"app/custom", false, "", false},
+		{"meta", true, "", false},
+		{"fork/mongo", true, "docker.yml app.yml", false},
+		{"demo/redis", false, "redis.yml", false},
+		{"demo/mysql", false, "mysql.yml", true},
+		{"demo/kafka", false, "kafka.yml", false},
+		{"ha/simu", false, "redis.yml", true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			opts := setupFixture(t, true)
+			home := opts.Init.TargetPath
+			source := setupTemplate + "    # ./PRIVATE_SENTINEL.yml\n"
+			if tc.apps {
+				source += "    apps: {demo: {}}\n"
+			}
+			setupFile(t, filepath.Join(home, "conf", tc.mode+".yml"), source)
+			detail := Templates(home, tc.mode, "")
+			if !detail.Success {
+				t.Fatal(detail.Text())
+			}
+			item := detail.Data.(*TemplateData).Templates[0]
+			if strings.Join(item.FollowUp, " ") != tc.plays || (len(item.Warnings) > 0) != tc.preview || strings.Contains(detail.Text(), "PRIVATE_SENTINEL") {
+				t.Fatal(detail.Text())
+			}
+			s := prepareFixture(t, opts, tc.mode, "192.0.2.1")
+			s.data.LocalReady = true
+			opts.Conf.PigstyHome, opts.Conf.Mode = home, tc.mode
+			opts.Conf.PrimaryIP, opts.Conf.Region, opts.Conf.Generate = "192.0.2.1", "default", true
+			r := ConfigureNative(opts.Conf)
+			if !r.Success {
+				t.Fatal(r.Text())
+			}
+			d := r.Data.(*ConfigureData)
+			if !slices.Equal(d.FollowUp, item.FollowUp) || !slices.Equal(s.data.FollowUp, item.FollowUp) {
+				t.Fatal("inconsistent guidance")
+			}
+			for _, actions := range [][]output.NextAction{s.nextActions(), d.nextActions()} {
+				command := actions[len(actions)-1].Command
+				if !strings.HasPrefix(command, "pig sty deploy") || strings.HasSuffix(command, " --plan") != tc.preview || strings.Contains(command, "PRIVATE_SENTINEL") || strings.Contains(command, "--playbook") {
+					t.Fatal(command)
+				}
+			}
+			if tc.preview && (!strings.Contains(s.data.Text(), "conf/"+tc.mode+".yml") || !strings.Contains(d.Text(), "conf/"+tc.mode+".yml")) {
+				t.Fatal("missing template-specific preparation steps")
+			}
+		})
 	}
 }

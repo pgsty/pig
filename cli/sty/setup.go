@@ -78,7 +78,7 @@ func (d *SetupData) Text() string {
 		lines = append(lines, "  ! "+warning)
 	}
 	if d.LocalReady && len(d.FollowUp) > 0 {
-		lines = append(lines, "  Separate steps after deployment: "+strings.Join(d.FollowUp, ", "))
+		lines = append(lines, "  "+followUpHint(d.FollowUp))
 	}
 	for i, action := range d.next {
 		line := "  → " + action.Command
@@ -267,6 +267,9 @@ func (s *Setup) Plan() *output.Plan {
 	if s.data.Playbook != "" {
 		plan.Expected = "Review the inventory before deploying separately with " + s.data.Playbook + "."
 	}
+	if note := templateReview(s.data.Mode); note != "" {
+		plan.Risks = append(plan.Risks, note)
+	}
 	if s.draft || s.opts.Conf.Skip {
 		plan.Expected = "Draft inventory. Review placeholder addresses and credentials before deployment."
 	}
@@ -421,16 +424,10 @@ func (s *Setup) nextActions() []output.NextAction {
 	if !s.data.LocalReady {
 		return []output.NextAction{{Command: edit, Reason: "complete the draft inventory", Required: true}}
 	}
-	deploy := deploySuggestion(s.data.Mode) + suffix
-	reason := "deploy Pigsty"
-	if s.reuse {
-		// A retained inventory has no reliable template provenance.
-		deploy += " --plan"
-		reason = "review the deployment scope"
-	}
+	// A retained inventory has no reliable template provenance.
 	return []output.NextAction{
 		{Command: edit, Reason: "edit the inventory (optional)"},
-		{Command: deploy, Reason: reason},
+		deployAction(s.data.Mode, suffix, s.reuse),
 	}
 }
 

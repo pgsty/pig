@@ -231,7 +231,7 @@ func (d *ConfigureData) Text() string {
 		lines = append(lines, style.ok(formatConfigureKV("inventory", hostCount(d.HostCount))))
 	}
 	if !d.Draft && len(d.FollowUp) > 0 {
-		lines = append(lines, style.hint("Separate steps after deployment: "+strings.Join(d.FollowUp, ", ")))
+		lines = append(lines, style.hint(followUpHint(d.FollowUp)))
 	}
 	for _, action := range d.nextActions() {
 		lines = append(lines, style.hint("  → "+action.Command))
@@ -275,11 +275,7 @@ func (d *ConfigureData) nextActions() []output.NextAction {
 		actions = append(actions, output.NextAction{Command: "pig inv diff " + utils.ShellQuoteArg(d.OutputPath) + base, Reason: "compare the candidate with the active inventory"})
 	}
 	if !d.Draft {
-		command, reason := deploySuggestion(d.Mode)+suffix, "deploy this inventory"
-		if d.previewDeployment {
-			command, reason = command+" --plan", "review the deployment scope"
-		}
-		actions = append(actions, output.NextAction{Command: command, Reason: reason})
+		actions = append(actions, deployAction(d.Mode, suffix, d.previewDeployment))
 	}
 	return actions
 }
@@ -309,8 +305,9 @@ func newConfigureData(input configureDataInput) *ConfigureData {
 		activeInventoryPath = defaultOutputPath
 	}
 	return &ConfigureData{
-		home: input.home, explicitHome: input.opts.ExplicitHome, Playbook: recommendedPlaybook(input.home, input.mode), FollowUp: templateFollowUp(input.mode),
-		Kind: ConfigureKind, Mode: input.mode, TemplatePath: input.templatePath, OutputPath: input.outputPath, Region: input.region,
+		home: input.home, explicitHome: input.opts.ExplicitHome, Playbook: recommendedPlaybook(input.home, input.mode),
+		FollowUp: templateFollowUp(input.mode, input.mutation.Document),
+		Kind:     ConfigureKind, Mode: input.mode, TemplatePath: input.templatePath, OutputPath: input.outputPath, Region: input.region,
 		PrimaryIP: input.primaryIPs[0], PrimaryIPs: reportedPrimaryIPs,
 		IPReplacements: input.mutation.IPReplacements, DiscardedIPs: input.mutation.DiscardedIPs,
 		Domain: reportedDomain, SSHPort: strings.TrimSpace(input.opts.SSHPort), PGVersion: strings.TrimSpace(input.opts.PGVersion),

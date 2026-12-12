@@ -32,6 +32,7 @@ type TemplateInfo struct {
 	Purpose     string   `json:"purpose" yaml:"purpose"`
 	SupportedPG []int    `json:"supported_pg,omitempty" yaml:"supported_pg,omitempty"`
 	FollowUp    []string `json:"follow_up,omitempty" yaml:"follow_up,omitempty"`
+	Warnings    []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
 func (d *TemplateData) Text() string {
@@ -59,8 +60,9 @@ func (d *TemplateData) Text() string {
 		if t.Hosts > t.IPSlots {
 			lines = append(lines, "Review remaining addresses in the inventory before deploying.")
 		}
+		lines = append(lines, t.Warnings...)
 		if len(t.FollowUp) > 0 {
-			lines = append(lines, "Separate steps after deployment: "+strings.Join(t.FollowUp, ", "))
+			lines = append(lines, followUpHint(t.FollowUp))
 		}
 	}
 	if d.Skipped > 0 {
@@ -103,7 +105,7 @@ func templatePlaybook(mode string) string {
 
 func recommendedPlaybook(home, mode string) string {
 	name := templatePlaybook(mode)
-	if name == "deploy.yml" {
+	if home != "" && name == "deploy.yml" {
 		if resolved, err := resolveDeployPlaybook(home, ""); err == nil {
 			return resolved
 		}
@@ -111,21 +113,48 @@ func recommendedPlaybook(home, mode string) string {
 	return name
 }
 
-func deploySuggestion(mode string) string {
+func deployAction(mode, suffix string, preview bool) output.NextAction {
+	command := "pig sty deploy"
 	if play := templatePlaybook(mode); play != "deploy.yml" {
-		return "pig sty deploy --playbook " + play
+		command += " --playbook " + play
 	}
-	return "pig sty deploy"
+	if preview || templateReview(mode) != "" {
+		return output.NextAction{Command: command + suffix + " --plan", Reason: "review the deployment scope"}
+	}
+	return output.NextAction{Command: command + suffix, Reason: "deploy this inventory"}
 }
 
-func templateFollowUp(mode string) []string {
+// Describe separate work without turning template comments into executable
+// commands. Some projects need host limits or preparation outside deploy.yml.
+func templateReview(mode string) string {
 	switch mode {
-	case "supabase", "app/supa":
+	case "app/insforge":
+		return "Review the extension prerequisites in conf/app/insforge.yml before deployment."
+	case "demo/mysql":
+		return "Review preflight steps and cluster limits in conf/demo/mysql.yml."
+	case "ha/simu":
+		return "Review per-group installation steps in conf/ha/simu.yml."
+	}
+	return ""
+}
+
+func followUpHint(plays []string) string {
+	return "Separate playbooks · " + strings.Join(plays, ", ")
+}
+
+func templateFollowUp(mode string, doc *inventory.Document) []string {
+	switch mode {
+	case "supabase", "app/supa", "fork/mongo":
 		return []string{"docker.yml", "app.yml"}
 	case "vibe":
 		return []string{"juice.yml", "vibe.yml"}
-	case "demo/kafka":
-		return []string{"kafka.yml"}
+	case "demo/kafka", "demo/mysql", "demo/redis":
+		return []string{strings.TrimPrefix(mode, "demo/") + ".yml"}
+	case "ha/simu":
+		return []string{"redis.yml"}
+	}
+	if strings.HasPrefix(mode, "app/") && doc != nil && len(doc.PathsByKey("apps")) > 0 {
+		return []string{"docker.yml", "app.yml"}
 	}
 	return nil
 }
@@ -147,8 +176,12 @@ func templatePurpose(name string, t inventory.Topology) string {
 	return strings.Join(modules, ", ")
 }
 
-func templateInfo(name string, hosts, slots, major int, purpose string) TemplateInfo {
-	return TemplateInfo{Name: name, Hosts: hosts, IPSlots: slots, PGVersion: major, Playbook: templatePlaybook(name), Purpose: purpose, FollowUp: templateFollowUp(name)}
+func templateInfo(home, name string, doc *inventory.Document) TemplateInfo {
+	info := TemplateInfo{Name: name, Playbook: recommendedPlaybook(home, name), FollowUp: templateFollowUp(name, doc)}
+	if note := templateReview(name); note != "" {
+		info.Warnings = []string{note}
+	}
+	return info
 }
 
 func starterCatalog(name string, pg int) []TemplateInfo {
@@ -164,7 +197,9 @@ func starterCatalog(name string, pg int) []TemplateInfo {
 		if major == 0 && item.name != "infra" {
 			major = pgver.DefaultMajor
 		}
-		info := templateInfo(item.name, item.hosts, item.hosts, major, item.purpose)
+		info := templateInfo("", item.name, nil)
+		info.Hosts, info.IPSlots = item.hosts, item.hosts
+		info.PGVersion, info.Purpose = major, item.purpose
 		if name != "" && item.name != "infra" {
 			for _, v := range pgver.InstallableAsc() {
 				if validateTemplateMajor(item.name, v) == nil {
@@ -288,8 +323,9 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 	if !pgver.IsInstallable(major) {
 		major = 0
 	}
-	play := templateInfo(mode, len(t.Hosts), templateHostSlots(mode, t), major, templatePurpose(mode, t))
-	play.Playbook = recommendedPlaybook(home, mode)
+	play := templateInfo(home, mode, prepared.Document)
+	play.Hosts, play.IPSlots = len(t.Hosts), templateHostSlots(mode, t)
+	play.PGVersion, play.Purpose = major, templatePurpose(mode, t)
 	if detail {
 		for _, v := range pgver.InstallableAsc() {
 			if candidate, err := preparePGTemplate(doc, mode, v); err == nil && candidate.EffectivePGVersion == v {
