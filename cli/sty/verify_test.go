@@ -113,6 +113,20 @@ func TestVerifyLocalServices(t *testing.T) {
 	}
 }
 
+func TestVerifyPatroniTLSRequiresProjectCA(t *testing.T) {
+	dir := t.TempDir()
+	for _, invalid := range []bool{false, true} {
+		if invalid {
+			setupFile(t, filepath.Join(dir, "files/pki/ca/ca.crt"), "invalid")
+		}
+		d := &VerifyData{Checks: []ServiceCheck{{Host: "127.0.0.1", Service: "patroni", Method: "REST", tls: true}}}
+		d.run(t.Context(), dir)
+		if r := d.result(); r.Code != output.CodeStyVerifyIncomplete || d.Unknown != 1 || !strings.Contains(r.Text(), "project CA") {
+			t.Fatal(r.Text())
+		}
+	}
+}
+
 func TestVerifyLimitsAndFailures(t *testing.T) {
 	var unexpected atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

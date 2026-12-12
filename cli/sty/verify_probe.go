@@ -42,6 +42,11 @@ func (c *ServiceCheck) probe(ctx context.Context, roots *x509.CertPool) {
 		c.Status, c.Detail = "unknown", "verification cancelled"
 		return
 	}
+	// A nil RootCAs would silently select the system trust store.
+	if c.tls && roots == nil {
+		c.Status, c.Detail = "unknown", "check the project CA in files/pki/ca/ca.crt"
+		return
+	}
 	address := net.JoinHostPort(c.Host, strconv.Itoa(int(c.port)))
 	c.Status = "failed"
 	switch c.Service {
