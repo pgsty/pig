@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -141,6 +142,7 @@ func TestPgStatusTextModeSuppressesUsageAndDuplicateErrors(t *testing.T) {
 	}
 	origSilenceUsage, origSilenceErrors := pgStatusCmd.SilenceUsage, pgStatusCmd.SilenceErrors
 	origRootSilenceUsage, origRootSilenceErrors := rootCmd.SilenceUsage, rootCmd.SilenceErrors
+	origCommands := slices.Clone(rootCmd.Commands())
 	t.Cleanup(func() {
 		ext.Active, ext.Postgres, ext.Inited, ext.Installs = origActive, origPostgres, origInited, origInstalls
 		*pgConfig = origPg
@@ -149,6 +151,13 @@ func TestPgStatusTextModeSuppressesUsageAndDuplicateErrors(t *testing.T) {
 		rootCmd.SetOut(nil)
 		rootCmd.SetErr(nil)
 		rootCmd.SetArgs(nil)
+		// Execute lazily adds Cobra's help and completion commands. Keep them
+		// out of later checks of the commands registered by PIG.
+		for _, child := range rootCmd.Commands() {
+			if !slices.Contains(origCommands, child) {
+				rootCmd.RemoveCommand(child)
+			}
+		}
 		for name, changed := range origChanged {
 			pgCmd.PersistentFlags().Lookup(name).Changed = changed
 		}
