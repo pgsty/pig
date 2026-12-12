@@ -2,10 +2,15 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -241,5 +246,43 @@ func TestProjectSelectionAndOverwriteCLI(t *testing.T) {
 		if next[len(next)-1] != "--home="+dir || next[len(next)-2] == "--" {
 			t.Fatal(next)
 		}
+	}
+}
+
+func TestVerifyProjectCLI(t *testing.T) {
+	dir := t.TempDir()
+	var status atomic.Int32
+	status.Store(200)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(status.Load()))
+		fmt.Fprint(w, `{"database":"ok","error":"PRIVATE_SENTINEL"}`)
+	}))
+	defer srv.Close()
+	projectFile(t, dir, "my project/candidate.yml", fmt.Sprintf(`all:
+  vars: {admin_ip: 127.0.0.1, vmetrics_enabled: false, grafana_port: %d}
+  children: {infra: {hosts: {127.0.0.1: {infra_seq: 1}}}}
+`, srv.Listener.Addr().(*net.TCPAddr).Port), 0600)
+	projectFile(t, dir, "my project/deploy.yml", "- hosts: infra\n", 0600)
+	projectFile(t, dir, "ansible-playbook", `#!/bin/sh
+printf '%s\n' '{"kind":"recap","seq":1,"hosts":1}' >&3
+`, 0700)
+	args := []string{"-H", "my project", "-i", filepath.Join(dir, "my project/candidate.yml")}
+	out := projectCLI(t, dir, 0, append([]string{"-o", "json", "sty", "deploy", "--no-log"}, args...)...)
+	if !strings.Contains(out, "pig sty verify -H '") || !strings.Contains(out, " -i '") || !strings.Contains(out, "candidate.yml'") {
+		t.Fatal(out)
+	}
+	for _, f := range []string{"json", "yaml", "text"} {
+		cmd := append([]string{"-o", f, "sty", "verify"}, args...)
+		status.Store(200)
+		if s := projectCLI(t, dir, 0, cmd...); !strings.Contains(s, "grafana") || f == "text" && strings.Contains(s, "disabled") {
+			t.Fatal(s)
+		}
+		status.Store(503)
+		if s := projectCLI(t, dir, 1, cmd...); !strings.Contains(s, "HTTP 503") {
+			t.Fatal(s)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".pig")); !os.IsNotExist(err) {
+		t.Fatal("unwanted local state")
 	}
 }

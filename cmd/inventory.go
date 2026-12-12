@@ -155,12 +155,12 @@ var inventoryCheckCmd = &cobra.Command{
   pig inv ck --profile network
   pig inv ck --profile ssh --user admin
   pig inv ck --profile ssh --sudo`,
-	RunE: func(_ *cobra.Command, _ []string) error {
-		return handleAuxResult(inventoryCheckExec(inventorycli.CheckOptions{
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(inventoryCheckExec(inventorycli.CheckOptions{
 			Path: config.PigstyConfig, Home: config.PigstyHome,
 			Profiles: inventoryCheckProfiles, Sudo: inventoryCheckSudo,
 			Port: inventoryCheckPort, User: inventoryCheckUser,
-		}))
+		})))
 	},
 }
 
@@ -195,10 +195,10 @@ var inventoryValidateCmd = &cobra.Command{
 		if inventoryValidateAnsible {
 			timeout = inventoryValidateTimeout
 		}
-		return handleAuxResult(inventoryValidateExec(inventorycli.ValidateOptions{
+		return silentRuntimeError(cmd, handleAuxResult(inventoryValidateExec(inventorycli.ValidateOptions{
 			Path: path, Strict: inventoryValidateStrict, Ansible: inventoryValidateAnsible,
 			Timeout: timeout,
-		}))
+		})))
 	},
 }
 
@@ -207,8 +207,8 @@ var inventoryDiffCmd = &cobra.Command{
 	Short:       "Compare declarations without emitting Inventory values",
 	Annotations: ancsAnn("pig inventory diff", "query", "stable", "safe", true, "safe", "none", "current", 1000),
 	Args:        cobra.ExactArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
-		return handleAuxResult(inventoryDiffExec(inventorycli.DiffOptions{Path: config.PigstyConfig, OtherPath: args[0]}))
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(inventoryDiffExec(inventorycli.DiffOptions{Path: config.PigstyConfig, OtherPath: args[0]})))
 	},
 }
 

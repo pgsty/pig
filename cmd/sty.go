@@ -78,7 +78,8 @@ and controller-side Grafana dashboards.
   pig sty init                         # install Pigsty (~/pigsty by default)
   pig sty boot                         # install Ansible and prepare offline pkg
   pig sty conf                         # generate pigsty.yml through Inventory APIs
-  pig sty deploy                       # immediately run the deployment playbook
+  pig sty deploy [--plan]              # preview or run the installation playbook
+  pig sty verify                       # check declared service endpoints
   pig sty list [version]               # list available Pigsty releases
   pig sty get [version]                # download a Pigsty source tarball
   pig sty grafana [info|list|boot|init|load|dump|clean|lang|style]
@@ -775,6 +776,24 @@ var (
 	pigstyDeployExec       = stycli.Deploy
 )
 
+var pigstyVerifyCmd = &cobra.Command{
+	Use:   "verify",
+	Short: "Check declared Pigsty services after deployment",
+	Long: `Probe declared IPv4 hosts from one static inventory. PostgreSQL and
+PgBouncer answer a protocol handshake. Patroni, Grafana and VictoriaMetrics
+answer health requests. etcd is checked for TCP reachability only.
+
+No SSH, SQL, credentials or playbook execution. This does not verify backups,
+application logins or replication lag. Allow 3s per check and 30s overall.
+Use -o json to see individual checks, including disabled services.`,
+	Example:     "  pig sty verify\n  pig sty verify -H /srv/pigsty -i candidate.yml -o json",
+	Args:        cobra.MatchAll(cobra.NoArgs, rejectEmptySelectors(output.MODULE_STY, "home", "inventory")),
+	Annotations: ancsAnn("pig sty verify", "query", "stable", "safe", true, "low", "none", "current", 30000),
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(stycli.Verify(cmd.Context(), config.PigstyHome, config.PigstyConfig)))
+	},
+}
+
 var pigstyDeployCmd = &cobra.Command{
 	Use:   "deploy",
 	Short: "Deploy Pigsty immediately with Ansible",
@@ -827,6 +846,7 @@ a transcript. The recap describes this run only.
 				"use -q or -v up to three times, without mixing them or combining -q with raw", nil, nil)
 		}
 		opts := stycli.DeployOptions{
+			ExplicitHome: cmd.Flags().Changed("home"), ExplicitInventory: cmd.Flags().Changed("inventory"),
 			Playbook:     pigstyDeployPlaybook,
 			PigstyHome:   config.PigstyHome,
 			PigstyConfig: config.PigstyConfig,
@@ -846,11 +866,16 @@ a transcript. The recap describes this run only.
 			opts.Progress = "raw"
 		}
 		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
-			args, nil, nil, legacyStructuredPolicy{RedactCapturedOutput: true, FailureHints: map[int]string{
+			args, nil, opts.VerifyAction, legacyStructuredPolicy{RedactCapturedOutput: true, FailureHints: map[int]string{
 				output.CodeStyDeployNoHosts:           "Ansible processed no hosts. Check the playbook and pig inv summary.",
 				output.CodeStyDeployDependencyMissing: "Install ansible-playbook on the controller.",
 				output.CodeStyDeployResourceMissing:   "Check the project, inventory and playbook with pig sty deploy --plan.",
 			}}, func() error { return pigstyDeployExec(opts) })
+		if err == nil && !opts.Structured && opts.Progress != "raw" && opts.Verbosity >= 0 {
+			if next := opts.VerifyAction(); len(next) > 0 {
+				fmt.Fprintln(os.Stderr, "  → "+next[0].Command)
+			}
+		}
 		code := output.StatusCodeOf(err, 0)
 		if !opts.Structured && opts.Progress != "raw" && (code == output.CodeStyDeployFailed || code == output.CodeStyDeployNoHosts) {
 			return silentRuntimeError(cmd, err) // the board already printed the run outcome
@@ -901,5 +926,5 @@ func init() {
 		pigstyGrafanaLoadCmd, pigstyGrafanaInitCmd, pigstyGrafanaDumpCmd, pigstyGrafanaCleanCmd,
 		pigstyGrafanaLangCmd, pigstyGrafanaStyleCmd,
 	)
-	styCmd.AddCommand(newStyTemplateCommand(), pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
+	styCmd.AddCommand(newStyTemplateCommand(), pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyVerifyCmd, pigstyListcmd, pigstyGetcmd)
 }

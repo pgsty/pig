@@ -269,6 +269,7 @@ const (
 	CodeStySetupInvalidArgs            = MODULE_STY + CAT_PARAM + 11     // Invalid setup options or template inputs
 	CodeInventorySummaryInvalidArgs    = MODULE_STY + CAT_PARAM + 12     // Inventory summary requires a static source
 	CodeStyDeployInvalidArgs           = MODULE_STY + CAT_PARAM + 13     // Invalid playbook or project selector
+	CodeStyVerifyInvalidArgs           = MODULE_STY + CAT_PARAM + 14     // Invalid verification source
 	CodeStyCheckPermissionDenied       = MODULE_STY + CAT_PERM + 1       // Check observed a permission or privilege failure
 	CodeStyGrafanaPermissionDenied     = MODULE_STY + CAT_PERM + 2       // Grafana rejected credentials or authorization
 	CodeStyCMDBPermissionDenied        = MODULE_STY + CAT_PERM + 3       // CMDB connection or private file permissions are insufficient
@@ -301,6 +302,7 @@ const (
 	CodeStyCMDBSourceChanged           = MODULE_STY + CAT_STATE + 6      // Static source bytes changed during a planned operation
 	CodeStySetupConflict               = MODULE_STY + CAT_STATE + 7      // Unsafe target or changed project
 	CodeStyConfigureConflict           = MODULE_STY + CAT_STATE + 8      // Output changed during configuration
+	CodeStyVerifyIncomplete            = MODULE_STY + CAT_STATE + 9      // No conclusive service observations
 	CodeStyConfigureFailed             = MODULE_STY + CAT_OPERATION + 1  // Configure generation failed
 	CodeStyConfigureWriteFailed        = MODULE_STY + CAT_OPERATION + 2  // Configure output write failed
 	CodeStyEditFailed                  = MODULE_STY + CAT_OPERATION + 3  // Editor or fragment replacement failed
@@ -317,6 +319,7 @@ const (
 	CodeStyReleaseDownloadFailed       = MODULE_STY + CAT_OPERATION + 15 // Pigsty release download failed
 	CodeStyDeployFailed                = MODULE_STY + CAT_OPERATION + 16 // ansible-playbook execution failed
 	CodeStyDeployNoHosts               = MODULE_STY + CAT_OPERATION + 18 // Completed recap reports zero hosts
+	CodeStyVerifyFailed                = MODULE_STY + CAT_OPERATION + 19 // A service observation failed
 	CodeStySetupFailed                 = MODULE_STY + CAT_OPERATION + 17 // Setup stage failed
 	CodeStyGrafanaConfirmationRequired = MODULE_STY + CAT_CONFIRM + 1    // Grafana deletion requires explicit confirmation
 	CodeStyCMDBConfirmationRequired    = MODULE_STY + CAT_CONFIRM + 2    // CMDB mutation requires explicit consent

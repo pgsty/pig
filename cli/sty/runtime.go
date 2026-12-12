@@ -195,13 +195,14 @@ func ListVersionsWithOptions(opts ListOptions) error {
 }
 
 type DeployOptions struct {
-	Playbook     string
-	PigstyHome   string
-	PigstyConfig string
-	Progress     string
-	Structured   bool
-	Verbosity    int
-	NoLog        bool
+	ExplicitHome, ExplicitInventory bool
+	Playbook                        string
+	PigstyHome                      string
+	PigstyConfig                    string
+	Progress                        string
+	Structured                      bool
+	Verbosity                       int
+	NoLog                           bool
 }
 
 func Deploy(opts DeployOptions) error {
