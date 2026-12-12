@@ -9,7 +9,6 @@ import (
 	"pig/cli/license"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/utils"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -180,6 +179,8 @@ func ListVersionsWithOptions(opts ListOptions) error {
 type DeployOptions struct {
 	PigstyHome   string
 	PigstyConfig string
+	Progress     string
+	Structured   bool
 }
 
 func Deploy(opts DeployOptions) error {
@@ -206,11 +207,8 @@ func Deploy(opts DeployOptions) error {
 		return commandFailed(output.CodeStyDeployResourceMissing, err)
 	}
 
-	logrus.Infof("run playbook %s", playbookName)
-	logrus.Warnf("IT'S DANGEROUS TO RUN THIS ON INSTALLED SYSTEM!!! Use Ctrl+C to abort")
-	cmdArgs := []string{"ansible-playbook", "-i", opts.PigstyConfig}
-	cmdArgs = append(cmdArgs, playbookName)
-	return commandFailed(output.CodeStyDeployFailed, utils.CommandInDir(cmdArgs, opts.PigstyHome))
+	logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
+	return commandFailed(output.CodeStyDeployFailed, runDeployment(opts, playbookName))
 }
 
 func resolveDeployPlaybook(home string) (string, error) {

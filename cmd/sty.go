@@ -48,6 +48,8 @@ var (
 	pigstyGrafanaYes          bool
 	pigstyGrafanaDryRun       bool
 
+	pigstyDeployProgress string
+
 	pigstyDownloadDir string
 	pigstyVersion     string
 	pigstyGetMirror   bool
@@ -618,19 +620,36 @@ it will use install.yml instead.
 Invocation is explicit consent: deploy starts immediately without a Pig prompt
 or --yes gate. This operation changes the target system; use Ctrl+C to interrupt
 execution if the command was invoked by mistake.
+
+Auto shows a live board on a terminal and plain milestones in pipelines.
+Use raw for native Ansible output and interactive plays. JSON and YAML
+return one result without a transcript. The recap describes this run only.
 `,
-	Example: `  pig sty deploy       # run deploy.yml (or install.yml if deploy.yml not found)`,
+	Example: `  pig sty deploy
+  pig sty deploy --progress=plain
+  pig sty deploy --progress=raw`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1", args, nil, func() error {
-			return pigstyDeployExec(stycli.DeployOptions{
-				PigstyHome:   config.PigstyHome,
-				PigstyConfig: config.PigstyConfig,
-			})
-		})
+		if !stycli.ValidDeployProgress(pigstyDeployProgress) {
+			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid progress mode",
+				"--progress must be auto, tui, plain, or raw", nil, nil)
+		}
+		opts := stycli.DeployOptions{
+			PigstyHome:   config.PigstyHome,
+			PigstyConfig: config.PigstyConfig,
+			Progress:     pigstyDeployProgress,
+			Structured:   config.IsStructuredOutput(),
+		}
+		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
+			args, nil, nil, legacyStructuredPolicy{RedactCapturedOutput: true}, func() error { return pigstyDeployExec(opts) })
+		if !opts.Structured && opts.Progress != "raw" && output.StatusCodeOf(err, 0) == output.CodeStyDeployFailed {
+			return silentRuntimeError(cmd, err) // the board already printed the run outcome
+		}
+		return err
 	},
 }
 
 func init() {
+	pigstyDeployCmd.Flags().StringVar(&pigstyDeployProgress, "progress", "auto", "progress display: auto, tui, plain, raw")
 	pigstyInitCmd.Flags().StringVarP(&pigstyInitPath, "path", "p", "~/pigsty", "target directory")
 	pigstyInitCmd.Flags().BoolVarP(&pigstyInitForce, "force", "f", false, "overwrite existing pigsty (false by default)")
 	pigstyInitCmd.Flags().BoolVarP(&pigstyInitMirror, "mirror", "m", false, "prefer mirror (pigsty.cc) as primary source")
