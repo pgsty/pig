@@ -527,7 +527,7 @@ func TestSetupBindsDeclaredHostsOnly(t *testing.T) {
 			}
 			plan := s.Plan().Text()
 			draft := tc.remaining != 0
-			if !strings.Contains(plan, hostCount(tc.hosts)) || draft != strings.Contains(plan, "example host addresses: 2") {
+			if !strings.Contains(plan, hostCount(tc.hosts)) || draft != strings.Contains(plan, "2 example host addresses") {
 				t.Fatal(plan)
 			}
 			if r := s.Execute(t.Context(), true); !r.Success || s.data.LocalReady == draft || s.data.Hosts != tc.hosts || strings.Contains(r.Text(), "pig sty deploy") == draft {
@@ -538,5 +538,20 @@ func TestSetupBindsDeclaredHostsOnly(t *testing.T) {
 				t.Fatalf("check: %s", r.Text())
 			}
 		})
+	}
+}
+
+func TestSetupVerificationHintNeverCopiesRawFindings(t *testing.T) {
+	for _, tc := range []struct{ path, code, want string }{
+		{"ansible-playbook", "CHECK_TOOL_VERSION_TIMEOUT", "ansible-playbook --version timed out"},
+		{"ssh", "CHECK_TOOL_VERSION_FAILED", "ssh -V failed"},
+		{"PRIVATE_SENTINEL", "CHECK_TOOL_MISSING", "local verification failed"},
+		{"PRIVATE_SENTINEL", "CHECK_ANSIBLE_TIMEOUT", "ansible-inventory timed out"},
+	} {
+		r := output.Fail(output.CodeInventoryCheckProbeFailed, "PRIVATE_SENTINEL")
+		r.Data = &invcli.CheckData{Findings: []invcli.Finding{{Path: tc.path, Code: tc.code, ResultCode: r.Code, Message: "PRIVATE_SENTINEL"}}}
+		if msg := setupCheckHint(r); !strings.Contains(msg, tc.want) || strings.Contains(msg, "PRIVATE_SENTINEL") {
+			t.Fatal(msg)
+		}
 	}
 }

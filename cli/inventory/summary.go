@@ -56,5 +56,5 @@ func Summary(path string) *output.Result {
 	}
 	t := doc.Topology()
 	d := &SummaryData{Kind: "pig.inventory.summary/v1", Inventory: path, HostCount: len(t.Hosts), GroupCount: len(t.Groups), Draft: t.Draft(), Topology: t}
-	return output.OK(fmt.Sprintf("Declared topology · %d hosts · %d groups", d.HostCount, d.GroupCount), d)
+	return output.OK(fmt.Sprintf("Declared topology · Hosts %d · Groups %d", d.HostCount, d.GroupCount), d)
 }

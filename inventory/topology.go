@@ -49,8 +49,10 @@ func (t Topology) ReviewReason() string {
 	if r.UnresolvedHosts > 0 {
 		reasons = append(reasons, "unresolved host declarations")
 	}
-	if r.ExampleHosts > 0 {
-		reasons = append(reasons, fmt.Sprintf("example host addresses: %d", r.ExampleHosts))
+	if r.ExampleHosts == 1 {
+		reasons = append(reasons, "1 example host address")
+	} else if r.ExampleHosts > 1 {
+		reasons = append(reasons, fmt.Sprintf("%d example host addresses", r.ExampleHosts))
 	} else if r.ExampleAdmin {
 		reasons = append(reasons, "example admin address")
 	}

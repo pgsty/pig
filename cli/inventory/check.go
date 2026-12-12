@@ -163,7 +163,8 @@ func defaultCheckRuntime() checkRuntime {
 		dial:            dialer.DialContext,
 		validateAnsible: inventory.ValidateWithAnsible,
 		timeouts: checkTimeouts{
-			local: 2 * time.Second, ansible: 10 * time.Second, network: 2 * time.Second,
+			// Python and Ansible can take several seconds on a cold controller.
+			local: 5 * time.Second, ansible: 10 * time.Second, network: 2 * time.Second,
 			ssh: 5 * time.Second, privilege: 5 * time.Second,
 		},
 	}

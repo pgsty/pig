@@ -308,7 +308,11 @@ func (s *Setup) validateIPs() error {
 	}
 	slots := templateHostSlots(mode, doc.Topology())
 	if len(s.ips) > slots && !s.opts.Conf.Skip {
-		return setupInvalid(fmt.Sprintf("%s accepts %d IPs, got %d. See pig sty template %s", mode, slots, len(s.ips), mode))
+		unit := "IPs"
+		if slots == 1 {
+			unit = "IP"
+		}
+		return setupInvalid(fmt.Sprintf("%s accepts %d %s, got %d. See pig sty template %s%s", mode, slots, unit, len(s.ips), mode, homeSelector(s.data.Home, s.opts.ExplicitHome != "")))
 	}
 	return nil
 }

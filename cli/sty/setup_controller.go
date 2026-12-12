@@ -316,7 +316,7 @@ func (s *Setup) verifyAndPublish(dir string) error {
 
 // Run the same complete static validation, controller tools and Ansible
 // inventory parse as inv check -p ansible. Its findings can contain inventory
-// paths, so only the result category crosses the setup boundary.
+// paths, so only allowlisted tool names and fixed advice cross the boundary.
 func verifySetupInventory(dir, path string, draft bool) error {
 	before, err := os.Lstat(path)
 	if err != nil {
@@ -324,11 +324,52 @@ func verifySetupInventory(dir, path string, draft bool) error {
 	}
 	result := setupCheck(invcli.CheckOptions{Home: dir, Path: path, Profiles: []string{"ansible"}})
 	if !result.Success && !(draft && result.Code == output.CodeInventoryDraft) {
-		return commandFailedf(result.Code, "local verification failed. Check the inventory, ansible-playbook, ssh and ansible-inventory")
+		return commandFailedf(result.Code, "%s", setupCheckHint(result))
 	}
 	after, err := os.Lstat(path)
 	if err != nil || !utils.SameFileRevision(before, after) {
 		return setupConflict("inventory changed during verification")
 	}
 	return nil
+}
+
+func setupCheckHint(result *output.Result) string {
+	const fallback = "local verification failed. Check the inventory and controller tools"
+	data, ok := result.Data.(*invcli.CheckData)
+	if !ok || data == nil {
+		return fallback
+	}
+	for _, finding := range data.Findings {
+		if finding.ResultCode != result.Code {
+			continue
+		}
+		switch finding.Code {
+		case "CHECK_ANSIBLE_TIMEOUT":
+			return "ansible-inventory timed out while parsing the inventory"
+		case "CHECK_ANSIBLE_INVENTORY_MISSING":
+			return "ansible-inventory is missing from the controller PATH"
+		case "CHECK_TOOL_MISSING", "CHECK_TOOL_VERSION_FAILED", "CHECK_TOOL_VERSION_TIMEOUT":
+			if finding.Path != "ansible-playbook" && finding.Path != "ssh" {
+				continue
+			}
+			if finding.Code == "CHECK_TOOL_MISSING" {
+				return finding.Path + " is missing from the controller PATH"
+			}
+			command := finding.Path + " --version"
+			if finding.Path == "ssh" {
+				command = "ssh -V"
+			}
+			if finding.Code == "CHECK_TOOL_VERSION_TIMEOUT" {
+				return command + " timed out. Check the controller and retry"
+			}
+			return command + " failed. Check the controller installation"
+		}
+		if finding.Stage == "ansible" {
+			return "ansible-inventory could not parse the inventory. Review the selected configuration"
+		}
+		if finding.Stage == "validate" {
+			return "the inventory failed local validation. Review the selected configuration"
+		}
+	}
+	return fallback
 }
