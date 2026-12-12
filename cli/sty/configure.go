@@ -11,7 +11,6 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
-	"pig/internal/utils"
 	"pig/inventory"
 	"slices"
 	"strconv"
@@ -21,11 +20,10 @@ import (
 
 // ConfigureNative generates pigsty config with native Go implementation.
 func ConfigureNative(opts ConfigureOptions) *output.Result {
-	home := strings.TrimSpace(opts.PigstyHome)
-	if home == "" {
-		return output.Fail(output.CodeStyConfigureInvalidArgs, "pigsty home is required")
+	if failure := validateConfigureFlags(opts); failure != nil {
+		return failure
 	}
-
+	home := opts.PigstyHome
 	mode, templatePath, err := resolveTemplatePath(home, opts.Mode)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -51,25 +49,30 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		return output.Fail(output.StatusCodeOf(err, output.CodeStyConfigureFailed), err.Error())
 	}
 
-	region := strings.TrimSpace(strings.ToLower(opts.Region))
-	if region == "" {
-		region = regionDetectFn()
-	}
-
 	domain, err := normalizeConfigureDomain(opts.Domain)
 	if err != nil {
 		return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
 	}
 
 	outputPath := resolveOutputPath(home, opts.OutputFile)
-	sameFile, err := configurePathsSameFile(templatePath, outputPath)
-	if err != nil {
-		return output.Fail(output.CodeStyConfigureWriteFailed, fmt.Sprintf("failed to inspect output path: %v", err))
+	if opts.PrimaryIP != "" {
+		ips, err := parsePrimaryIPs(opts.PrimaryIP)
+		if err != nil || opts.Skip {
+			return output.Fail(output.CodeStyConfigureInvalidArgs, "use distinct IPv4 addresses without --skip")
+		}
+		if err := validateConfigureIPReplacementPlanDoc(prepared.Document, mode, ips); err != nil {
+			return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
+		}
 	}
-	if sameFile {
-		return output.Fail(output.CodeStyConfigureInvalidArgs,
-			fmt.Sprintf("output file %s must not overwrite its source template %s", outputPath, templatePath))
+	target, failure := prepareConfigureOutput(opts, templatePath, outputPath)
+	if failure != nil {
+		return failure
 	}
+	region := strings.TrimSpace(strings.ToLower(opts.Region))
+	if region == "" {
+		region = regionDetectFn()
+	}
+
 	prelude := &ConfigureData{
 		Native:             true,
 		Mode:               mode,
@@ -117,8 +120,8 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 	}
 	warnings = append(warnings, validationWarnings...)
 
-	if err := utils.PutFileMode(outputPath, candidate.Bytes(), 0600); err != nil {
-		return output.Fail(output.CodeStyConfigureWriteFailed, fmt.Sprintf("failed to write output: %v", err))
+	if failure := target.publish(candidate.Bytes()); failure != nil {
+		return failure
 	}
 
 	data := newConfigureData(configureDataInput{
@@ -126,7 +129,23 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		region: region, domain: domain, primaryIPs: primaryIPs, mutation: mutationResult,
 		warnings: warnings, preludePrinted: preludePrinted,
 	})
-	return output.OK(configureSuccessMessage(home, outputPath), data)
+	data.reviewScope(prepared.Document, candidate, opts, len(primaryIPs))
+	return output.OK(configureSuccessMessage(home, outputPath), data).WithNextActions(data.nextActions()...)
+}
+
+func (d *ConfigureData) reviewScope(template, candidate *inventory.Document, opts ConfigureOptions, provided int) {
+	t := candidate.Topology()
+	bound := min(provided, templateHostSlots(d.Mode, template.Topology()))
+	if opts.Skip {
+		bound = 0
+	}
+	if len(t.Hosts) > 0 && bound < provided && opts.PrimaryIP != "" && !strings.HasPrefix(d.Mode, "build/") {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("%d of %d IPs bind declared hosts. References and comments do not add hosts.", bound, provided))
+	}
+	if t.Draft() {
+		d.Warnings = append(d.Warnings, "Review "+t.ReviewReason()+" before deployment.")
+	}
+	d.HostCount, d.BoundIPs, d.Draft = len(t.Hosts), bound, t.Draft() || opts.Skip
 }
 
 func renderConfiguredInventory(opts ConfigureOptions, prepared *templateMutationResult, mode string, primaryIPs []string, domain, region string, pgVer int) (*templateMutationResult, error) {

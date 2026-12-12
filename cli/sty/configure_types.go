@@ -49,14 +49,17 @@ var (
 
 // ConfigureOptions contains native configure options.
 type ConfigureOptions struct {
-	PigstyHome string
-	Mode       string
-	PrimaryIP  string
-	Domain     string
-	PGVersion  string
-	Region     string
-	SSHPort    string
-	OutputFile string
+	PigstyHome       string
+	Mode             string
+	PrimaryIP        string
+	Domain           string
+	PGVersion        string
+	Region           string
+	SSHPort          string
+	OutputFile       string
+	Force            bool
+	ExplicitHome     bool
+	ConfirmOverwrite func(string, string) error
 
 	Skip           bool
 	UseProxy       bool
@@ -89,6 +92,13 @@ type ConfigureData struct {
 	Native              bool                     `json:"native" yaml:"native"`
 	GeneratedSecrets    []string                 `json:"generated_secrets,omitempty" yaml:"generated_secrets,omitempty"`
 	Warnings            []string                 `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	HostCount           int                      `json:"host_count" yaml:"host_count"`
+	BoundIPs            int                      `json:"bound_ips" yaml:"bound_ips"`
+	Draft               bool                     `json:"draft" yaml:"draft"`
+	Playbook            string                   `json:"playbook" yaml:"playbook"`
+	FollowUp            []string                 `json:"follow_up,omitempty" yaml:"follow_up,omitempty"`
+	home                string
+	explicitHome        bool
 	preludePrinted      bool
 	defaultOutputPath   string
 	activeInventoryPath string
@@ -213,31 +223,49 @@ func (d *ConfigureData) Text() string {
 			lines = append(lines, style.warn(warning))
 		}
 	}
-	lines = append(lines, style.warn("don't forget to check it and change passwords!"))
 	if d.OutputPath == "" {
 		lines = append(lines, style.fail("output path is empty"))
-	} else {
-		inventoryArgs := []string{"pig", "inv", "edit"}
-		deployArgs := []string{"pig", "sty", "deploy"}
-		customOutput := filepath.Base(d.OutputPath) != defaultConfigureOutput
-		if d.defaultOutputPath != "" {
-			customOutput = filepath.Clean(d.OutputPath) != filepath.Clean(d.defaultOutputPath)
-		}
-		if !customOutput && d.activeInventoryPath != "" {
-			customOutput = filepath.Clean(d.OutputPath) != filepath.Clean(d.activeInventoryPath)
-		}
-		if customOutput {
-			inventoryArgs = append(inventoryArgs, "-i", d.OutputPath)
-			deployArgs = append(deployArgs, "-i", d.OutputPath)
-		}
-		inventoryCommand := utils.ShellQuoteArgs(inventoryArgs)
-		deployCommand := utils.ShellQuoteArgs(deployArgs)
-		commandWidth := max(18, len(inventoryCommand), len(deployCommand))
-		lines = append(lines, style.hint("proceed with:"))
-		lines = append(lines, style.hint(fmt.Sprintf("    %-*s # adjust config inventory", commandWidth, inventoryCommand)))
-		lines = append(lines, style.hint(fmt.Sprintf("    %-*s # deploy everything", commandWidth, deployCommand)))
+	}
+	if d.HostCount > 0 {
+		lines = append(lines, style.ok(formatConfigureKV("inventory", hostCount(d.HostCount))))
+	}
+	if !d.Draft && len(d.FollowUp) > 0 {
+		lines = append(lines, style.hint("Separate steps after deployment: "+strings.Join(d.FollowUp, ", ")))
+	}
+	for _, action := range d.nextActions() {
+		lines = append(lines, style.hint("  → "+action.Command))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// Preserve the selected project even when the command is copied to
+// another working directory. -O paths are relative to Home, diff paths are not.
+func (d *ConfigureData) nextActions() []output.NextAction {
+	if d.OutputPath == "" {
+		return nil
+	}
+	home := homeSelector(d.home, d.explicitHome)
+	custom := filepath.Base(d.OutputPath) != defaultConfigureOutput
+	if d.defaultOutputPath != "" {
+		custom = filepath.Clean(d.OutputPath) != filepath.Clean(d.defaultOutputPath)
+	}
+	if !custom && d.activeInventoryPath != "" {
+		custom = filepath.Clean(d.OutputPath) != filepath.Clean(d.activeInventoryPath)
+	}
+	suffix := home
+	if custom {
+		suffix += " -i " + utils.ShellQuoteArg(d.OutputPath)
+	}
+	var actions []output.NextAction
+	if custom && d.activeInventoryPath != "" && filepath.Clean(d.OutputPath) != filepath.Clean(d.activeInventoryPath) && regularFileExists(d.activeInventoryPath) {
+		actions = append(actions, output.NextAction{Command: "pig inv diff " + utils.ShellQuoteArg(d.OutputPath) + home, Reason: "compare the candidate with the active inventory"})
+	} else {
+		actions = append(actions, output.NextAction{Command: "pig inv edit" + suffix, Reason: "review the generated inventory", Required: d.Draft})
+	}
+	if !d.Draft {
+		actions = append(actions, output.NextAction{Command: deploySuggestion(d.Mode) + suffix, Reason: "deploy this inventory"})
+	}
+	return actions
 }
 
 type configureDataInput struct {
@@ -265,6 +293,7 @@ func newConfigureData(input configureDataInput) *ConfigureData {
 		activeInventoryPath = defaultOutputPath
 	}
 	return &ConfigureData{
+		home: input.home, explicitHome: input.opts.ExplicitHome, Playbook: recommendedPlaybook(input.home, input.mode), FollowUp: templateFollowUp(input.mode),
 		Kind: ConfigureKind, Mode: input.mode, TemplatePath: input.templatePath, OutputPath: input.outputPath, Region: input.region,
 		PrimaryIP: input.primaryIPs[0], PrimaryIPs: reportedPrimaryIPs,
 		IPReplacements: input.mutation.IPReplacements, DiscardedIPs: input.mutation.DiscardedIPs,

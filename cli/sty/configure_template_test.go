@@ -107,7 +107,7 @@ func TestConfigureNativeResolvedModeControlsBehavior(t *testing.T) {
 			locale := false
 			result := ConfigureNative(ConfigureOptions{
 				PigstyHome: home, Mode: test.input, Region: "default", PrimaryIP: "192.168.0.10",
-				PGVersion: "16", CPUCount: 8, LocaleAvailable: &locale, NonInteractive: true,
+				PGVersion: "16", CPUCount: 8, LocaleAvailable: &locale, NonInteractive: true, Force: true,
 			})
 			if test.reject {
 				if result.Success || result.Code != output.CodeStyConfigureInvalidArgs || adminChecks != 0 ||

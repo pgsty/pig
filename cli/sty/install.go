@@ -120,12 +120,32 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 	}
 
 	logrus.Infof("pigsty installed: %s", resolvedTarget)
-	logrus.Infof("next steps:")
-	logrus.Infof("  pig sty boot    # install ansible and prepare offline pkg")
-	logrus.Infof("  pig sty conf -g # configure pigsty and generate config")
-	logrus.Infof("  pig sty deploy  # deploy and provision env (DANGEROUS!)")
+	logrus.Infof("  → %s", InitNextActions(resolvedTarget)[0].Command)
 
 	return nil
+}
+
+// InitTarget rejects conflicting explicit selectors before a download or
+// consent prompt. An omitted -p retains the historical ~/pigsty default.
+func InitTarget(path, explicitHome string) (string, error) {
+	if err := config.CheckProjectPaths(path, explicitHome); err != nil {
+		return "", err
+	}
+	if explicitHome != "" && path == "" {
+		path = explicitHome
+	}
+	target, err := resolveInstallTarget(path)
+	if err != nil || unsafeSetupHome(target) {
+		return "", fmt.Errorf("choose a dedicated Pigsty project directory")
+	}
+	if explicitHome != "" && target != explicitHome {
+		return "", fmt.Errorf("--path and --home must select the same project")
+	}
+	return target, nil
+}
+
+func InitNextActions(target string) []output.NextAction {
+	return []output.NextAction{{Command: "pig sty boot" + homeSelector(target, true), Reason: "prepare the controller for this project"}}
 }
 
 func resolveInstallTarget(targetDir string) (string, error) {
@@ -330,6 +350,8 @@ func extractPigstyProject(data []byte, dst string, setup bool) error {
 // isProtectedFile checks if a file should be protected from overwriting.
 func isProtectedFile(relPath string, dst string) bool {
 	switch {
+	case relPath == "ansible.cfg" && regularFileExists(filepath.Join(dst, "ansible.cfg")):
+		return true
 	case filepath.Base(relPath) == "pigsty.yml" && regularFileExists(filepath.Join(dst, "pigsty.yml")):
 		return true
 	case strings.HasPrefix(relPath, "files/pki") && !strings.HasSuffix(relPath, "/"):

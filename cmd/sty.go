@@ -39,6 +39,7 @@ var (
 	pigstyConfPort            string
 	pigstyConfGenerate        bool
 	pigstyConfMirror          bool
+	pigstyConfForce           bool
 	pigstyGrafanaEndpoint     string
 	pigstyGrafanaUsername     string
 	pigstyGrafanaPassword     string
@@ -104,6 +105,9 @@ func styConfigureVersionSummary() string {
 }
 
 var styConfigureLong = fmt.Sprintf(`Configure Pigsty through the native Inventory workflow.
+
+Existing files require confirmation or --force, including -O destinations.
+Write a candidate with -O candidate.yml to compare it before replacing a file.
 
 MODE is equivalent to --conf MODE. Specify the mode either positionally or with
 --conf, not both. Bare names search conf/ first, then ha/, fork/, app/, demo/,
@@ -264,31 +268,43 @@ var pigstyInitCmd = &cobra.Command{
 	Short:       "Install Pigsty",
 	Annotations: ancsAnn("pig sty init", "action", "volatile", "unsafe", false, "medium", "recommended", "root", 30000),
 	Aliases:     []string{"i"},
-	Args:        cobra.MaximumNArgs(1),
+	Args:        cobra.MatchAll(cobra.MaximumNArgs(1), rejectEmptySelectors(output.MODULE_STY, "home", "path", "dir")),
 	Long: `Install a Pigsty release into the target directory.
 
 The version may be supplied positionally or with --version; the default is the
-latest release. Existing targets are preserved unless --force is set. Pigsty Pro
+latest release. --home also selects the destination. If both --path and --home
+are set they must agree. --force preserves pigsty.yml, ansible.cfg and PKI. Pigsty Pro
 requires interactive EULA acceptance or --accept-eula.`,
 	Example: `
   pig sty init                   # install to ~/pigsty with the latest version
-  pig sty init -f                # install and OVERWRITE existing pigsty dir
+  pig sty init -f                # refresh the source in an existing project
   pig sty init -m                # install from mirror source
   pig sty init -p /tmp/pigsty    # install to another location /tmp/pigsty
   pig sty init -v 4.7            # install the latest 4.7.x release
   pig sty init 4                 # get & install specific version v4 latest
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(output.MODULE_STY, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
-			"path":        pigstyInitPath,
+		path, home := pigstyInitPath, ""
+		if cmd.Flags().Changed("home") {
+			home = config.PigstyHome
+			if !cmd.Flags().Changed("path") {
+				path = ""
+			}
+		}
+		target, err := stycli.InitTarget(path, home)
+		if err != nil {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyInitInvalidArgs, err.Error())))
+		}
+		return runLegacyStructuredContract(output.MODULE_STY, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
+			"path":        target,
 			"force":       pigstyInitForce,
 			"mirror":      pigstyInitMirror,
 			"accept_eula": pigstyInitEULA,
 			"version":     pigstyVersion,
 			"dir":         pigstyDownloadDir,
-		}, func() error {
+		}, func() []output.NextAction { return stycli.InitNextActions(target) }, func() error {
 			return pigstyInitExec(stycli.InitOptions{
-				TargetPath:  pigstyInitPath,
+				TargetPath:  target,
 				Force:       pigstyInitForce,
 				Mirror:      pigstyInitMirror,
 				AcceptEULA:  pigstyInitEULA,
@@ -346,12 +362,25 @@ var pigstyBootSSHWorkerCmd = &cobra.Command{
 	},
 }
 
+// Resolve the caller's Home once. A sudo child may have a different HOME,
+// environment and PIG config. Keep flags ahead of a trailing "--".
+func bootstrapHomeArgs(args []string, home string) []string {
+	if home == "" {
+		return args
+	}
+	out := append([]string(nil), args...)
+	if n := len(out); n > 0 && out[n-1] == "--" {
+		out = out[:n-1]
+	}
+	return append(out, "--home="+home)
+}
+
 var pigstyBootCmd = &cobra.Command{
 	Use:         "boot",
 	Short:       "Bootstrap Pigsty",
 	Annotations: ancsAnn("pig sty boot", "action", "volatile", "unsafe", true, "medium", "none", "root", 60000),
 	Aliases:     []string{"b", "bootstrap"},
-	Args:        cobra.NoArgs,
+	Args:        cobra.MatchAll(cobra.NoArgs, rejectEmptySelectors(output.MODULE_STY, "home")),
 	Long: `Prepare the local environment for Pigsty deployment.
 
 On Debian 12 and 13, Bootstrap first performs a best-effort en_US.UTF-8 locale
@@ -365,7 +394,8 @@ or --keep is specified.
 
 After Ansible is ready, Pig checks key-based localhost SSH for the invoking
 user. For repairs it reuses a usable key or generates an ECDSA P-384 key at
-~/.ssh/id_ecdsa. If ~/pigsty is missing, Pig initializes it from an available
+~/.ssh/id_ecdsa. When a project is selected, boot preserves it and skips implicit initialization.
+Otherwise, if ~/pigsty is missing, Pig initializes it from an available
 upstream source or local pigsty-v*.tgz archive. Online source downloads show a
 transient progress bar.
 Failures in these best-effort steps are reported as warnings and do not fail the
@@ -376,8 +406,11 @@ command.`,
 			bootRegion = "china"
 		}
 
+		if err := config.CheckProjectPaths(config.PigstyHome); err != nil {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyInitInvalidArgs, err.Error())))
+		}
 		if pigstyBootEUID() != 0 {
-			outcome := pigstyBootReexec(os.Args[1:], os.Stderr)
+			outcome := pigstyBootReexec(bootstrapHomeArgs(os.Args[1:], config.PigstyHome), os.Stderr)
 			if len(outcome.Output) > 0 {
 				if _, err := os.Stdout.Write(outcome.Output); err != nil {
 					return err
@@ -404,6 +437,7 @@ command.`,
 		}
 		result := pigstyBootNativeExec(cmd.Context(), stycli.NativeBootstrapOptions{
 			Region:      bootRegion,
+			ProjectHome: config.PigstyHome,
 			PackagePath: pigstyBootPackage,
 			Keep:        pigstyBootKeep,
 		})
@@ -416,10 +450,13 @@ var pigstyConfCmd = &cobra.Command{
 	Short:       "Configure Pigsty",
 	Annotations: ancsAnn("pig sty conf", "action", "volatile", "unsafe", false, "medium", "recommended", "current", 10000),
 	Aliases:     []string{"c", "configure"},
-	Args:        cobra.MaximumNArgs(1),
+	Args:        cobra.MatchAll(cobra.MaximumNArgs(1), rejectEmptySelectors(output.MODULE_STY, "home", "ip", "pg", "version", "output-file", "conf", "port")),
 	Long:        styConfigureLong,
 	Example:     styConfigureExample,
-	RunE: func(_ *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyConfigureInvalidArgs, "expected a template name")))
+		}
 		command := "pig sty conf"
 		confRegion := pigstyConfRegion
 		if pigstyConfMirror {
@@ -432,7 +469,7 @@ var pigstyConfCmd = &cobra.Command{
 				args, styConfigureParams(confRegion, pigstyConfName),
 			)
 		}
-		return runPigstyConfigureNative(confRegion, confMode)
+		return silentRuntimeError(cmd, runPigstyConfigureNative(cmd, confRegion, confMode))
 	},
 }
 
@@ -643,7 +680,7 @@ func styConfigureParams(region, mode string) map[string]interface{} {
 	}
 }
 
-func runPigstyConfigureNative(region, mode string) error {
+func runPigstyConfigureNative(cmd *cobra.Command, region, mode string) error {
 	opts := stycli.ConfigureOptions{
 		PigstyHome:     config.PigstyHome,
 		Mode:           mode,
@@ -655,8 +692,9 @@ func runPigstyConfigureNative(region, mode string) error {
 		OutputFile:     pigstyConfOutput,
 		Skip:           pigstyConfSkip,
 		UseProxy:       pigstyConfProxy,
-		NonInteractive: pigstyConfNonInteractive,
-		Generate:       pigstyConfGenerate,
+		NonInteractive: pigstyConfNonInteractive || utils.IsNonInteractive() || !utils.StdinIsTerminal(),
+		Force:          pigstyConfForce, ExplicitHome: cmd.Flags().Changed("home"), ConfirmOverwrite: highRiskTextConfirm,
+		Generate: pigstyConfGenerate,
 	}
 	return handleAuxResult(stycli.ConfigureNative(opts))
 }
@@ -668,7 +706,10 @@ func addStyConfigureFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&pigstyConfName, "conf", "c", "", "config template mode (same as positional mode)")
 	cmd.Flags().StringVar(&pigstyConfIP, "ip", "", fmt.Sprintf("up to %d comma-separated IPv4 addresses", stycli.MaxConfigureIPs))
 	cmd.Flags().StringVar(&pigstyConfDomain, "domain", stycli.DefaultConfigureDomain, "replace the i.pigsty placeholder domain")
-	cmd.Flags().StringVarP(&pigstyConfVer, "version", "v", "", "postgres major version")
+	cmd.Flags().StringVar(&pigstyConfVer, "pg", "", "PostgreSQL major version")
+	cmd.Flags().StringVarP(&pigstyConfVer, "version", "v", "", "same as --pg")
+	cmd.MarkFlagsMutuallyExclusive("pg", "version")
+	cmd.Flags().BoolVarP(&pigstyConfForce, "force", "f", false, "replace an existing output file without prompting")
 	cmd.Flags().StringVarP(&pigstyConfRegion, "region", "r", "", "upstream repo region")
 	cmd.Flags().BoolVarP(&pigstyConfMirror, "mirror", "m", false, "same as --region china")
 	cmd.Flags().StringVarP(&pigstyConfOutput, "output-file", "O", "", "output config file path")

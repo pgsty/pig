@@ -204,3 +204,42 @@ printf '%s\n' '{"kind":"recap","seq":1,"hosts":0}' >&3
 		t.Fatal("unexpected retry", string(b))
 	}
 }
+
+func TestProjectSelectionAndOverwriteCLI(t *testing.T) {
+	dir := t.TempDir()
+	for _, tool := range []string{"dpkg", "apt", "apt-get", "dnf", "rpm"} {
+		projectFile(t, dir, tool, "#!/bin/sh\nexit 0\n", 0700)
+	}
+	projectFile(t, dir, "custom home/conf/meta.yml", "all:\n  hosts: {10.10.10.10: {}}\n  vars: {admin_ip: 10.10.10.10, region: default, pg_version: 18}\n", 0600)
+	projectFile(t, dir, "custom home/ansible.cfg", "[defaults]\ninventory=pigsty.yml\n", 0600)
+	for _, name := range []string{"pigsty.yml", "candidate.yml"} {
+		projectFile(t, dir, "custom home/"+name, "all: {vars: {key: PRIVATE_SENTINEL}}\n", 0600)
+		args := []string{"-o", "json", "sty", "conf", "-H", "custom home", "--pg", "17", "--skip", "-r", "default"}
+		if name != "pigsty.yml" {
+			args = append(args, "-O", name)
+		}
+		projectCLI(t, dir, 7, args...)
+		projectCLI(t, dir, 7, args[2:]...)
+		path := filepath.Join(dir, "custom home", name)
+		if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "PRIVATE_SENTINEL") {
+			t.Fatal("existing output touched")
+		}
+		s := projectCLI(t, dir, 0, append(args, "--force")...)
+		if !strings.Contains(s, " -H '") || strings.Contains(s, "pig sty deploy") || !strings.Contains(s, `"draft":true`) {
+			t.Fatal(s)
+		}
+		if name != "pigsty.yml" && (!strings.Contains(s, "pig inv diff") || !strings.Contains(s, "candidate.yml'")) {
+			t.Fatal(s)
+		}
+	}
+	projectCLI(t, dir, 2, "-o", "json", "sty", "init", "-H", "custom home", "-p", "other")
+	for _, flag := range []string{"-O=", "--output-file="} {
+		projectCLI(t, dir, 2, "-o", "json", "sty", "conf", "-H", "custom home", "-r", "default", flag)
+	}
+	for _, args := range [][]string{{"sty", "boot", "--"}, {"-H", "relative", "sty", "boot"}, {"sty", "boot", "--home=~/pg"}} {
+		next := bootstrapHomeArgs(args, dir)
+		if next[len(next)-1] != "--home="+dir || next[len(next)-2] == "--" {
+			t.Fatal(next)
+		}
+	}
+}

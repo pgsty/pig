@@ -408,13 +408,15 @@ func (s *Setup) Execute(ctx context.Context, confirmed bool) *output.Result {
 	return output.OK(message, &s.data).WithNextActions(s.data.next...)
 }
 
-func (s *Setup) nextActions() []output.NextAction {
-	// Explicit Home can override a different configured project, even when
-	// the selected path happens to be ~/pigsty.
-	suffix := ""
-	if s.opts.ExplicitHome != "" || s.data.Home != config.ExpandHomePath(DefaultDir) {
-		suffix = " -H " + utils.ShellQuoteArg(s.data.Home)
+func homeSelector(home string, explicit bool) string {
+	if home != "" && (explicit || home != config.ExpandHomePath(DefaultDir)) {
+		return " -H " + utils.ShellQuoteArg(home)
 	}
+	return ""
+}
+
+func (s *Setup) nextActions() []output.NextAction {
+	suffix := homeSelector(s.data.Home, s.opts.ExplicitHome != "")
 	edit := "pig inv edit" + suffix
 	if !s.data.LocalReady {
 		return []output.NextAction{{Command: edit, Reason: "complete the draft inventory", Required: true}}

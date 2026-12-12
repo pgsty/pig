@@ -300,6 +300,7 @@ const (
 	CodeStyInitTargetExists            = MODULE_STY + CAT_STATE + 3      // Pigsty init target already exists without --force
 	CodeStyCMDBSourceChanged           = MODULE_STY + CAT_STATE + 6      // Static source bytes changed during a planned operation
 	CodeStySetupConflict               = MODULE_STY + CAT_STATE + 7      // Unsafe target or changed project
+	CodeStyConfigureConflict           = MODULE_STY + CAT_STATE + 8      // Output changed during configuration
 	CodeStyConfigureFailed             = MODULE_STY + CAT_OPERATION + 1  // Configure generation failed
 	CodeStyConfigureWriteFailed        = MODULE_STY + CAT_OPERATION + 2  // Configure output write failed
 	CodeStyEditFailed                  = MODULE_STY + CAT_OPERATION + 3  // Editor or fragment replacement failed
@@ -319,6 +320,7 @@ const (
 	CodeStySetupFailed                 = MODULE_STY + CAT_OPERATION + 17 // Setup stage failed
 	CodeStyGrafanaConfirmationRequired = MODULE_STY + CAT_CONFIRM + 1    // Grafana deletion requires explicit confirmation
 	CodeStyCMDBConfirmationRequired    = MODULE_STY + CAT_CONFIRM + 2    // CMDB mutation requires explicit consent
+	CodeStyConfConfirmationRequired    = MODULE_STY + CAT_CONFIRM + 5    // Replacing an existing inventory
 	CodeStySetupConfirmationRequired   = MODULE_STY + CAT_CONFIRM + 4    // Controller changes require consent
 	CodeStyInitEULARequired            = MODULE_STY + CAT_CONFIRM + 3    // Pigsty Pro init requires explicit EULA acceptance
 )
