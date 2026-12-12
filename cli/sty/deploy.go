@@ -4,6 +4,7 @@ import (
 	"bufio"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,29 +29,78 @@ func ValidDeployProgress(mode string) bool {
 	return false
 }
 
-func runDeployment(opts DeployOptions, playbook string) error {
-	args := []string{"ansible-playbook", "-i", opts.PigstyConfig, playbook}
-	if !opts.Structured && opts.Progress == "raw" {
-		return utils.CommandInDir(args, opts.PigstyHome)
+func runDeployment(opts DeployOptions, playbook string) (runErr error) {
+	args := []string{"-i", opts.PigstyConfig, playbook}
+	if opts.Verbosity > 0 {
+		args = append(args, "-"+strings.Repeat("v", opts.Verbosity))
+	}
+	cmd := exec.Command("ansible-playbook", args...)
+	cmd.Dir = opts.PigstyHome
+	cmd.Env = append(cmd.Environ(), "PYTHONUNBUFFERED=1")
+	// A detached child may inherit stdout/stderr. Do not wait indefinitely
+	// for the copy goroutines once ansible-playbook itself has exited.
+	cmd.WaitDelay = time.Second
+	log := &deployTranscript{}
+	if !opts.NoLog {
+		var err error
+		log.file, err = newDeployLog()
+		if err != nil && !opts.Structured {
+			fmt.Fprintln(os.Stderr, "Warning: cannot save Ansible log under ~/.pig/logs/deploy/.")
+		}
+		defer func() {
+			out := io.Writer(os.Stderr)
+			if opts.Structured {
+				out = io.Discard
+			}
+			log.finish(out, opts.Verbosity == -3 && runErr == nil)
+		}()
 	}
 
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Dir = opts.PigstyHome
-	// Ansible's normal output may contain credentials even with no_log. Never
-	// parse, persist or tee it into the progress view or structured envelope.
+	if opts.Progress == "raw" && !opts.Structured {
+		if !utils.IsNonInteractive() {
+			cmd.Stdin = os.Stdin
+		}
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if log.file != nil {
+			cmd.Stdout = io.MultiWriter(os.Stdout, log)
+			cmd.Stderr = io.MultiWriter(os.Stderr, log)
+		}
+		return waitDeployment(cmd.Run(), log)
+	}
+	cmd.Stdout, cmd.Stderr = log, log
 	if opts.Structured {
-		return cmd.Run()
+		return waitDeployment(cmd.Run(), log)
 	}
 	view := newDeployView(os.Stderr, playbook, opts.Progress)
+	view.level = opts.Verbosity
+	view.transcript = log
+	if view.level == 2 {
+		if view.terminal != nil {
+			log.tail = make(deployTail, 0, deployTailRows)
+		} else {
+			cmd.Stdout = io.MultiWriter(os.Stderr, log)
+			cmd.Stderr = cmd.Stdout
+		}
+	}
 	events, cleanup, err := prepareDeployCallback(cmd)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Progress unavailable. Running Ansible once without events.")
-		err = cmd.Run()
+		err = waitDeployment(cmd.Run(), log)
 		view.finish(time.Now(), err)
 		return err
 	}
 	defer cleanup()
 	return observeDeployment(cmd, events, view)
+}
+
+func waitDeployment(err error, log *deployTranscript) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		if log != nil {
+			log.err = err
+		}
+		return nil // the playbook succeeded but a descendant held its output open
+	}
+	return err
 }
 
 // Use a private search path only for this process. A notification callback
@@ -102,7 +152,7 @@ func observeDeployment(cmd *exec.Cmd, reader *os.File, view *deployView) error {
 	go readDeployEvents(reader, events)
 	done := make(chan error, 1)
 	go func() {
-		err := cmd.Wait()
+		err := waitDeployment(cmd.Wait(), view.transcript)
 		// Detached descendants may still hold a duplicate of the write end.
 		_ = reader.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 		done <- err

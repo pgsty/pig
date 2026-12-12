@@ -12,14 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var deployColumns = [...]string{"Prepare", "Platform", "Services", "PostgreSQL"}
-var deploySteps = [...]string{
-	"Identity", "Local CA", "Repository",
-	"Node setup", "Infrastructure", "Monitoring",
-	"etcd", "Vault", "MinIO",
-	"Bootstrap", "Data & backup", "Access & metrics",
-}
-
 type deployView struct {
 	deployState
 	out         io.Writer
@@ -27,7 +19,10 @@ type deployView struct {
 	playbook    string
 	color       bool
 	lines       int
-	lastLabel   string
+	level       int
+	events      deployTail
+	transcript  *deployTranscript
+	success     bool
 	interrupted bool
 }
 
@@ -58,29 +53,58 @@ func elapsed(d time.Duration) string {
 }
 
 func (v *deployView) observe(e deployEvent, now time.Time) {
+	oldStep := v.step
 	v.apply(e, now)
-	if v.terminal != nil {
+	if v.level <= -2 || v.level == 2 {
 		return
 	}
-	var label string
+	// The native log is a separate destination. Normal events never display
+	// untrusted labels, result bodies or inventory host names.
+	if v.level == -1 && e.Kind == "task" && oldStep == v.step {
+		return
+	}
+	label := v.eventLabel(e)
+	if label == "" {
+		return
+	}
+	line := fmt.Sprintf("  %s  %s", elapsed(now.Sub(v.began)), label)
+	if v.terminal != nil {
+		if v.level >= 0 {
+			v.events.push(line)
+		}
+	} else {
+		fmt.Fprintln(v.out, line)
+	}
+}
+
+func (v *deployView) eventLabel(e deployEvent) string {
 	switch e.Kind {
 	case "play":
-		label = v.playName()
-	case "task":
-		if e.Label != "" || e.Name != "" {
-			label = v.playName() + " / " + v.title
-		}
+		return "PLAY     " + v.playName()
 	case "empty":
-		label = v.playName() + " / skipped (no hosts)"
+		return v.playName() + " / skipped (no hosts)"
+	case "task":
+		if v.level < 0 && v.step >= 0 {
+			return "STEP     " + deploySteps[v.step]
+		}
+		task := fmt.Sprintf("TASK     #%d  %s", v.tasks, v.title)
+		if v.tag != "" && !strings.Contains(v.tag, " ") {
+			task += "  [" + v.tag + "]"
+		}
+		if v.action != "" {
+			task += "  · " + v.action
+		}
+		return task
 	case "failed", "unreachable", "ignored":
-		label = v.issue
+		return "!        " + v.issue
 	case "retry":
-		label = fmt.Sprintf("%s / retry %d", v.title, v.retries)
+		return fmt.Sprintf("RETRY    host #%d  %s  (%d)", e.Host, v.title, v.retries)
+	case "run", "item", "ok", "skip", "changed":
+		if v.level > 0 || v.level == 0 && e.Kind == "changed" {
+			return fmt.Sprintf("%-8s host #%d  %s", strings.ToUpper(e.Kind), e.Host, v.title)
+		}
 	}
-	if label != "" && label != v.lastLabel {
-		fmt.Fprintf(v.out, "  %s  %s\n", elapsed(now.Sub(v.began)), label)
-		v.lastLabel = label
-	}
+	return ""
 }
 
 func (v *deployView) paint(style, text string) string {
@@ -99,7 +123,7 @@ func (v *deployView) mark(i int, final bool) (symbol, style string) {
 		return "·", "2"
 	case m.issue:
 		return "!", "33"
-	case v.incomplete || final && v.recap.Kind == "":
+	case v.incomplete || final && (v.recap.Kind == "" || i == v.step && !v.success):
 		return "?", "33"
 	case m.ran:
 		return "✓", "32"
@@ -124,18 +148,18 @@ func (v *deployView) board(width, cols int, final bool) []string {
 	cell := width / cols
 	var lines []string
 	for start := 0; start < len(deployColumns); start += cols {
-		var group [5]string
+		var group [stepsPerColumn + 2]string
 		for c := start; c < start+cols; c++ {
-			base := 3 * c
+			base := stepsPerColumn * c
 			style := "1"
-			if !final && v.step >= base && v.step < base+3 {
+			if !final && v.step >= base && v.step < base+stepsPerColumn {
 				style = "1;36"
 			}
 			group[0] += v.paint(style, fit(fmt.Sprintf("%02d %s", c+1, deployColumns[c]), cell))
-			for row := 0; row < 3; row++ {
+			for row := 0; row < stepsPerColumn; row++ {
 				i := base + row
 				symbol, tint := v.mark(i, final)
-				part := (cell-2)*(row+1)/3 - (cell-2)*row/3
+				part := (cell-2)*(row+1)/stepsPerColumn - (cell-2)*row/stepsPerColumn
 				stroke := "━"
 				if symbol == "·" || symbol == "–" {
 					stroke = "┄"
@@ -150,10 +174,31 @@ func (v *deployView) board(width, cols int, final bool) []string {
 	return lines
 }
 
+// On a narrow screen keep the active step and a row of marks per phase,
+// leaving the lower half of a 24-line terminal for recent events.
+func (v *deployView) compactBoard(width int) []string {
+	var rows []string
+	for c, label := range deployColumns {
+		line := fit(label, 12)
+		for row := range stepsPerColumn {
+			mark, style := v.mark(c*stepsPerColumn+row, false)
+			line += v.paint(style, mark) + " "
+		}
+		if v.step >= 0 && v.step/stepsPerColumn == c {
+			line += v.paint("36", fit(deploySteps[v.step], width-24))
+		}
+		rows = append(rows, line)
+	}
+	return rows
+}
+
 func (v *deployView) activity(now time.Time, width int) string {
 	detail := fmt.Sprintf("ok %d   skipped %d   pending %d", v.ok, v.skipped, len(v.waiting))
 	if v.retries > 0 {
 		detail += fmt.Sprintf("   retries %d", v.retries)
+	}
+	if v.items > 0 {
+		detail += fmt.Sprintf("   items %d", v.items)
 	}
 	var oldest time.Time
 	var id int
@@ -171,7 +216,7 @@ func (v *deployView) activity(now time.Time, width int) string {
 // Show individual outcomes for small batches. For larger deployments the
 // aggregate and the longest outstanding host remain visible at constant height.
 func (v *deployView) hostRows(width int, now time.Time) []string {
-	if v.parallel || len(v.waiting) == 0 || len(v.waiting)+v.ok+v.skipped > 3 {
+	if v.level < 0 || v.items > 0 || v.parallel || len(v.waiting) == 0 || len(v.waiting)+v.ok+v.skipped > 3 {
 		return nil
 	}
 	hosts := append([]deployHost(nil), v.recent...)
@@ -186,7 +231,7 @@ func (v *deployView) hostRows(width int, now time.Time) []string {
 	for _, h := range hosts {
 		style, mark := "33", "!"
 		switch h.result {
-		case "ok":
+		case "ok", "changed":
 			style, mark = "32", "✓"
 		case "skip":
 			style, mark = "2", "–"
@@ -199,37 +244,75 @@ func (v *deployView) hostRows(width int, now time.Time) []string {
 	return rows
 }
 
+// The numerator is a position in the static plan, not a count of hosts,
+// dynamically included tasks, or seconds remaining.
+func (v *deployView) progress(width int, final bool) string {
+	if v.total <= 0 || v.incomplete || v.parallel || v.plays > 0 && v.playEnd == 0 {
+		return v.paint("2", fit(fmt.Sprintf("Task %d   plan unavailable", v.tasks), width))
+	}
+	position := v.position
+	pct := min(99, 100*position/v.total)
+	if final && v.success {
+		position, pct = v.total, 100
+	}
+	left := fmt.Sprintf("Plan %d/%d  ", position, v.total)
+	right := fmt.Sprintf("  %3d%%", pct)
+	n := width - len(left) - len(right)
+	if n < 4 {
+		return fit(left+right, width)
+	}
+	done := pct * n / 100
+	return left + v.paint("32", strings.Repeat("━", done)) + v.paint("2", strings.Repeat("─", n-done)) + right
+}
+
 func (v *deployView) frame(width, height int, now time.Time, final bool) []string {
 	head := "PIGSTY  /  " + v.playbook
 	if final {
 		head += "  /  recap"
 	}
 	clock := elapsed(now.Sub(v.began))
-	header := v.paint("1", fit(head, width-len(clock)-1)+" "+clock)
 	if height < 5 || width < 36 {
 		return []string{v.paint("36", fit(clock+"  "+v.title, width))}
 	}
-	lines := []string{header}
-	if width >= 76 && height >= 13 {
-		lines = append(lines, "")
+	header := v.paint("1", fit(head, width-len(clock)-1)+" "+clock)
+	lines := []string{header, v.progress(width, final)}
+	switch {
+	case width >= 76 && height >= 14:
 		lines = append(lines, v.board(width, 4, final)...)
-	} else if width >= 40 && height >= 18 {
-		lines = append(lines, "")
+	case width >= 40 && (height >= 32 || height >= 22 && (final || v.level < 0)):
 		lines = append(lines, v.board(width, 2, final)...)
+	case height >= 10 && !final:
+		lines = append(lines, v.compactBoard(width)...)
 	}
-	if final {
-		return lines
+	if !final {
+		lines = v.statusLines(lines, width, height, now)
 	}
+	if v.level >= 0 && (!final || !v.success) && len(lines)+1 < height {
+		lines = v.tailLines(lines, width, height)
+	}
+	if !final && len(lines) < height && v.transcript != nil && v.transcript.file != nil {
+		lines = append(lines, v.paint("2", clipNative("  Log  "+v.transcript.file.Name(), width)))
+	}
+	return lines
+}
+
+func (v *deployView) statusLines(lines []string, width, height int, now time.Time) []string {
 	spinner := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 	spin := string(spinner[now.UnixMilli()/200%int64(len(spinner))])
 	focus := v.title
 	if v.plays > 0 {
 		focus = v.playName() + "  /  " + v.title
 	}
-	lines = append(lines, v.paint("2", strings.Repeat("─", width)),
-		v.paint("1;36", fit(spin+"  "+focus, width)))
+	if height > len(lines)+deployTailRows+4 || v.level < 0 && height > len(lines)+3 {
+		lines = append(lines, v.paint("2", strings.Repeat("─", width)))
+	}
+	lines = append(lines, v.paint("1;36", fit(spin+"  "+focus, width)))
 	rows := v.hostRows(width, now)
-	if width >= 44 && len(rows) > 0 && len(lines)+len(rows)+2 <= height && v.retries == 0 {
+	reserve := 1
+	if v.level >= 0 {
+		reserve += deployTailRows + 1
+	}
+	if width >= 44 && len(rows) > 0 && len(lines)+len(rows)+reserve <= height && v.retries == 0 {
 		lines = append(lines, rows...)
 	} else {
 		lines = append(lines, fit("   "+v.activity(now, width), width))
@@ -239,6 +322,48 @@ func (v *deployView) frame(width, height int, now time.Time, final bool) []strin
 		lines = append(lines, v.paint("33", fit("!  "+v.issue, width)))
 	}
 	return lines
+}
+
+func (v *deployView) tailLines(lines []string, width, height int) []string {
+	title, tail := " Events ", v.events
+	if v.level == 2 {
+		title = " Ansible output "
+		tail = v.transcript.lines()
+	}
+	lines = append(lines, v.paint("2", title+strings.Repeat("─", width-len(title))))
+	count := min(deployTailRows, height-len(lines))
+	for _, line := range tail[max(0, len(tail)-count):] {
+		if v.level == 2 {
+			lines = append(lines, clipNative(line, width))
+		} else {
+			lines = append(lines, v.eventLine(line, width))
+		}
+	}
+	return lines
+}
+
+func (v *deployView) eventLine(line string, width int) string {
+	// Split the timestamp and event kind before adding colors.
+	line = strings.TrimRight(fit(line, width), " ")
+	clock, rest, ok := strings.Cut(strings.TrimPrefix(line, "  "), "  ")
+	if !ok {
+		return line
+	}
+	kind, detail, _ := strings.Cut(rest, " ")
+	style := "36"
+	switch kind {
+	case "PLAY":
+		style = "1;35"
+	case "!", "RETRY":
+		style = "1;31"
+	case "CHANGED":
+		style = "33"
+	case "OK":
+		style = "32"
+	case "SKIP", "RUN", "ITEM":
+		style = "2"
+	}
+	return v.paint("2", "  "+clock+"  ") + v.paint(style, kind) + " " + detail
 }
 
 func (v *deployView) footer(now time.Time, width int) string {
@@ -280,13 +405,17 @@ func (v *deployView) redraw(now time.Time, final bool) {
 }
 
 func (v *deployView) refresh(now time.Time) {
-	if v.terminal != nil {
+	if v.terminal != nil && v.level > -2 {
 		v.redraw(now, false)
 	}
 }
 
 func (v *deployView) finish(now time.Time, err error) {
-	if v.terminal != nil {
+	v.success = err == nil && v.recap.Kind == "recap" && !v.incomplete && v.recap.Hosts > 0 && v.recap.Failures+v.recap.Unreachable == 0
+	if v.level == -3 && err == nil {
+		return
+	}
+	if v.terminal != nil && v.level > -2 {
 		v.redraw(now, true)
 		fmt.Fprintln(v.out)
 	}
@@ -295,10 +424,14 @@ func (v *deployView) finish(now time.Time, err error) {
 		status = v.paint("33", "! Deployment interrupted")
 	} else if err != nil {
 		status = v.paint("31", "✗ Ansible failed")
-	} else if v.recap.Kind == "" || v.incomplete || v.recap.Hosts == 0 || v.recap.Failures+v.recap.Unreachable > 0 {
+	} else if !v.success {
 		status = v.paint("33", "! Ansible exited 0")
 	}
-	fmt.Fprintf(v.out, "%s  %s\n  %s\n", status, elapsed(now.Sub(v.began)), v.summary())
+	fmt.Fprintf(v.out, "%s  %s", status, elapsed(now.Sub(v.began)))
+	if v.tasks > 0 {
+		fmt.Fprintf(v.out, "  %d tasks observed", v.tasks)
+	}
+	fmt.Fprintf(v.out, "\n  %s\n", v.summary())
 	if v.incomplete {
 		fmt.Fprintln(v.out, "  Event stream incomplete. Milestones may be missing.")
 	}
@@ -306,6 +439,8 @@ func (v *deployView) finish(now time.Time, err error) {
 		if v.issue != "" {
 			fmt.Fprintln(v.out, "  Last issue:", v.issue)
 		}
-		fmt.Fprintln(v.out, "  Native diagnostics require --progress=raw. Running deploy again changes the targets.")
+		if v.transcript == nil || v.transcript.file == nil {
+			fmt.Fprintln(v.out, "  No transcript saved. Running deploy again changes the targets.")
+		}
 	}
 }

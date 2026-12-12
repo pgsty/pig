@@ -181,6 +181,8 @@ type DeployOptions struct {
 	PigstyConfig string
 	Progress     string
 	Structured   bool
+	Verbosity    int
+	NoLog        bool
 }
 
 func Deploy(opts DeployOptions) error {
@@ -207,7 +209,9 @@ func Deploy(opts DeployOptions) error {
 		return commandFailed(output.CodeStyDeployResourceMissing, err)
 	}
 
-	logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
+	if opts.Verbosity > -2 {
+		logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
+	}
 	return commandFailed(output.CodeStyDeployFailed, runDeployment(opts, playbookName))
 }
 
@@ -220,7 +224,7 @@ func resolveDeployPlaybook(home string) (string, error) {
 		return "deploy.yml", nil
 	}
 	if _, err := os.Stat(installPath); err == nil {
-		logrus.Warnf("deploy.yml not found, falling back to install.yml for backward compatibility")
+		logrus.Debugf("deploy.yml not found, falling back to install.yml for backward compatibility")
 		return "install.yml", nil
 	}
 

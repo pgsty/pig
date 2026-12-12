@@ -3,6 +3,7 @@ package sty
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ func TestDeployMilestones(t *testing.T) {
 	send(deployEvent{Kind: "ok", Host: 2})
 	send(deployEvent{Kind: "retry", Host: 3})
 	board := strings.Join(v.frame(90, 24, v.last.Add(2*time.Minute), false), "\n")
-	for _, want := range []string{"✓ Identity", "– Vault", "– MinIO", "▶ Bootstrap", "· Data & backup", "Wait for replica port", "pending 1", "02:02", "02:00 ago"} {
+	for _, want := range []string{"✓ Node identity", "– Vault", "– Object storage", "▶ Replicas", "· Data & backup", "Wait for replica port", "pending 1", "02:02", "02:00 ago"} {
 		if !strings.Contains(board, want) {
 			t.Errorf("missing %q:\n%s", want, board)
 		}
@@ -59,7 +60,7 @@ func TestDeployMilestones(t *testing.T) {
 	send(deployEvent{Kind: "ok", Host: 2})
 	send(deployEvent{Kind: "recap", Hosts: 3, OK: 5, Changed: 1, Rescued: 1})
 	v.finish(v.last, nil)
-	if v.step != 11 || len(v.waiting) != 0 || v.incomplete {
+	if v.step != pgMonitor || len(v.waiting) != 0 || v.incomplete {
 		t.Fatalf("unexpected state: %+v", v.deployState)
 	}
 	for _, want := range []string{"Protected task", "Ansible finished", "failed 0", "rescued 1"} {
@@ -88,7 +89,7 @@ func TestDeployUnknownParallelAndIncomplete(t *testing.T) {
 		event.Seq = i + 1
 		v.observe(event, v.last)
 	}
-	if v.step != pgStart || len(v.waiting) != 1 || v.playName() != "PGSQL INIT" || v.title != "Parallel tasks" {
+	if v.step != pgInstall || len(v.waiting) != 1 || v.playName() != "PGSQL INIT" || v.title != "Parallel tasks" {
 		t.Fatalf("parallel progress %+v", v.deployState)
 	}
 	v.observe(deployEvent{Seq: 11, Kind: "unreachable", Host: 2}, v.last)
@@ -136,11 +137,15 @@ func TestDeployFrameFitsTerminal(t *testing.T) {
 	v, _ := testDeployView()
 	v.issue = "fake issue"
 	v.apply(deployEvent{Seq: 1, Kind: "play", Label: "REPO"}, v.last)
+	v.terminal = os.Stderr
+	for range 12 {
+		v.observe(deployEvent{Seq: v.seq + 1, Kind: "task", Label: "repo_pkg", Action: "command"}, v.last)
+	}
 	ansi := regexp.MustCompile("\x1b\\[[0-9;]*m")
 	for _, color := range []bool{true, false} {
 		v.color = color
 		for _, width := range []int{1, 16, 35, 36, 40, 51, 75, 76, 79, 110} {
-			for _, height := range []int{2, 5, 12, 13, 17, 18, 24} {
+			for _, height := range []int{2, 5, 10, 12, 13, 14, 17, 18, 24, 32} {
 				lines := v.frame(width, height, v.began.Add(32*time.Hour), false)
 				if len(lines) > height {
 					t.Fatalf("got %d rows for %d x %d", len(lines), width, height)
@@ -158,10 +163,173 @@ func TestDeployFrameFitsTerminal(t *testing.T) {
 	}
 }
 
+func TestDeployPlanAndObservedTasks(t *testing.T) {
+	v, _ := testDeployView()
+	send := func(e deployEvent, pos int) {
+		t.Helper()
+		e.Seq = v.seq + 1
+		v.observe(e, v.last)
+		if v.position != pos {
+			t.Fatalf("%s: got %d want %d", e.Kind, v.position, pos)
+		}
+	}
+	send(deployEvent{Kind: "start", Total: 5}, 0)
+	send(deployEvent{Kind: "play", Label: "VAULT INIT", End: 2}, 0)
+	send(deployEvent{Kind: "empty"}, 2)
+	send(deployEvent{Kind: "play", Label: "PGSQL INIT", Position: 2, End: 5}, 2)
+	send(deployEvent{Kind: "task", Position: 3}, 3)
+	send(deployEvent{Kind: "task"}, 3) // dynamic include
+	send(deployEvent{Kind: "item", Host: 1}, 3)
+	send(deployEvent{Kind: "ok", Host: 1}, 3)
+	send(deployEvent{Kind: "ok", Host: 2}, 3)
+	if v.tasks != 2 || v.items != 1 || v.ok != 2 || !strings.Contains(v.progress(80, false), "Plan 3/5") {
+		t.Fatal("task, item and host counts must be independent")
+	}
+	send(deployEvent{Kind: "task", Position: 5}, 5)
+	send(deployEvent{Kind: "play", Label: "PGSQL INIT", Position: 2, End: 5}, 5) // serial batch
+	send(deployEvent{Kind: "task", Position: 3}, 5)
+	send(deployEvent{Kind: "recap", Hosts: 2}, 5)
+	if !strings.Contains(v.progress(80, false), "99%") {
+		t.Fatal("premature completion")
+	}
+	v.finish(v.last, errors.New("failed"))
+	if strings.Contains(v.progress(80, true), "100%") {
+		t.Fatal("failed deployment showed completion")
+	}
+	v.finish(v.last, nil)
+	if !strings.Contains(v.progress(80, true), "100%") {
+		t.Fatal("missing completion")
+	}
+	v.incomplete = true
+	if got := v.progress(80, true); !strings.Contains(got, "Task 4") || strings.Contains(got, "%") {
+		t.Fatal(got)
+	}
+}
+
+func TestDeployEventWindow(t *testing.T) {
+	v, _ := testDeployView()
+	v.terminal = os.Stderr
+	send := func(e deployEvent) {
+		e.Seq = v.seq + 1
+		v.observe(e, v.last.Add(time.Second))
+	}
+	send(deployEvent{Kind: "play", Label: "PGSQL INIT"})
+	for range 11 {
+		send(deployEvent{Kind: "task", Label: "pg_db", Action: "template"})
+		send(deployEvent{Kind: "ok", Host: 1})
+	}
+	send(deployEvent{Kind: "task", Label: "private", Name: "pg_db", Action: "copy"})
+	send(deployEvent{Kind: "task", Action: "secret", Name: "secret"})
+	if len(v.events) != 10 || !strings.Contains(v.events[0], "#4  Provision databases  [pg_db]  · template") {
+		t.Fatal(v.events)
+	}
+	if !strings.Contains(v.events[8], "Protected task") || strings.Contains(strings.Join(v.events, ""), "copy") || strings.Contains(v.events[9], "secret") {
+		t.Fatal("unsafe label in event window")
+	}
+	for _, width := range []int{60, 79, 109} {
+		lines := v.frame(width, 24, v.last, false)
+		if !strings.Contains(lines[len(lines)-11], " Events ") {
+			t.Fatal("expected 10 visible events")
+		}
+	}
+	v.level = 1
+	send(deployEvent{Kind: "ok", Host: 1})
+	if !strings.Contains(v.events[9], "OK       host #1") {
+		t.Fatal(v.events[9])
+	}
+	v.level = -1
+	if strings.Contains(strings.Join(v.frame(79, 24, v.last, false), ""), " Events ") {
+		t.Fatal("quiet board leaked event window")
+	}
+}
+
+func TestDeployNativeWindow(t *testing.T) {
+	log := &deployTranscript{tail: make(deployTail, 0, deployTailRows)}
+	for i := range 15 {
+		fmt.Fprintf(log, "line %d\n", i)
+	}
+	fmt.Fprint(log, "\x1b[33mjoined")
+	fmt.Fprint(log, "\t中文\x1b[0m\r\npartial")
+	lines := log.lines()
+	if len(lines) != 10 || lines[0] != "line 7" || lines[8] != "joined 中文" || lines[9] != "partial" {
+		t.Fatal(lines)
+	}
+	if got := clipNative(lines[8], 10); got != "joined 中" {
+		t.Fatal(got)
+	}
+	fmt.Fprint(log, strings.Repeat("x", 1<<20))
+	if len(log.partial) > 4096 {
+		t.Fatal("unbounded line buffer")
+	}
+	fmt.Fprint(log, "\n\x1b[2Jbad\a\n")
+	v, _ := testDeployView()
+	v.level, v.transcript = 2, log
+	board := strings.Join(v.frame(79, 24, v.last, false), "\n")
+	if strings.ContainsAny(board, "\x1b\a") || !strings.Contains(board, " Ansible output ") || !strings.Contains(board, "bad") {
+		t.Fatal("native output missing or includes terminal controls")
+	}
+}
+
+func TestDeployPrivateLogs(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	for range 2 {
+		file, err := newDeployLog()
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := file.Stat()
+		file.Close()
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("expected a private log file")
+		}
+	}
+	logs := filepath.Join(dir, ".pig", "logs", "deploy")
+	names, err := os.ReadDir(logs)
+	if err != nil || len(names) != 2 {
+		t.Fatal("expected unique log names")
+	}
+	if err := os.Chmod(logs, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newDeployLog(); err == nil {
+		t.Fatal("accepted shared log directory")
+	}
+	other := t.TempDir()
+	t.Setenv("HOME", other)
+	if err := os.Symlink(dir, filepath.Join(other, ".pig")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newDeployLog(); err == nil {
+		t.Fatal("followed a symlink")
+	}
+}
+
+func TestDeployLogWriteFailure(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	file, err := newDeployLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close() // simulate a failing destination
+	log := &deployTranscript{file: file, tail: make(deployTail, 0, deployTailRows)}
+	const native = "secret result\n"
+	n, err := log.Write([]byte(native))
+	if n != len(native) || err != nil || log.err == nil || len(log.lines()) != 1 {
+		t.Fatal("log failure interrupted the output stream")
+	}
+	var buf bytes.Buffer
+	log.finish(&buf, true)
+	if !strings.Contains(buf.String(), "incomplete Ansible log") || strings.Contains(buf.String(), "secret") {
+		t.Fatal("expected a warning without native data")
+	}
+}
+
 func TestDeployObserverRunsOnceAndCleansUp(t *testing.T) {
-	for _, kind := range []string{"absent", "malformed", "failure", "inherited", "success"} {
+	for _, kind := range []string{"absent", "malformed", "failure", "inherited", "inherited-output", "success"} {
 		t.Run(kind, func(t *testing.T) {
 			home := t.TempDir()
+			t.Setenv("HOME", home)
 			t.Setenv("TMPDIR", home)
 			t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 			t.Setenv("ANSIBLE_CALLBACK_PLUGINS", "/existing")
@@ -177,6 +345,7 @@ absent) exit 0 ;;
 malformed) printf 'secret-data\n' >&3 ;;
 failure) exit 2 ;;
 inherited) sleep 5 >/dev/null 2>&1 & ;;
+inherited-output) sleep 5 & ;;
 esac
 printf '%s\n' '{"kind":"play","seq":1,"label":"REPO"}' '{"kind":"recap","seq":2,"hosts":1}' >&3`,
 			} {
@@ -193,7 +362,7 @@ printf '%s\n' '{"kind":"play","seq":1,"label":"REPO"}' '{"kind":"recap","seq":2,
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if kind == "inherited" && time.Since(start) > 3*time.Second {
+			if strings.HasPrefix(kind, "inherited") && time.Since(start) > 3*time.Second {
 				t.Error("waited for detached child")
 			}
 			invocation, _ := os.ReadFile(filepath.Join(home, "invocations"))
@@ -207,6 +376,14 @@ printf '%s\n' '{"kind":"play","seq":1,"label":"REPO"}' '{"kind":"recap","seq":2,
 			}
 			if os.Getenv("ANSIBLE_CALLBACK_PLUGINS") != "/existing" {
 				t.Error("changed parent environment")
+			}
+			files, _ := filepath.Glob(filepath.Join(home, ".pig", "logs", "deploy", "*.log"))
+			if len(files) != 1 {
+				t.Fatalf("transcripts=%v", files)
+			}
+			body, err := os.ReadFile(files[0])
+			if err != nil || string(body) != "secret subprocess output\nsecret stderr\n" {
+				t.Fatalf("missing native transcript: %v", err)
 			}
 		})
 	}
@@ -240,6 +417,10 @@ func TestDeployAnsibleCallback(t *testing.T) {
     - name: wait for postgres replica
       debug: {msg: secret}
       tags: [pg_bootstrap, pg_replica]
+    - name: secret item
+      debug: {msg: secret}
+      changed_when: true
+      loop: [one, two]
     - include_tasks: include.yml
     - fail: {msg: secret}
       ignore_errors: true
@@ -267,11 +448,15 @@ func TestDeployAnsibleCallback(t *testing.T) {
 		}
 		defer cleanup()
 		v, buf := testDeployView()
+		v.level = 1
 		err = observeDeployment(cmd, reader, v)
 		if (err != nil) != inject || v.incomplete || v.recap.Hosts != 2 || v.recap.Rescued != 2 || v.recap.Ignored != 2 || (v.recap.Failures == 1) != inject {
 			t.Fatalf("inject=%t: %v, recap=%+v\n%s", inject, err, v.recap, buf)
 		}
-		for _, want := range []string{"skipped (no hosts)", "Protected task", "Wait for replica port", "Provision databases", "Register database monitoring"} {
+		if v.total != 10 || v.position != v.total || v.tasks == 0 {
+			t.Fatalf("plan %d/%d, observed %d tasks\n%s", v.position, v.total, v.tasks, buf)
+		}
+		for _, want := range []string{"skipped (no hosts)", "Protected task", "Wait for replica port", "Provision databases", "Register database monitoring", "CHANGED", "ITEM"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("missing %q\n%s", want, buf)
 			}

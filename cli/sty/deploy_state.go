@@ -3,89 +3,177 @@ package sty
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
-// The order is display order, not a denominator or an execution plan.
-// Tags refine the last play. They never advance an unrelated or unknown play.
-var deployPlays = [...]string{
-	"IDENTITY", "CA", "REPO", "NODE INIT", "INFRA INIT", "NODE MONITOR",
-	"ETCD INIT", "VAULT INIT", "MINIO INIT", "PGSQL INIT",
+// Each play owns a contiguous group on the board. An unknown task keeps
+// the current milestone. A tag outside the play's range cannot advance it.
+const (
+	nodeID = iota
+	pgID
+	localCA
+	repoCheck
+	repoBuild
+	repoServe
+	nodeSetup
+	nodePackages
+	nodeTune
+	nodeProxy
+	infraSetup
+	infraDNS
+	infraMetrics
+	infraGrafana
+	nodeMonitor
+	etcdSetup
+	vaultSetup
+	objectStore
+	pgInstall
+	pgPrimary
+	pgReplica
+	pgData
+	pgAccess
+	pgMonitor
+)
+
+var deployColumns = [...]string{"Prepare", "Platform", "Services", "PostgreSQL"}
+var deploySteps = [...]string{
+	"Node identity", "DB identity", "Local CA", "Repo check", "Build repo", "Serve repo",
+	"Node setup", "OS packages", "OS tuning", "HAProxy", "Infra setup", "DNS & Nginx",
+	"Metrics & alerts", "Grafana", "Node monitoring", "etcd", "Vault", "Object storage",
+	"Install & config", "Primary", "Replicas", "Data & backup", "Access & pools", "DB monitoring",
 }
 
-const pgStart = 9
+const stepsPerColumn = len(deploySteps) / len(deployColumns)
 
-// More specific tags precede inherited tags. Only these literal keys travel
-// across the callback pipe. Titles are owned by PIG, never rendered templates.
+var deployPlays = [...]struct {
+	name        string
+	first, last int
+}{
+	{"IDENTITY", nodeID, pgID}, {"CA", localCA, localCA}, {"REPO", repoCheck, repoServe},
+	{"NODE INIT", nodeSetup, nodeProxy}, {"INFRA INIT", infraSetup, infraGrafana},
+	{"NODE MONITOR", nodeMonitor, nodeMonitor}, {"ETCD INIT", etcdSetup, etcdSetup},
+	{"VAULT INIT", vaultSetup, vaultSetup}, {"MINIO INIT", objectStore, objectStore},
+	{"PGSQL INIT", pgInstall, pgMonitor},
+}
+
+// The callback sends literal keys only. Specific tags precede inherited
+// ones. A -1 step only changes the title (e.g. an inherited bootstrap tag).
 var deployTasks = []struct {
 	key, title string
-	pgOffset   int
+	step       int
 }{
-	{"node-id", "Identify nodes", 0},
-	{"pg-id", "Identify PostgreSQL instances", 0},
-	{"repo_check", "Check local repository", 0},
-	{"repo_pkg", "Download repository packages", 0},
-	{"repo_create", "Build repository index", 0},
-	{"repo_build", "Prepare software repository", 0},
-	{"node_repo", "Configure package sources", 0},
-	{"node_pkg", "Install system packages", 0},
-	{"node_admin", "Set up administrators", 0},
-	{"haproxy", "Configure HAProxy", 0},
-	{"infra_pkg", "Install infrastructure packages", 0},
-	{"dns", "Configure DNS", 0},
-	{"nginx", "Configure Nginx", 0},
-	{"victoria", "Start VictoriaMetrics", 0},
-	{"grafana", "Provision Grafana", 0},
-	{"node_exporter", "Start node exporter", 0},
-	{"vector", "Configure Vector", 0},
-	{"etcd_launch", "Start etcd", 0},
-	{"pg_install", "Install PostgreSQL", 0},
-	{"pg_config", "Configure PostgreSQL", 0},
-	{"pg_cert", "Issue database certificates", 0},
-	{"pg_primary", "Start primary", 0},
-	{"pg_init", "Initialize primary", 0},
-	{"pg_replica", "Start replicas", 0},
-	{"pg_bootstrap", "Bootstrap PostgreSQL", 0},
-	{"pg_user", "Provision users", 1},
-	{"pg_db", "Provision databases", 1},
-	{"pg_provision", "Provision databases", 1},
-	{"pg_backup", "Initialize backups", 1},
-	{"pg_crontab", "Schedule maintenance", 1},
-	{"pgbouncer", "Start PgBouncer", 2},
-	{"pg_service", "Configure database services", 2},
-	{"pg_access", "Configure client access", 2},
-	{"pg_done", "Finish database setup", 2},
-	{"pg_exporter", "Start PostgreSQL exporter", 2},
-	{"pg_register", "Register database monitoring", 2},
-	{"wait for postgres primary", "Wait for primary port", 0},
-	{"check postgres primary ready", "Check primary readiness", 0},
-	{"recheck postgres primary ready", "Recheck primary readiness", 0},
-	{"wait for postgres replica", "Wait for replica port", 0},
-	{"check postgres replica ready", "Check replica readiness", 0},
-	{"check pgbouncer ready", "Check PgBouncer readiness", 2},
-	{"wait for pg_exporter online", "Wait for pg_exporter", 2},
-	{"wait for grafana service online", "Wait for Grafana", 0},
-	{"wait for vmetrics service online", "Wait for VictoriaMetrics", 0},
-	{"wait for nginx service", "Wait for Nginx", 0},
-	{"wait for vault member unsealed", "Wait for Vault unseal", 0},
-	{"check minio health status", "Check MinIO health", 0},
-	{"wait for etcd server online", "Wait for etcd", 0},
-	{"download repo packages", "Download repository packages", 0},
+	{"node-id", "Identify nodes", nodeID},
+	{"pg-id", "Identify PostgreSQL instances", pgID},
+	{"ca_dir", "Prepare CA directory", localCA},
+	{"ca_private", "Create CA key", localCA},
+	{"ca_cert", "Sign CA certificate", localCA},
+	{"repo_check", "Check local repository", repoCheck},
+	{"repo_prepare", "Prepare local repository", repoCheck},
+	{"repo_pkg", "Download repository packages", repoBuild},
+	{"repo_create", "Build repository index", repoBuild},
+	{"repo_build", "Prepare software repository", repoBuild},
+	{"repo_nginx", "Serve repository with Nginx", repoServe},
+	{"node_name", "Set hostnames", nodeSetup},
+	{"node_hosts", "Update hosts file", nodeSetup},
+	{"node_resolv", "Configure DNS resolver", nodeSetup},
+	{"node_sec", "Configure host security", nodeSetup},
+	{"node_ca", "Install CA certificates", nodeSetup},
+	{"node_repo", "Configure package sources", nodePackages},
+	{"node_pkg", "Install system packages", nodePackages},
+	{"node_feature", "Configure OS features", nodeTune},
+	{"node_kernel", "Configure kernel modules", nodeTune},
+	{"node_tune", "Tune operating system", nodeTune},
+	{"node_sysctl", "Apply kernel settings", nodeTune},
+	{"node_profile", "Install shell profile", nodeTune},
+	{"node_admin", "Set up administrators", nodeTune},
+	{"node_ntp", "Configure time sync", nodeTune},
+	{"node_crontab", "Schedule node maintenance", nodeTune},
+	{"haproxy", "Configure HAProxy", nodeProxy},
+	{"infra_user", "Create service accounts", infraSetup},
+	{"infra_dir", "Prepare service directories", infraSetup},
+	{"infra_env", "Configure service environment", infraSetup},
+	{"infra_pkg", "Install infrastructure packages", infraSetup},
+	{"infra_cert", "Issue service certificates", infraSetup},
+	{"dns", "Configure DNS", infraDNS},
+	{"nginx", "Configure Nginx", infraDNS},
+	{"victoria", "Start VictoriaMetrics", infraMetrics},
+	{"alertmanager", "Configure Alertmanager", infraMetrics},
+	{"blackbox", "Configure blackbox exporter", infraMetrics},
+	{"grafana", "Provision Grafana", infraGrafana},
+	{"infra_register", "Register infrastructure", infraGrafana},
+	{"node_exporter", "Start node exporter", nodeMonitor},
+	{"vector", "Configure Vector", nodeMonitor},
+	{"etcd_install", "Install etcd", etcdSetup},
+	{"etcd_config", "Configure etcd", etcdSetup},
+	{"etcd_launch", "Start etcd", etcdSetup},
+	{"etcd_auth", "Enable etcd authentication", etcdSetup},
+	{"vault_launch", "Start Vault members", vaultSetup},
+	{"minio_install", "Install object storage", objectStore},
+	{"minio_config", "Configure object storage", objectStore},
+	{"minio_launch", "Start object storage", objectStore},
+	{"minio_provision", "Provision buckets", objectStore},
+	{"pg_install", "Install PostgreSQL", pgInstall},
+	{"pg_config", "Configure PostgreSQL", pgInstall},
+	{"pg_cert", "Issue database certificates", pgInstall},
+	{"pg_primary", "Start primary", pgPrimary},
+	{"pg_init", "Initialize primary", pgPrimary},
+	{"pg_replica", "Start replicas", pgReplica},
+	{"pg_bootstrap", "Bootstrap PostgreSQL", -1},
+	{"pg_user", "Provision users", pgData},
+	{"pg_db", "Provision databases", pgData},
+	{"pg_provision", "Provision databases", pgData},
+	{"pg_backup", "Initialize backups", pgData},
+	{"pg_crontab", "Schedule maintenance", pgData},
+	{"pgbouncer", "Start PgBouncer", pgAccess},
+	{"pg_service", "Configure database services", pgAccess},
+	{"pg_access", "Configure client access", pgAccess},
+	{"pg_done", "Finish database setup", pgAccess},
+	{"pg_exporter", "Start PostgreSQL exporter", pgMonitor},
+	{"pgbouncer_exporter", "Start PgBouncer exporter", pgMonitor},
+	{"pgbackrest_exporter", "Start pgBackRest exporter", pgMonitor},
+	{"pg_register", "Register database monitoring", pgMonitor},
+	{"wait for postgres primary", "Wait for primary port", pgPrimary},
+	{"check postgres primary ready", "Check primary readiness", pgPrimary},
+	{"recheck postgres primary ready", "Recheck primary readiness", pgPrimary},
+	{"wait for postgres replica", "Wait for replica port", pgReplica},
+	{"check postgres replica ready", "Check replica readiness", pgReplica},
+	{"check pgbouncer ready", "Check PgBouncer readiness", pgAccess},
+	{"wait for pg_exporter online", "Wait for pg_exporter", pgMonitor},
+	{"wait for grafana service online", "Wait for Grafana", infraGrafana},
+	{"wait for vmetrics service online", "Wait for VictoriaMetrics", infraMetrics},
+	{"wait for nginx service", "Wait for Nginx", infraDNS},
+	{"wait for vault member unsealed", "Wait for Vault unseal", vaultSetup},
+	{"check minio health status", "Check object storage", objectStore},
+	{"wait for silo server ready", "Wait for Silo", objectStore},
+	{"wait for etcd server online", "Wait for etcd", etcdSetup},
+	{"download repo packages", "Download repository packages", repoBuild},
 }
+
+// Include the module, never its arguments. It distinguishes consecutive
+// tasks that inherit the same role tag.
+var deployActions = strings.Fields(`assert apt apt_repository apt_key archive authorized_key blockinfile
+	command copy cron debug dnf fail file find get_url git group hostname include_role include_tasks
+	ini_file lineinfile meta mount openssl_privatekey package package_facts pause ping pip raw
+	reboot replace script service service_facts set_fact setup shell slurp stat synchronize sysctl
+	systemd systemd_service template timezone unarchive uri user wait_for yum yum_repository`)
 
 func deployLabels() string {
 	labels := make([]string, 0, len(deployTasks)+len(deployPlays))
 	for _, task := range deployTasks {
 		labels = append(labels, task.key)
 	}
-	labels = append(labels, deployPlays[:]...)
-	data, _ := json.Marshal(labels)
+	for _, play := range deployPlays {
+		labels = append(labels, play.name)
+	}
+	data, _ := json.Marshal(append(labels, deployActions...))
 	return string(data)
 }
 
 type deployEvent struct {
-	Seq, Host                               int
-	Kind, Label, Name                       string
+	Seq, Host, Total, Position, End         int
+	Kind, Label, Name, Action               string
 	Parallel                                bool
 	Hosts, OK, Changed, Skipped             int
 	Failures, Unreachable, Ignored, Rescued int
@@ -109,23 +197,25 @@ type deployCheck struct {
 }
 
 type deployState struct {
-	began, last, taskStart time.Time
-	seq, plays, tasks      int
-	play, step             int // -1 for unrecognized plays
-	title, issue           string
-	marks                  [len(deploySteps)]deployMark
-	waiting                map[int]time.Time
-	recent                 []deployHost
-	ok, skipped, retries   int
-	recap                  deployEvent
-	incomplete, parallel   bool
-	check                  *deployCheck
-	checks                 [3]deployCheck
+	began, last, taskStart      time.Time
+	seq, plays, tasks           int
+	total, position, playEnd    int
+	tag, action                 string
+	play, step                  int // -1 for unrecognized plays
+	title, issue                string
+	marks                       [len(deploySteps)]deployMark
+	waiting                     map[int]time.Time
+	recent                      []deployHost
+	ok, skipped, retries, items int
+	recap                       deployEvent
+	incomplete, parallel        bool
+	check                       *deployCheck
+	checks                      [3]deployCheck
 }
 
 func (s *deployState) playName() string {
 	if s.play >= 0 {
-		return deployPlays[s.play]
+		return deployPlays[s.play].name
 	}
 	return fmt.Sprintf("PLAY %d", s.plays)
 }
@@ -135,7 +225,9 @@ func (s *deployState) resetTask(now time.Time) {
 	clear(s.waiting)
 	s.recent = s.recent[:0]
 	s.check = nil
-	s.ok, s.skipped, s.retries = 0, 0, 0
+	s.tag = ""
+	s.action = ""
+	s.ok, s.skipped, s.retries, s.items = 0, 0, 0, 0
 }
 
 func (s *deployState) beginTask(e deployEvent, now time.Time) {
@@ -145,12 +237,18 @@ func (s *deployState) beginTask(e deployEvent, now time.Time) {
 		return
 	}
 	s.resetTask(now)
-	s.title = fmt.Sprintf("Task %d", s.tasks)
+	s.title = "Ansible task"
 	if e.Label == "private" {
 		s.title = "Protected task"
 		return
 	}
-	if s.play == pgStart {
+	if s.step >= 0 {
+		s.title = deploySteps[s.step]
+	}
+	if slices.Contains(deployActions, e.Action) {
+		s.action = e.Action
+	}
+	if s.play >= 0 && deployPlays[s.play].first == pgInstall {
 		switch e.Name {
 		case "check postgres primary ready", "recheck postgres primary ready":
 			s.check = &s.checks[0]
@@ -169,8 +267,12 @@ func (s *deployState) beginTask(e deployEvent, now time.Time) {
 				continue
 			}
 			s.title = task.title
-			if s.play == pgStart {
-				s.step = pgStart + task.pgOffset
+			s.tag = task.key
+			if s.play >= 0 {
+				play := deployPlays[s.play]
+				if play.first <= task.step && task.step <= play.last {
+					s.step = task.step
+				}
 			}
 			return
 		}
@@ -182,24 +284,35 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 		s.incomplete = true
 	}
 	s.seq, s.last = e.Seq, now
+	if e.Position > 0 && e.Position <= s.total {
+		s.position = max(s.position, e.Position)
+	}
 	switch e.Kind {
 	case "start":
 		s.title = "Reading playbook"
+		s.total = e.Total
 	case "play":
 		s.plays++
-		s.play = -1
-		for i, name := range deployPlays {
-			if name == e.Label {
-				s.play = i
+		s.play, s.step, s.playEnd = -1, -1, e.End
+		for i, play := range deployPlays {
+			if play.name == e.Label {
+				s.play, s.step = i, play.first
 				break
 			}
 		}
-		s.step = s.play
 		s.title = "Starting play"
 		s.parallel = e.Parallel
 		s.resetTask(now)
 	case "empty":
 		s.title = "No matching hosts"
+		if s.playEnd <= s.total {
+			s.position = max(s.position, s.playEnd)
+		}
+		if s.play >= 0 {
+			for i := s.step; i <= deployPlays[s.play].last; i++ {
+				s.marks[i].seen = true
+			}
+		}
 	case "task":
 		s.beginTask(e, now)
 	case "run", "retry":
@@ -209,7 +322,10 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 		if e.Kind == "retry" {
 			s.retries++
 		}
-	case "ok", "skip", "failed", "unreachable", "ignored":
+	case "item":
+		s.items++
+		return
+	case "ok", "changed", "skip", "failed", "unreachable", "ignored":
 		s.result(e)
 	case "recap":
 		s.recap = e
@@ -227,14 +343,14 @@ func (s *deployState) result(e deployEvent) {
 		if s.check.results == nil {
 			s.check.results = make(map[int]bool)
 		}
-		s.check.results[e.Host] = e.Kind == "ok"
+		s.check.results[e.Host] = e.Kind == "ok" || e.Kind == "changed"
 	}
 	if start, ok := s.waiting[e.Host]; ok && len(s.recent) < 3 {
 		s.recent = append(s.recent, deployHost{e.Host, e.Kind, s.last.Sub(start)})
 	}
 	delete(s.waiting, e.Host)
 	switch e.Kind {
-	case "ok":
+	case "ok", "changed":
 		s.ok++
 		if s.step >= 0 {
 			s.marks[s.step].ran = true

@@ -85,6 +85,7 @@ func TestLifecycleResourceAndDependencyCodes(t *testing.T) {
 }
 
 func TestLifecycleCommandsRunInHomeWithoutChangingProcessDirectory(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	home := t.TempDir()
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "ansible-playbook"), []byte("#!/bin/sh\npwd > deploy.cwd\n"), 0755); err != nil {
