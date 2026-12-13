@@ -118,19 +118,25 @@ func insideGitProject(path string) bool {
 }
 
 func hasSetupPKI(home string) bool {
-	entries, err := os.ReadDir(filepath.Join(home, "files", "pki"))
-	if os.IsNotExist(err) {
-		return false
-	}
-	if err != nil {
-		return true
-	}
-	for _, entry := range entries {
-		if entry.Name() != ".gitkeep" && entry.Name() != ".gitignore" && entry.Name() != "README.md" {
-			return true
+	// Pigsty archives ship empty ca/, etcd/, pgsql/ and other subdirectories.
+	// Treat unreadable entries and links as occupied, without following them.
+	root := filepath.Join(home, "files", "pki")
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if path == root && os.IsNotExist(err) {
+			return nil
 		}
-	}
-	return false
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if filepath.Dir(path) == root && d.Type().IsRegular() {
+			switch d.Name() {
+			case ".gitkeep", ".gitignore", "README.md":
+				return nil
+			}
+		}
+		return fs.ErrExist
+	})
+	return err != nil
 }
 
 func (s *Setup) checkSource() error {

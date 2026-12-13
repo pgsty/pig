@@ -266,6 +266,31 @@ func TestSetupTemplateAndAddressRules(t *testing.T) {
 	}
 }
 
+func TestSetupReleasePKIDirectories(t *testing.T) {
+	opts := setupFixture(t, true)
+	root := filepath.Join(opts.Init.TargetPath, "files", "pki")
+	for _, dir := range []string{"ca", "pgsql", "etcd"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setupFile(t, filepath.Join(root, ".gitkeep"), "")
+	s := prepareFixture(t, opts)
+	if err := os.Symlink("ca", filepath.Join(root, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := PrepareSetup(opts, nil); failure == nil || failure.ExitCode() != 9 {
+		t.Fatalf("accepted link in PKI: %+v", failure)
+	}
+	if err := os.Remove(filepath.Join(root, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	setupFile(t, filepath.Join(root, "ca", "ca.key"), "preserve")
+	if r := s.Execute(t.Context(), true); r.ExitCode() != 9 {
+		t.Fatalf("accepted new key after preview: %+v", r)
+	}
+}
+
 func TestSetupProtectsConfigurationSources(t *testing.T) {
 	for _, test := range []struct {
 		name, path, body string
@@ -275,6 +300,7 @@ func TestSetupProtectsConfigurationSources(t *testing.T) {
 		{"ambiguous", "ansible.cfg", "[defaults]\ninventory=pigsty.yml\ninventory=custom.yml\n", 9},
 		{"dynamic", "ansible.cfg", "[defaults]\ninventory=inventory.sh\n", 9},
 		{"orphan PKI", "files/pki/ca.key", "preserve", 9},
+		{"nested PKI", "files/pki/ca/ca.key", "preserve", 9},
 		{"invalid existing", "pigsty.yml", "bad: [", 8},
 		{"private template", "conf/meta.yml", strings.ReplaceAll(setupTemplate, "DBUser.DBA", "sentinel-private"), 9},
 	} {
