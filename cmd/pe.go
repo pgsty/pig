@@ -8,7 +8,6 @@ import (
 	"pig/cli/pe"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/utils"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -41,7 +40,8 @@ pg_exporter is the Prometheus exporter for PostgreSQL metrics.
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		// Missing, non-integer, and overflowing values fail during flag parsing.
 		if e, ok := err.(interface{ GetFlag() *pflag.Flag }); ok && e.GetFlag().Name == "port" {
-			return exporterPortError(c)
+			// Parsing stopped before a possible trailing -o. Keep the early format.
+			return runtimeCommandError(c, structuredParamError(output.MODULE_PE, c.CommandPath(), "invalid exporter port", pe.ErrInvalidPort.Error(), nil, nil))
 		}
 		return err
 	})
@@ -54,36 +54,26 @@ pg_exporter is the Prometheus exporter for PostgreSQL metrics.
 	return cmd
 }
 
-func exporterPortError(cmd *cobra.Command) error {
-	if !config.IsStructuredOutput() {
-		return &utils.ExitCodeError{Code: output.ExitCode(output.GenericParamError(output.MODULE_PE)), Err: pe.ErrInvalidPort}
-	}
-	return structuredParamError(output.MODULE_PE, cmd.CommandPath(), "invalid exporter port", pe.ErrInvalidPort.Error(), nil, nil)
-}
-
 func newExporterSubcommand(use, short, typ, parallel string, idempotent bool, risk string, cost int, opts *pe.Options, fn func(*pe.Options) error) *cobra.Command {
 	command := "pig pg_exporter " + use
 	return &cobra.Command{
 		Use:         use,
 		Short:       short,
 		Annotations: ancsAnn(command, typ, "volatile", parallel, idempotent, risk, "none", "current", cost),
-		Args: cobra.MatchAll(cobra.ExactArgs(0), func(cmd *cobra.Command, _ []string) error {
-			if opts.ValidatePort() != nil {
-				return exporterPortError(cmd)
+		Args: cobra.MatchAll(cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
+			if err := opts.ValidatePort(); err != nil {
+				return preRunParamError(output.MODULE_PE, cmd, "invalid exporter port", err.Error())
+			}
+			if err := opts.ValidateHost(); err != nil {
+				return preRunParamError(output.MODULE_PE, cmd, "invalid exporter host", err.Error())
 			}
 			return nil
 		}),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.ValidateHost(); err != nil {
-				return structuredParamError(output.MODULE_PE, command, "invalid exporter host", err.Error(), nil, nil)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if config.IsStructuredOutput() {
+				return handleAuxResult(opts.Result(cmd.Context(), use))
 			}
-			params := map[string]interface{}{
-				"host": opts.Host,
-				"port": opts.Port,
-			}
-			return runLegacyStructured(output.MODULE_PE, command, args, params, func() error {
-				return fn(opts)
-			})
+			return runtimeCommandError(cmd, fn(opts))
 		},
 	}
 }

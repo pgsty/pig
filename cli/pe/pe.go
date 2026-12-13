@@ -5,6 +5,7 @@ Copyright 2018-2026 Ruohang Feng <rh@vonng.com>
 package pe
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"pig/internal/output"
 	"pig/internal/utils"
 	"regexp"
 	"strconv"
@@ -25,8 +27,8 @@ const (
 
 // Options selects the target pg_exporter HTTP endpoint.
 type Options struct {
-	Host string
-	Port int
+	Host string `json:"host" yaml:"host"`
+	Port int    `json:"port" yaml:"port"`
 }
 
 var hostNameChars = regexp.MustCompile(`^[\pL\pM\pN_.-]+$`)
@@ -77,54 +79,88 @@ func (opts *Options) URL(path string) string {
 	return endpoint.String()
 }
 
-// GetMetrics fetches /metrics and prints pg_-prefixed exposition lines.
-func GetMetrics(opts *Options) error {
-	body, err := opts.fetchBody("/metrics", true)
-	if err != nil {
-		return fmt.Errorf("failed to fetch metrics: %w", err)
-	}
-	for _, line := range FilterMetrics(string(body)) {
-		fmt.Println(line)
-	}
-	return nil
+// Keep the original machine fields without routing a scrape through stdout.
+type response struct {
+	Command string  `json:"command" yaml:"command"`
+	Params  Options `json:"params" yaml:"params"`
+	Body    string  `json:"captured_output,omitempty" yaml:"captured_output,omitempty"`
 }
 
-// ListMetrics fetches /metrics and prints unique # HELP pg_ metric definitions.
-func ListMetrics(opts *Options) error {
-	body, err := opts.fetchBody("/metrics", false)
+// The native entry points share endpoint selection and filtering with
+// structured output. Their stdout is data, so progress belongs on stderr.
+func GetMetrics(opts *Options) error  { return opts.print("get") }
+func ListMetrics(opts *Options) error { return opts.print("list") }
+func Stat(opts *Options) error        { return opts.print("stat") }
+func Reload(opts *Options) error      { return opts.print("reload") }
+
+func (opts *Options) print(action string) error {
+	if opts == nil {
+		opts = &Options{}
+	}
+	if err := opts.ValidatePort(); err != nil {
+		return err
+	}
+	if err := opts.ValidateHost(); err != nil {
+		return err
+	}
+	body, err := opts.query(context.Background(), action, true)
 	if err != nil {
-		return fmt.Errorf("failed to fetch metrics: %w", err)
+		return err
 	}
-	for _, line := range FilterMetricHelp(string(body)) {
-		fmt.Println(line)
+	if body == "" && (action == "get" || action == "list") {
+		return nil
 	}
-	return nil
+	_, err = fmt.Println(body)
+	return err
 }
 
-// Reload requests pg_exporter configuration reload via /reload.
-func Reload(opts *Options) error {
-	body, err := opts.fetchBody("/reload", true)
-	if err != nil {
-		return fmt.Errorf("failed to reload: %w", err)
+// Result retrieves the endpoint once and selects the same lines in all formats.
+func (opts Options) Result(ctx context.Context, action string) *output.Result {
+	if err := opts.ValidatePort(); err != nil {
+		return output.Fail(output.GenericParamError(output.MODULE_PE), "invalid exporter port").WithDetail(err.Error())
 	}
-	fmt.Println(string(body))
-	return nil
+	if err := opts.ValidateHost(); err != nil {
+		return output.Fail(output.GenericParamError(output.MODULE_PE), "invalid exporter host").WithDetail(err.Error())
+	}
+	data := response{Command: "pig pg_exporter " + action, Params: opts}
+	body, err := opts.query(ctx, action, false)
+	if err != nil {
+		return output.Fail(output.GenericOpFailed(output.MODULE_PE), data.Command+" failed").WithDetail(err.Error()).WithData(data)
+	}
+	data.Body = strings.TrimSuffix(body, "\n")
+	return output.OK(data.Command+" completed", data)
 }
 
-// Stat fetches exporter statistics from /stat.
-func Stat(opts *Options) error {
-	body, err := opts.fetchBody("/stat", false)
-	if err != nil {
-		return fmt.Errorf("failed to get stats: %w", err)
+func (opts *Options) query(ctx context.Context, action string, hint bool) (string, error) {
+	path := "/" + action
+	switch action {
+	case "get", "list":
+		path = "/metrics"
+	case "stat", "reload":
+	default:
+		return "", errors.New("unknown exporter action")
 	}
-	fmt.Println(string(body))
-	return nil
+	if hint && (action == "get" || action == "reload") {
+		utils.PrintHint([]string{"curl", opts.URL(path)})
+	}
+	body, err := opts.fetchBody(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	switch action {
+	case "get":
+		return strings.Join(FilterMetrics(body), "\n"), nil
+	case "list":
+		return strings.Join(FilterMetricHelp(body), "\n"), nil
+	default:
+		return body, nil
+	}
 }
 
 // FilterMetrics selects pg_-prefixed Prometheus metrics and metadata lines.
 func FilterMetrics(body string) []string {
 	var out []string
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if strings.HasPrefix(line, "pg_") || strings.HasPrefix(line, "# HELP pg_") || strings.HasPrefix(line, "# TYPE pg_") {
 			out = append(out, line)
 		}
@@ -136,7 +172,7 @@ func FilterMetrics(body string) []string {
 func FilterMetricHelp(body string) []string {
 	seen := make(map[string]bool)
 	var out []string
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if !strings.HasPrefix(line, "# HELP pg_") {
 			continue
 		}
@@ -150,26 +186,26 @@ func FilterMetricHelp(body string) []string {
 	return out
 }
 
-func (opts *Options) fetchBody(path string, hint bool) ([]byte, error) {
-	if err := opts.ValidateHost(); err != nil {
-		return nil, err
-	}
-	if err := opts.ValidatePort(); err != nil {
-		return nil, err
-	}
-	endpoint := opts.URL(path)
-	if hint {
-		utils.PrintHint([]string{"curl", endpoint})
-	}
-	resp, err := utils.DefaultClient().Get(endpoint)
+func (opts *Options) fetchBody(ctx context.Context, path string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.URL(path), nil)
 	if err != nil {
-		return nil, err
+		return "", errors.New("invalid exporter request")
+	}
+	resp, err := utils.DefaultClient().Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", errors.New("cannot connect to pg_exporter")
 	}
 	defer resp.Body.Close()
-	// Error bodies and reason phrases may contain credentials or database
-	// diagnostics. Report only the status code and standard HTTP description.
+	// Neither server reason phrases nor failure bodies are safe diagnostics.
 	if resp.StatusCode >= http.StatusBadRequest {
-		return nil, fmt.Errorf("HTTP %d (%s)", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return "", fmt.Errorf("HTTP %d (%s)", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", errors.New("cannot read pg_exporter response")
+	}
+	return string(body), nil
 }

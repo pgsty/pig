@@ -42,6 +42,16 @@ func TestPgPromoteCancellationPrintedOnce(t *testing.T) {
 	}
 }
 
+func TestEarlyPortErrorPreservesTrailingFormat(t *testing.T) {
+	for _, format := range resultFormats[1:] {
+		out, diagnostic := projectCLIStreams(t, t.TempDir(), 2, "", "pe", "get", "--port", "PRIVATE_SENTINEL", "-o", format)
+		checkResult(t, format, out, output.GenericParamError(output.MODULE_PE))
+		if diagnostic != "" {
+			t.Fatalf("duplicate %s diagnostic: %s", format, diagnostic)
+		}
+	}
+}
+
 func TestPbOutcomeAcrossFormats(t *testing.T) {
 	dbsu, err := user.Current()
 	if err != nil {

@@ -1,6 +1,8 @@
 package pe
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +44,7 @@ func TestIPv6ExporterRequests(t *testing.T) {
 	defer srv.Close()
 	for _, host := range []string{"::1", "[::1]"} {
 		opts := &Options{Host: host, Port: listener.Addr().(*net.TCPAddr).Port}
-		body, err := opts.fetchBody("/metrics", false)
+		body, err := opts.fetchBody(t.Context(), "/metrics")
 		if err != nil || string(body) != "pg_up 1" {
 			t.Errorf("%s: %q, %v", host, body, err)
 		}
@@ -70,8 +72,8 @@ func TestExporterPortRange(t *testing.T) {
 			t.Errorf("port %d: %v", port, err)
 		}
 		if invalid {
-			if _, err := opts.fetchBody("/reload", false); err == nil || !strings.Contains(err.Error(), "--port") {
-				t.Errorf("fetch with port %d: %v", port, err)
+			if result := opts.Result(t.Context(), "reload"); result.ExitCode() != 2 || !strings.Contains(result.Detail, "--port") {
+				t.Errorf("fetch with port %d: %v", port, result)
 			}
 		}
 	}
@@ -112,7 +114,7 @@ func TestFetchBodyRedactsHTTPErrorBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Stat(&Options{Host: parsed.Hostname(), Port: port})
+	_, err = (&Options{Host: parsed.Hostname(), Port: port}).fetchBody(t.Context(), "/stat")
 	if err == nil {
 		t.Fatal("expected HTTP 401 error")
 	}
@@ -121,5 +123,13 @@ func TestFetchBodyRedactsHTTPErrorBody(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "HTTP 401 (Unauthorized)") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestExporterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := (&Options{}).fetchBody(ctx, "/metrics"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("request after cancellation: %v", err)
 	}
 }

@@ -88,7 +88,7 @@ func initAllForCommand(cmd *cobra.Command) error {
 	return nil
 }
 
-// Version reporting and the legacy pg_exporter HTTP client do not consume
+// Version reporting and the pg_exporter HTTP client do not consume
 // Pigsty configuration. Keep them available even when ~/.pig/config.yml is
 // malformed while the user repairs that file with another tool.
 func commandSkipsConfig(cmd *cobra.Command) bool {
