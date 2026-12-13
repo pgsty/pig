@@ -7,56 +7,51 @@ package pgbackrest
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"pig/internal/output"
 )
 
-// InfoResult creates a structured result for pb info command.
-// It collects pgBackRest backup information and returns it in a Result structure.
-// Returns nil-safe Result on all paths.
 func InfoResult(cfg *Config, opts *InfoOptions) *output.Result {
-	effCfg, err := GetEffectiveConfig(cfg)
-	if err != nil {
-		return pbConfigErrorResult(err, output.CodePbInfoFailed, "Failed to get pgBackRest configuration")
-	}
-
 	set := ""
 	if opts != nil {
 		set = opts.Set
 	}
-	jsonOutput, infos, err := fetchInfoJSON(effCfg, set)
-	if err != nil {
-		return infoReadFailure(err)
-	}
-
-	// Handle empty result (no stanzas)
-	if len(infos) == 0 {
-		return output.Fail(output.CodePbStanzaNotFound, "No stanza information found").
-			WithDetail("pgbackrest info returned empty result")
-	}
-
-	// Structured output should embed pgBackRest native JSON (wrapped by Result),
-	// so agents can consume the upstream schema directly.
-	data := output.NewEmbeddedJSON([]byte(jsonOutput))
-
-	// Preserve existing semantics: if a single stanza reports non-zero status,
-	// treat it as a failure (but still include the upstream info payload).
-	if failure := singleStanzaFailure(infos); failure != nil {
-		return failure.WithData(data)
+	data, failure := readInfo(cfg, set)
+	if failure != nil {
+		return failure
 	}
 	return output.OK("pgBackRest backup info retrieved", data)
 }
 
-func singleStanzaFailure(infos []PgBackRestInfo) *output.Result {
-	if len(infos) != 1 || infos[0].Status.Code == 0 {
-		return nil
+// readInfo applies one status policy to info and list backup. A multi-stanza
+// response can contain a mix of healthy and unhealthy stanzas.
+func readInfo(cfg *Config, set string) (*output.EmbeddedJSON, *output.Result) {
+	effCfg, err := GetEffectiveConfig(cfg)
+	if err != nil {
+		return nil, pbConfigErrorResult(err, output.CodePbInfoFailed, "Failed to get pgBackRest configuration")
 	}
-	status := infos[0].Status
+	raw, records, err := fetchInfoJSON(effCfg, set)
+	if err != nil {
+		return nil, infoReadFailure(err)
+	}
+	data := output.NewEmbeddedJSON([]byte(raw))
+	if len(records) == 0 {
+		return &data, output.Fail(output.CodePbStanzaNotFound, "No stanza information found").WithDetail("pgbackrest info returned empty result")
+	}
+	if len(records) != 1 || records[0].Status.Code == 0 {
+		return &data, nil
+	}
+	status := records[0].Status
+	code := output.CodePbInfoFailed
 	if status.MissingStanza() {
-		return output.Fail(output.CodePbStanzaNotFound, status.Message)
+		code = output.CodePbStanzaNotFound
 	}
-	return output.Fail(output.CodePbInfoFailed, status.Message)
+	if status.Message == "" {
+		status.Message = fmt.Sprintf("pgBackRest reported stanza status %d", status.Code)
+	}
+	return &data, output.Fail(code, status.Message).WithData(data)
 }
 
 // containsAny checks if s contains any of the substrings. This is reserved

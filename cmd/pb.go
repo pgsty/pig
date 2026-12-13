@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"pig/cli/pgbackrest"
 	"pig/internal/config"
@@ -620,39 +621,28 @@ Use -o json/yaml for structured output (Result wrapper with pgbackrest native JS
   pig pb info --raw --raw-output json  # raw JSON output (pgbackrest native)
   pig pb info --set 20250101-120000F     # show specific backup set`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// raw-output only applies in --raw mode
-		if !pbInfoRaw && strings.TrimSpace(pbInfoRawOutput) != "" {
-			if config.IsStructuredOutput() {
-				return handleAuxResult(
-					output.Fail(output.CodePbInvalidInfoParams, "--raw-output can only be used with --raw"),
-				)
-			}
-			return fmt.Errorf("--raw-output can only be used with --raw")
-		}
-
-		// Raw mode: pass through to pgbackrest directly
-		if pbInfoRaw {
-			rawOutput, err := resolvePbInfoRawOutput()
-			if err != nil {
-				if config.IsStructuredOutput() {
-					return handleAuxResult(
-						output.Fail(output.CodePbInvalidInfoParams, "invalid pb info raw parameters").
-							WithDetail(err.Error()),
-					)
+		if !pbInfoRaw {
+			if strings.TrimSpace(pbInfoRawOutput) != "" {
+				const message = "--raw-output can only be used with --raw"
+				if !config.IsStructuredOutput() {
+					return runtimeCommandError(cmd, errors.New(message))
 				}
-				return err
+				return handleAuxResult(output.Fail(output.CodePbInvalidInfoParams, message))
 			}
-			return pgbackrest.Info(pbConfig, &pgbackrest.InfoOptions{
-				Output: rawOutput,
-				Set:    pbInfoSet,
-				Raw:    true,
-			})
+			return runNativeOrResult(cmd, pbConfig, &pgbackrest.InfoOptions{Set: pbInfoSet}, pgbackrest.Info, pgbackrest.InfoResult)
 		}
-
+		rawOutput, err := resolvePbInfoRawOutput()
+		if err != nil {
+			if !config.IsStructuredOutput() {
+				return runtimeCommandError(cmd, err)
+			}
+			return handleAuxResult(output.Fail(output.CodePbInvalidInfoParams, "invalid pb info raw parameters").WithDetail(err.Error()))
+		}
+		err = pgbackrest.Info(pbConfig, &pgbackrest.InfoOptions{Raw: true, Output: rawOutput, Set: pbInfoSet})
 		if config.IsStructuredOutput() {
-			return handleAuxResult(pgbackrest.InfoResult(pbConfig, &pgbackrest.InfoOptions{Set: pbInfoSet}))
+			return err
 		}
-		return pgbackrest.Info(pbConfig, &pgbackrest.InfoOptions{Set: pbInfoSet, Raw: false})
+		return runtimeCommandError(cmd, err)
 	},
 }
 
@@ -683,10 +673,7 @@ Examples:
   pig pb list stanza               # list all stanzas`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts := &pgbackrest.LsOptions{Type: firstArg(args)}
-		if config.IsStructuredOutput() {
-			return handleAuxResult(pgbackrest.LsResult(pbConfig, opts))
-		}
-		return pgbackrest.Ls(pbConfig, opts)
+		return runNativeOrResult(cmd, pbConfig, opts, pgbackrest.Ls, pgbackrest.LsResult)
 	},
 }
 

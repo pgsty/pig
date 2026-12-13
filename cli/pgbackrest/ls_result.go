@@ -46,60 +46,44 @@ func LsResult(cfg *Config, opts *LsOptions) *output.Result {
 		return output.Fail(output.CodePbInvalidInfoParams, "invalid list type").WithDetail(err.Error())
 	}
 
-	switch listType {
-	case "backup":
+	if listType == "backup" {
 		return backupListResult(cfg)
-	case "repo":
-		repos, err := loadRepoList(cfg)
-		if err != nil {
-			return listErrorResult(err)
-		}
-		return output.OK("pgBackRest repositories listed", &PbLsResultData{
-			Type:         "repo",
-			Repositories: repos,
-		})
-	case "stanza":
-		stanzas, err := loadStanzaList(cfg)
-		if err != nil {
-			return listErrorResult(err)
-		}
-		return output.OK("pgBackRest stanzas listed", &PbLsResultData{
-			Type:    "stanza",
-			Stanzas: stanzas,
-		})
-	default:
-		return output.Fail(output.CodePbInvalidInfoParams, "invalid list type").
-			WithDetail(fmt.Sprintf("unknown list type: %s (use: backup, repo, stanza)", listType))
 	}
+	data, err := configuredList(cfg, listType)
+	if err != nil {
+		return pbConfigErrorResult(err, output.CodePbInfoFailed, "pgBackRest list failed")
+	}
+	if listType == "repo" {
+		return output.OK("pgBackRest repositories listed", data)
+	}
+	return output.OK("pgBackRest stanzas listed", data)
+}
+
+// configuredList reads only local configuration, never the backup repository.
+func configuredList(cfg *Config, typ string) (*PbLsResultData, error) {
+	data := &PbLsResultData{Type: typ}
+	var err error
+	switch typ {
+	case "repo":
+		data.Repositories, err = loadRepoList(cfg)
+	case "stanza":
+		data.Stanzas, err = loadStanzaList(cfg)
+	default:
+		return nil, fmt.Errorf("unknown configuration list type %q", typ)
+	}
+	return data, err
 }
 
 func backupListResult(cfg *Config) *output.Result {
-	effCfg, err := GetEffectiveConfig(cfg)
-	if err != nil {
-		return pbConfigErrorResult(err, output.CodePbInfoFailed, "Failed to get pgBackRest configuration")
+	backups, failure := readInfo(cfg, "")
+	if backups == nil {
+		return failure
 	}
-
-	jsonOutput, infos, err := fetchInfoJSON(effCfg, "")
-	if err != nil {
-		return infoReadFailure(err)
-	}
-
-	backups := output.NewEmbeddedJSON([]byte(jsonOutput))
-	data := &PbLsResultData{Type: "backup", Backups: &backups}
-	if len(infos) == 0 {
-		return output.Fail(output.CodePbStanzaNotFound, "No stanza information found").
-			WithDetail("pgbackrest info returned empty result").
-			WithData(data)
-	}
-	if failure := singleStanzaFailure(infos); failure != nil {
+	data := &PbLsResultData{Type: "backup", Backups: backups}
+	if failure != nil {
 		return failure.WithData(data)
 	}
-
 	return output.OK("pgBackRest backups listed", data)
-}
-
-func listErrorResult(err error) *output.Result {
-	return pbConfigErrorResult(err, output.CodePbInfoFailed, "pgBackRest list failed")
 }
 
 func normalizeLsType(opts *LsOptions) (string, error) {

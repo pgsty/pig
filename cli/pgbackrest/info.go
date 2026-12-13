@@ -176,19 +176,18 @@ func LoadInfo(cfg *Config, set string) ([]PgBackRestInfo, error) {
 	return infos, err
 }
 
-// Info displays backup repository information.
+// Info keeps native raw output separate from the human-readable report.
+// A successful info query may describe an unhealthy stanza. Report its
+// status without treating it as a failed pgBackRest process.
 func Info(cfg *Config, opts *InfoOptions) error {
-	effCfg, err := GetEffectiveConfig(cfg)
-	if err != nil {
-		return err
-	}
-
 	if opts == nil {
 		opts = &InfoOptions{}
 	}
-
-	// Raw mode: pass through to pgbackrest directly
 	if opts.Raw {
+		effCfg, err := GetEffectiveConfig(cfg)
+		if err != nil {
+			return err
+		}
 		var args []string
 		if opts.Output != "" {
 			args = append(args, "--output="+opts.Output)
@@ -199,47 +198,51 @@ func Info(cfg *Config, opts *InfoOptions) error {
 		return RunPgBackRestRaw(effCfg, "info", args, true)
 	}
 
-	raw, infos, err := fetchInfoJSON(effCfg, opts.Set)
+	records, err := LoadInfo(cfg, opts.Set)
+	if errors.Is(err, errInvalidInfoJSON) {
+		// The old text fallback printed the unparsed response, which can
+		// contain private diagnostics. Only --raw should return such bytes.
+		utils.PrintWarn("Cannot display pgBackRest info. Use 'pig pb info --raw' to inspect the native response.")
+		return nil
+	}
 	if err != nil {
-		if errors.Is(err, errInvalidInfoJSON) {
-			// If JSON parsing fails, fall back to raw output
-			fmt.Println(raw)
-			return nil
-		}
-		return fmt.Errorf("failed to get backup info: %w", err)
+		return err
 	}
-
-	for _, info := range infos {
-		printDetailedInfo(&info)
+	var b strings.Builder
+	for i := range records {
+		printDetailedInfo(&b, &records[i])
 	}
-	return nil
+	_, err = fmt.Print(b.String())
+	return err
 }
 
 // printDetailedInfo prints detailed backup information for a stanza
-func printDetailedInfo(info *PgBackRestInfo) {
+func printDetailedInfo(b *strings.Builder, info *PgBackRestInfo) {
 	// Print stanza header with encryption info
-	fmt.Printf("Stanza: %s", info.Name)
+	fmt.Fprintf(b, "Stanza: %s", info.Name)
 	if info.Cipher != "" && info.Cipher != "none" {
-		fmt.Printf(" (encrypted: %s)", info.Cipher)
+		fmt.Fprintf(b, " (encrypted: %s)", info.Cipher)
 	}
-	fmt.Println()
+	b.WriteByte('\n')
 
 	// Print status
 	statusIcon := "✓"
 	if info.Status.Code != 0 {
 		statusIcon = "✗"
 	}
-	fmt.Printf("Status: %s %s\n", statusIcon, info.Status.Message)
+	fmt.Fprintf(b, "Status: %s %s\n", statusIcon, info.Status.Message)
 
 	// Print DB info
 	if len(info.DB) > 0 {
 		db := info.DB[0]
-		fmt.Printf("Database: PostgreSQL %s (system-id: %d)\n", db.Version, db.SystemID)
+		fmt.Fprintf(b, "Database: PostgreSQL %s (system-id: %d)\n", db.Version, db.SystemID)
 	}
 
 	// No backups case
 	if len(info.Backup) == 0 {
-		fmt.Println("\nNo backups available.")
+		if info.Status.Code == 0 {
+			fmt.Fprintln(b, "\nNo backups available.")
+		}
 		return
 	}
 
@@ -258,22 +261,22 @@ func printDetailedInfo(info *PgBackRestInfo) {
 
 	// 1. Print WAL archive range
 	if len(info.Archive) > 0 {
-		fmt.Println()
-		fmt.Println("WAL Archive:")
+		b.WriteByte('\n')
+		fmt.Fprintln(b, "WAL Archive:")
 		for _, archive := range info.Archive {
 			if archive.Min == archive.Max {
-				fmt.Printf("  %s\n", archive.Min)
+				fmt.Fprintf(b, "  %s\n", archive.Min)
 			} else {
-				fmt.Printf("  %s - %s\n", archive.Min, archive.Max)
+				fmt.Fprintf(b, "  %s - %s\n", archive.Min, archive.Max)
 			}
 		}
 	}
 
 	// 2. Print LSN range from backups (PostgreSQL style with leading zeros)
-	fmt.Println()
-	fmt.Println("LSN Range:")
-	fmt.Printf("  Start: %s (from: %s)\n", formatLSNPadded(firstBackup.LSN.Start), firstBackup.Label)
-	fmt.Printf("  Stop:  %s (from: %s)\n", formatLSNPadded(lastBackup.LSN.Stop), lastBackup.Label)
+	b.WriteByte('\n')
+	fmt.Fprintln(b, "LSN Range:")
+	fmt.Fprintf(b, "  Start: %s (from: %s)\n", formatLSNPadded(firstBackup.LSN.Start), firstBackup.Label)
+	fmt.Fprintf(b, "  Stop:  %s (from: %s)\n", formatLSNPadded(lastBackup.LSN.Stop), lastBackup.Label)
 
 	// 3. Calculate and print recovery window
 	windowDuration := lastBackupTime.Sub(firstBackupTime)
@@ -284,20 +287,20 @@ func printDetailedInfo(info *PgBackRestInfo) {
 		maxLabelLen = len(lastBackup.Label)
 	}
 
-	fmt.Println()
-	fmt.Printf("Recovery Window: %s\n", formatDurationCompactLong(windowDuration))
-	fmt.Printf("  First Backup: %-*s  %s   %s\n",
+	b.WriteByte('\n')
+	fmt.Fprintf(b, "Recovery Window: %s\n", formatDurationCompactLong(windowDuration))
+	fmt.Fprintf(b, "  First Backup: %-*s  %s   %s\n",
 		maxLabelLen, firstBackup.Label,
 		firstBackupTime.UTC().Format("2006-01-02 15:04:05"),
 		formatLocalTimePITRQuoted(firstBackupTime))
-	fmt.Printf("  Last  Backup: %-*s  %s   %s\n",
+	fmt.Fprintf(b, "  Last  Backup: %-*s  %s   %s\n",
 		maxLabelLen, lastBackup.Label,
 		lastBackupTime.UTC().Format("2006-01-02 15:04:05"),
 		formatLocalTimePITRQuoted(lastBackupTime))
 
 	// 4. Print backup list table
-	fmt.Println()
-	printBackupTable(backups)
+	b.WriteByte('\n')
+	printBackupTable(b, backups)
 }
 
 // formatLocalTimePITR formats time in local timezone with ISO format for PITR
@@ -346,7 +349,7 @@ func formatLSNPadded(lsn string) string {
 }
 
 // printBackupTable prints a formatted table of backups
-func printBackupTable(backups []BackupInfo) {
+func printBackupTable(out *strings.Builder, backups []BackupInfo) {
 	// Calculate max widths for dynamic columns
 	maxNameLen := 11 // "Backup Name"
 	maxPriorLen := 5 // "Prior"
@@ -360,9 +363,9 @@ func printBackupTable(backups []BackupInfo) {
 	}
 
 	// Print header with dynamic column widths
-	fmt.Printf("%-4s  %-*s  %-*s  %2s  %5s  %5s  %5s  %-22s  %-22s  %-23s  %s\n",
+	fmt.Fprintf(out, "%-4s  %-*s  %-*s  %2s  %5s  %5s  %5s  %-22s  %-22s  %-23s  %s\n",
 		"Type", maxNameLen, "Backup Name", maxPriorLen, "Prior", "Δt", "Size", "Data", "Repo", "Start", "Stop", "LSN Range", "WAL")
-	fmt.Printf("%-4s  %-*s  %-*s  %2s  %5s  %5s  %5s  %-22s  %-22s  %-23s  %s\n",
+	fmt.Fprintf(out, "%-4s  %-*s  %-*s  %2s  %5s  %5s  %5s  %-22s  %-22s  %-23s  %s\n",
 		"----", maxNameLen, strings.Repeat("-", maxNameLen), maxPriorLen, strings.Repeat("-", maxPriorLen),
 		"--", "-----", "----", "----", strings.Repeat("-", 22), strings.Repeat("-", 22), strings.Repeat("-", 23), "---")
 
@@ -413,7 +416,7 @@ func printBackupTable(backups []BackupInfo) {
 			walStr = fmt.Sprintf("%s - %s", b.Archive.Start, b.Archive.Stop)
 		}
 
-		fmt.Printf("%-4s  %-*s  %-*s  %2s  %5s  %5s  %5s  %-22s  %-22s  %-23s  %s\n",
+		fmt.Fprintf(out, "%-4s  %-*s  %-*s  %2s  %5s  %5s  %5s  %-22s  %-22s  %-23s  %s\n",
 			typeStr, maxNameLen, b.Label, maxPriorLen, prior, durationStr, sizeStr, deltaDataStr, deltaRepoStr, startStr, stopStr, lsnRange, walStr)
 	}
 }
@@ -486,70 +489,51 @@ type LsOptions struct {
 	Type string // List type: backup, repo, stanza
 }
 
-// Ls lists resources in the backup repository.
+// Ls preserves native pgbackrest info output and its exit status for the
+// default listing. Only explicit machine formats request a JSON report.
 func Ls(cfg *Config, opts *LsOptions) error {
-	listType, err := normalizeLsType(opts)
+	typ, err := normalizeLsType(opts)
 	if err != nil {
 		return err
 	}
-
-	switch listType {
-	case "backup":
+	if typ == "backup" {
 		effCfg, err := GetEffectiveConfig(cfg)
 		if err != nil {
 			return err
 		}
 		return RunPgBackRest(effCfg, "info", nil, true)
+	}
+	data, err := configuredList(cfg, typ)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	switch typ {
 	case "repo":
-		return listRepos(cfg)
+		if len(data.Repositories) == 0 {
+			_, err = fmt.Fprintln(os.Stderr, "No repositories configured")
+			return err
+		}
+		const format = "%-8s %-8s %s\n"
+		fmt.Fprintf(&b, format, "REPO", "TYPE", "PATH/ENDPOINT")
+		fmt.Fprintf(&b, format, "----", "----", "-------------")
+		for _, repo := range data.Repositories {
+			fmt.Fprintf(&b, format, repo.Name, repo.Type, repoDisplayLocation(repo))
+		}
 	case "stanza":
-		return listStanzas(cfg)
-	default:
-		return fmt.Errorf("unknown list type: %s (use: backup, repo, stanza)", listType)
+		if len(data.Stanzas) == 0 {
+			_, err = fmt.Fprintln(os.Stderr, "No stanzas configured")
+			return err
+		}
+		const format = "%-15s %-25s %s\n"
+		fmt.Fprintf(&b, format, "STANZA", "PG PATH", "PG PORT")
+		fmt.Fprintf(&b, format, "------", "-------", "-------")
+		for _, st := range data.Stanzas {
+			fmt.Fprintf(&b, format, st.Name, st.PGPath, st.PGPort)
+		}
 	}
-}
-
-// listRepos parses config file and lists configured repositories.
-// Uses DBSU privilege escalation if needed.
-func listRepos(cfg *Config) error {
-	repos, err := loadRepoList(cfg)
-	if err != nil {
-		return err
-	}
-	if len(repos) == 0 {
-		fmt.Fprintln(os.Stderr, "No repositories configured")
-		return nil
-	}
-
-	fmt.Printf("%-8s %-8s %s\n", "REPO", "TYPE", "PATH/ENDPOINT")
-	fmt.Printf("%-8s %-8s %s\n", "----", "----", "-------------")
-
-	for _, repo := range repos {
-		fmt.Printf("%-8s %-8s %s\n", repo.Name, repo.Type, repoDisplayLocation(repo))
-	}
-
-	return nil
-}
-
-// listStanzas lists all stanzas in the config file.
-// Uses DBSU privilege escalation if needed.
-func listStanzas(cfg *Config) error {
-	stanzas, err := loadStanzaList(cfg)
-	if err != nil {
-		return err
-	}
-	if len(stanzas) == 0 {
-		fmt.Fprintln(os.Stderr, "No stanzas configured")
-		return nil
-	}
-
-	fmt.Printf("%-15s %-25s %s\n", "STANZA", "PG PATH", "PG PORT")
-	fmt.Printf("%-15s %-25s %s\n", "------", "-------", "-------")
-	for _, s := range stanzas {
-		fmt.Printf("%-15s %-25s %s\n", s.Name, s.PGPath, s.PGPort)
-	}
-
-	return nil
+	_, err = fmt.Print(b.String())
+	return err
 }
 
 var errInvalidInfoJSON = errors.New("pgbackrest info returned invalid JSON")
