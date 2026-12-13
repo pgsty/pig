@@ -18,7 +18,7 @@ type deployView struct {
 	terminal    *os.File
 	playbook    string
 	color       bool
-	lines       int
+	previous    []string
 	level       int
 	events      deployTail
 	transcript  *deployTranscript
@@ -30,7 +30,7 @@ func newDeployView(out *os.File, playbook, mode string) *deployView {
 	now := time.Now()
 	v := &deployView{
 		deployState: deployState{began: now, last: now, taskStart: now, play: -1, step: -1,
-			title: "Starting Ansible", targets: make(map[int]string), waiting: make(map[int]time.Time)},
+			title: "Starting Ansible", targets: make(map[int]string), nodes: make(map[int]string), hosts: make(map[int]*deployHost), waiting: make(map[int]time.Time)},
 		out: out, playbook: playbook,
 	}
 	_, stdoutErr := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
@@ -50,6 +50,10 @@ func elapsed(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d:%02d", secs/3600, secs/60%60, secs%60)
 	}
 	return fmt.Sprintf("%02d:%02d", secs/60, secs%60)
+}
+
+func (v *deployView) live() bool {
+	return v.terminal != nil && v.level >= deployOverview
 }
 
 func (v *deployView) observe(e deployEvent, now time.Time) {
@@ -224,7 +228,7 @@ func (v *deployView) hostRows(width int, now time.Time) []string {
 	}
 	hosts := append([]deployHost(nil), v.recent...)
 	for id, start := range v.waiting {
-		hosts = append(hosts, deployHost{id, "running", now.Sub(start)})
+		hosts = append(hosts, deployHost{id: id, result: "running", duration: now.Sub(start)})
 	}
 	if len(hosts) > maxDeployHostRows {
 		return nil
@@ -241,7 +245,13 @@ func (v *deployView) hostRows(width int, now time.Time) []string {
 		case "running":
 			style, mark = "36", "▶"
 		}
-		entry := fmt.Sprintf("   %s  %-15s  %-12s  %s", mark, v.hostLabel(h.id), h.result, elapsed(h.duration))
+		label := v.hostLabel(h.id)
+		status := h.result
+		if node := v.nodes[h.id]; node != "" {
+			label += "  " + node
+			status = strings.ToUpper(status)
+		}
+		entry := fmt.Sprintf("   %s  %-15s  %-12s  %s", mark, label, status, elapsed(h.duration))
 		rows = append(rows, v.paint(style, fit(entry, width)))
 	}
 	return rows
@@ -320,7 +330,7 @@ func (v *deployView) statusLines(lines []string, width, height int, now time.Tim
 	} else {
 		lines = append(lines, fit("   "+v.activity(now, width), width))
 	}
-	lines = append(lines, v.paint("2", fit(v.footer(now, width), width)))
+	lines = append(lines, v.paint("2", fit(v.taskStatus(now, width), width)))
 	if v.issue != "" && len(lines) < height {
 		lines = append(lines, v.paint("33", fit("!  "+v.issue, width)))
 	}
@@ -369,7 +379,7 @@ func (v *deployView) eventLine(line string, width int) string {
 	return v.paint("2", "  "+clock+"  ") + v.paint(style, kind) + " " + detail
 }
 
-func (v *deployView) footer(now time.Time, width int) string {
+func (v *deployView) taskStatus(now time.Time, width int) string {
 	switch {
 	case v.interrupted:
 		return "Interrupt requested. Waiting for Ansible to stop."
@@ -377,12 +387,12 @@ func (v *deployView) footer(now time.Time, width int) string {
 		return "Event stream incomplete. Waiting for Ansible recap."
 	case v.seq == 0:
 		return "Waiting for Ansible events   Ctrl+C interrupt"
-	case width < 48:
-		return fmt.Sprintf("Task %d  %s  last event %s ago", v.tasks, elapsed(now.Sub(v.taskStart)), elapsed(now.Sub(v.last)))
+	case width < 60:
+		return fmt.Sprintf("Task %d  %s  pending %d  last %s ago", v.tasks, elapsed(now.Sub(v.taskStart)), len(v.waiting), elapsed(now.Sub(v.last)))
 	}
-	status := fmt.Sprintf("Task %d   elapsed %s   last event %s ago",
-		v.tasks, elapsed(now.Sub(v.taskStart)), elapsed(now.Sub(v.last)))
-	if width >= len(status)+19 {
+	status := fmt.Sprintf("Task %d   elapsed %s   pending %d   last event %s ago",
+		v.tasks, elapsed(now.Sub(v.taskStart)), len(v.waiting), elapsed(now.Sub(v.last)))
+	if width >= len(status)+len("   Ctrl+C interrupt") {
 		status += "   Ctrl+C interrupt"
 	}
 	return status
@@ -399,12 +409,48 @@ func (v *deployView) redraw(now time.Time, final bool) {
 	}
 	width = min(width-1, 112)
 	lines := v.frame(width, height, now, final)
-	prefix := "\r"
-	if v.lines > 1 {
-		prefix += fmt.Sprintf("\x1b[%dA", min(v.lines-1, height-1))
+	v.draw(lines, height)
+}
+
+// Leave unchanged lines alone, including the static log link printed before
+// this region. Erase only obsolete rows when the next task has fewer hosts.
+func (v *deployView) draw(lines []string, height int) {
+	old := v.previous
+	if len(old) > height {
+		old = old[len(old)-height:]
 	}
-	fmt.Fprint(v.out, prefix+"\x1b[J"+strings.Join(lines, "\n"))
-	v.lines = len(lines)
+	var out strings.Builder
+	cursor := max(0, len(old)-1)
+	move := func(row int) {
+		if row < cursor {
+			fmt.Fprintf(&out, "\x1b[%dA", cursor-row)
+		} else if row > cursor {
+			// Only allocate lines when the frame grows. Cursor motion inside
+			// the retained region must not add newlines to scrollback.
+			if down := min(row, len(old)-1) - cursor; down > 0 {
+				fmt.Fprintf(&out, "\x1b[%dB", down)
+				cursor += down
+			}
+			out.WriteString(strings.Repeat("\n", row-cursor))
+		}
+		out.WriteByte('\r')
+		cursor = row
+	}
+	for i := range max(len(old), len(lines)) {
+		if i < len(old) && i < len(lines) && old[i] == lines[i] {
+			continue
+		}
+		move(i)
+		out.WriteString("\x1b[2K")
+		if i < len(lines) {
+			out.WriteString(lines[i])
+		}
+	}
+	if out.Len() > 0 {
+		move(len(lines) - 1)
+		fmt.Fprint(v.out, out.String())
+	}
+	v.previous = lines
 }
 
 func (v *deployView) finish(now time.Time, err error) {

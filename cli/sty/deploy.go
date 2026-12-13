@@ -24,6 +24,13 @@ import (
 //go:embed assets/pig_progress.py
 var deployCallback []byte
 
+// The signed count is also the Ansible verbosity for positive levels.
+const (
+	deployOverview = iota - 1
+	deployHostTable
+	deployEventWindow
+)
+
 func ValidDeployProgress(mode string) bool {
 	switch mode {
 	case "auto", "tui", "plain", "raw":

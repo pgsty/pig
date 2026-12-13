@@ -175,7 +175,7 @@ func deployLabels() string {
 
 type deployEvent struct {
 	Seq, Host, Total, Position, End         int
-	Kind, Label, Name, Action, Target       string
+	Kind, Label, Name, Action, Target, Node string
 	Parallel                                bool
 	Hosts, OK, Changed, Skipped             int
 	Failures, Unreachable, Ignored, Rescued int
@@ -189,6 +189,7 @@ type deployHost struct {
 	id       int
 	result   string
 	duration time.Duration
+	items    int
 }
 
 const maxDeployHostRows = 4
@@ -230,6 +231,8 @@ type deployState struct {
 	targets                     map[int]string
 	waiting                     map[int]time.Time
 	recent                      []deployHost
+	nodes                       map[int]string
+	hosts                       map[int]*deployHost
 	ok, skipped, retries, items int
 	recap                       deployEvent
 	incomplete, parallel        bool
@@ -255,6 +258,7 @@ func (s *deployState) playName() string {
 func (s *deployState) resetTask(now time.Time) {
 	s.taskStart = now
 	clear(s.waiting)
+	clear(s.hosts)
 	s.recent = s.recent[:0]
 	s.check = nil
 	s.tag = ""
@@ -311,13 +315,30 @@ func (s *deployState) beginTask(e deployEvent, now time.Time) {
 	}
 }
 
+func (s *deployState) hostEvent(e deployEvent) {
+	if s.targets[e.Host] == "" {
+		s.targets[e.Host] = deployTarget(e.Target)
+	}
+	if node := deployTarget(e.Node); node != "" && node != s.targets[e.Host] {
+		if _, err := netip.ParseAddr(node); err != nil {
+			s.nodes[e.Host] = node
+		}
+	}
+	if e.Kind == "item" {
+		if s.hosts[e.Host] == nil {
+			s.hosts[e.Host] = &deployHost{id: e.Host}
+		}
+		s.hosts[e.Host].items++
+	}
+}
+
 func (s *deployState) apply(e deployEvent, now time.Time) {
 	if e.Seq != s.seq+1 || s.recap.Kind != "" {
 		s.incomplete = true
 	}
 	s.seq, s.last = e.Seq, now
-	if e.Host > 0 && e.Target != "" && s.targets[e.Host] == "" {
-		s.targets[e.Host] = deployTarget(e.Target)
+	if e.Host > 0 {
+		s.hostEvent(e)
 	}
 	if e.Position > 0 && e.Position <= s.total {
 		s.position = max(s.position, e.Position)
@@ -385,7 +406,7 @@ func (s *deployState) result(e deployEvent) {
 		s.check.results[e.Host] = e.Kind == "ok" || e.Kind == "changed"
 	}
 	if start, ok := s.waiting[e.Host]; ok && len(s.recent) < maxDeployHostRows {
-		s.recent = append(s.recent, deployHost{e.Host, e.Kind, s.last.Sub(start)})
+		s.recent = append(s.recent, deployHost{id: e.Host, result: e.Kind, duration: s.last.Sub(start)})
 	}
 	delete(s.waiting, e.Host)
 	switch e.Kind {
