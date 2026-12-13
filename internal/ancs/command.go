@@ -218,22 +218,17 @@ func extractFlags(cmd *cobra.Command) []Flag {
 			flagInherited[f.Name] = inherited
 
 			flag := Flag{
-				Name:     f.Name,
-				Short:    f.Shorthand,
-				Type:     f.Value.Type(),
-				Default:  f.DefValue,
-				Desc:     f.Usage,
-				Required: false, // Cobra doesn't have built-in required flag support
-				Hidden:   f.Hidden,
+				Name:    f.Name,
+				Short:   f.Shorthand,
+				Type:    f.Value.Type(),
+				Default: f.DefValue,
+				Desc:    f.Usage,
+				Hidden:  f.Hidden,
 			}
 
-			// Check for required annotation
-			if ann := f.Annotations; ann != nil {
-				if _, ok := ann["required"]; ok {
-					flag.Required = true
-				}
-			}
-
+			_, explicit := f.Annotations["required"]
+			required := f.Annotations[cobra.BashCompOneRequiredFlag]
+			flag.Required = explicit || len(required) > 0 && required[0] == "true"
 			flags = append(flags, flag)
 		})
 	}

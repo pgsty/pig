@@ -279,6 +279,9 @@ func TestFromCommandFlagExtraction(t *testing.T) {
 	cmd.Flags().StringP("name", "n", "default", "Name flag")
 	cmd.Flags().IntP("count", "c", 10, "Count flag")
 	cmd.Flags().BoolP("verbose", "v", false, "Verbose flag")
+	if err := cmd.MarkFlagRequired("name"); err != nil {
+		t.Fatal(err)
+	}
 
 	cs := FromCommand(cmd)
 	if cs == nil {
@@ -289,6 +292,9 @@ func TestFromCommandFlagExtraction(t *testing.T) {
 	foundFlags := make(map[string]bool)
 	for _, f := range cs.Flags {
 		foundFlags[f.Name] = true
+		if f.Required != (f.Name == "name") {
+			t.Errorf("flag %s: unexpected required=%v", f.Name, f.Required)
+		}
 	}
 
 	if !foundFlags["name"] {
