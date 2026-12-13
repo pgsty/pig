@@ -155,7 +155,7 @@ esac`,
 				t.Fatalf("plan did not block: %+v", plan)
 			}
 		}
-		if !errors.Is(Stop(cfg, nil), ErrServerInstall) || !errors.Is(Restart(cfg, nil), ErrServerInstall) {
+		if !errors.Is(Stop(cfg, nil), ErrServerInstall) || !strings.Contains(RestartResult(cfg, nil).Detail, ErrServerInstall.Error()) {
 			t.Fatal("execution missed ambiguity")
 		}
 	}
@@ -327,18 +327,18 @@ func TestRestartRequiresReusableOptionsBeforeStopping(t *testing.T) {
 			}
 			plan := BuildRestartPlan(cfg, opts)
 			check := plan.Preconditions[len(plan.Preconditions)-1]
-			err := Restart(cfg, opts)
+			result := RestartResult(cfg, opts)
 			called, _ := os.ReadFile(marker)
 			if tc.allowed {
-				if check.Status != "ok" || len(plan.Actions) != 2 || !plan.NextActions[0].Required || err != nil || !strings.HasPrefix(string(called), "restart ") {
-					t.Fatalf("valid restart refused: %+v %v %q", check, err, called)
+				if check.Status != "ok" || len(plan.Actions) != 2 || !plan.NextActions[0].Required || !result.Success || !strings.HasPrefix(string(called), "restart ") {
+					t.Fatalf("valid restart refused: %+v %v %q", check, result, called)
 				}
 				return
 			}
-			if check.Status != "failed" || len(plan.Actions) != 0 || plan.NextActions[0].Required || !errors.Is(err, ErrServerInstall) || len(called) != 0 || strings.Contains(check.Detail, "sensitive") {
-				t.Fatalf("unsafe restart: %+v %v %q", check, err, called)
+			if check.Status != "failed" || len(plan.Actions) != 0 || plan.NextActions[0].Required || !strings.Contains(result.Detail, ErrServerInstall.Error()) || len(called) != 0 || strings.Contains(check.Detail+result.Detail, "sensitive") {
+				t.Fatalf("unsafe restart: %+v %v %q", check, result, called)
 			}
-			if result := RestartResult(cfg, opts); result.Success || (!tc.override && result.Code != output.CodePgRestartFailed) {
+			if result.Success || (!tc.override && result.Code != output.CodePgRestartFailed) {
 				t.Fatalf("unexpected structured restart result: %+v", result)
 			}
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {

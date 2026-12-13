@@ -8,6 +8,7 @@ single informational line instead of failing.
 package postgres
 
 import (
+	"errors"
 	"io"
 	"os"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"pig/internal/config"
+	"pig/internal/output"
 	"pig/internal/utils"
 )
 
@@ -184,38 +186,21 @@ func TestServiceStatusDisplayMapsSystemdStateToOperatorState(t *testing.T) {
 	}
 }
 
-func TestRestartTextStoppedFailsInsteadOfStarting(t *testing.T) {
+func TestRestartRefusesStoppedOrUnknownServer(t *testing.T) {
 	stubCtlChecks(t, true, true, false, 0)
-
-	err := Restart(nil, &RestartOptions{Mode: "fast"})
-	if err == nil || !strings.Contains(err.Error(), "not running") {
-		t.Fatalf("pg restart on stopped server should fail before pg_ctl restart, got %v", err)
+	if err := Restart(nil, nil); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Fatalf("text restart of stopped instance: %v", err)
 	}
-}
-
-func TestRestartTextStatusCheckErrorIsNotReportedAsStopped(t *testing.T) {
-	origRunning := ctlCheckRunning
-	origRunningState := ctlCheckRunningState
-	t.Cleanup(func() {
-		ctlCheckRunning = origRunning
-		ctlCheckRunningState = origRunningState
-	})
-	ctlCheckRunning = func(dbsu, dataDir string) (bool, int) {
-		return false, 0
+	if result := RestartResult(nil, nil); result.Code != output.CodePgNotRunning {
+		t.Fatalf("expected stopped state, got %v", result)
 	}
-	ctlCheckRunningState = func(dbsu, dataDir string) (bool, int, string, error) {
-		return false, 0, "", os.ErrPermission
+	ctlCheckRunningState = func(string, string) (bool, int, string, error) { return false, 0, "", os.ErrPermission }
+	if err := Restart(nil, nil); !errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "use 'pig pg start'") {
+		t.Fatalf("text restart with unknown state: %v", err)
 	}
-
-	err := Restart(&Config{PgData: "/pg/data", DbSU: testDBSU(t)}, &RestartOptions{Mode: "fast"})
-	if err == nil {
-		t.Fatal("expected status check error")
-	}
-	if !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("restart should preserve status check error, got %v", err)
-	}
-	if strings.Contains(err.Error(), "use 'pig pg start'") {
-		t.Fatalf("restart should not report permission errors as stopped instance: %v", err)
+	result := RestartResult(&Config{PgData: "/pg/data", DbSU: testDBSU(t)}, nil)
+	if result.Code != output.CodePgPermissionDenied || !strings.Contains(result.Detail, "permission denied") {
+		t.Fatalf("restart should preserve status check error: %v", result)
 	}
 }
 

@@ -111,15 +111,17 @@ func TestRuntimePermissionDenialBlocksForcedInitAndLifecycle(t *testing.T) {
 		t.Fatalf("permission failure reported a role: %+v, %v", role, err)
 	}
 	for name, run := range map[string]func() error{
-		"start":   func() error { return Start(cfg, nil) },
-		"stop":    func() error { return Stop(cfg, nil) },
-		"restart": func() error { return Restart(cfg, nil) },
+		"start": func() error { return Start(cfg, nil) },
+		"stop":  func() error { return Stop(cfg, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := run(); err == nil {
 				t.Fatal("permission failure reported as lifecycle success")
 			}
 		})
+	}
+	if result := RestartResult(cfg, nil); result.Success || result.Code == output.CodePgNotRunning {
+		t.Fatalf("permission failure reported as restart success or stopped: %+v", result)
 	}
 	if result := StatusResult(cfg); result.Success || result.Code == output.CodePgStatusNotRunning {
 		t.Fatalf("permission failure reported as stopped: %+v", result)

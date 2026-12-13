@@ -331,7 +331,7 @@ func Stop(cfg *Config, opts *StopOptions) error {
 	dbsu := GetDbSU(cfg)
 
 	timeout := GetTimeout(opts.Timeout)
-	mode, err := normalizeStopMode(opts.Mode)
+	mode, err := NormalizeStopMode(opts.Mode)
 	if err != nil {
 		return err
 	}
@@ -384,7 +384,7 @@ func stopAfterCheck(cfg *Config, opts *StopOptions, dataDir, dbsu, mode string, 
 // RestartOptions for pg restart command
 // ============================================================================
 
-// RestartOptions contains options for Restart
+// RestartOptions configures a pg_ctl restart.
 type RestartOptions struct {
 	Mode    string
 	Timeout int
@@ -401,7 +401,7 @@ func Restart(cfg *Config, opts *RestartOptions) error {
 		opts = &RestartOptions{}
 	}
 	timeout := GetTimeout(opts.Timeout)
-	mode, err := normalizeStopMode(opts.Mode)
+	mode, err := NormalizeStopMode(opts.Mode)
 	if err != nil {
 		return err
 	}
@@ -438,15 +438,10 @@ func restartAfterCheck(cfg *Config, opts *RestartOptions, dataDir, dbsu, mode st
 	// This mirrors the behavior of Start (see buildStartArgs).
 	cmdArgs = append(cmdArgs, "-l", DefaultStartLogFile)
 
-	// Wait options
-	if opts != nil && opts.NoWait {
-		cmdArgs = append(cmdArgs, "-W")
-	} else {
-		cmdArgs = append(cmdArgs, "-w", "-t", strconv.Itoa(timeout))
-	}
+	cmdArgs = appendPgCtlWaitArgs(cmdArgs, opts.NoWait, timeout)
 
 	// Postgres options
-	if opts != nil && opts.Options != "" {
+	if opts.Options != "" {
 		cmdArgs = append(cmdArgs, "-o", opts.Options)
 	}
 
@@ -456,7 +451,7 @@ func restartAfterCheck(cfg *Config, opts *RestartOptions, dataDir, dbsu, mode st
 	return utils.DBSUCommand(dbsu, cmdArgs)
 }
 
-// Reload reloads PostgreSQL configuration using pg_ctl
+// Reload delegates to pg_ctl, retaining its diagnostics and exit status.
 func Reload(cfg *Config) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
@@ -484,15 +479,14 @@ func Status(cfg *Config) error {
 	statusData := result.Data.(*PgStatusResultData)
 	knownState := result.Success || result.Code == output.CodePgStatusNotRunning
 
-	fmt.Printf("%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
-	fmt.Printf("%s PostgreSQL Status Summary%s\n", utils.ColorBold, utils.ColorReset)
-	fmt.Printf("%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
-
-	// 1. pg_ctl status
-	fmt.Printf("\n%s[pg_ctl status]%s\n", utils.ColorBold, utils.ColorReset)
+	border := utils.Colorize(os.Stdout, utils.ColorCyan, strings.Repeat("═", 66))
+	fmt.Println(border)
+	fmt.Println(utils.Colorize(os.Stdout, utils.ColorBold, " PostgreSQL Status Summary"))
+	fmt.Println(border)
+	fmt.Println("\n" + utils.Colorize(os.Stdout, utils.ColorBold, "[pg_ctl status]"))
 	pg, err := GetPgInstall(cfg)
 	if err != nil {
-		fmt.Printf("  %sPostgreSQL not found: %v%s\n", utils.ColorYellow, err, utils.ColorReset)
+		fmt.Println("  " + utils.Colorize(os.Stdout, utils.ColorYellow, "PostgreSQL not found: "+err.Error()))
 	} else {
 		cmdArgs := []string{pg.PgCtl(), "status", "-D", dataDir}
 		utils.PrintHint(cmdArgs)
@@ -504,16 +498,16 @@ func Status(cfg *Config) error {
 	if knownState {
 		printCompactStatusData(cfg, dataDir, statusData, PgControlData{Fields: statusData.ControlData})
 	} else {
-		fmt.Printf("  %sPostgreSQL state unknown: %s%s\n", utils.ColorYellow, result.Message, utils.ColorReset)
+		fmt.Println("  " + utils.Colorize(os.Stdout, utils.ColorYellow, "PostgreSQL state unknown: "+result.Message))
 	}
 
 	// 3. PostgreSQL processes (ps)
-	fmt.Printf("\n%s[PostgreSQL Processes]%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Println("\n" + utils.Colorize(os.Stdout, utils.ColorBold, "[PostgreSQL Processes]"))
 	utils.PrintHint([]string{"ps", "-u", dbsu, "-o", "pid,ppid,start,command"})
 	showPostgresProcesses(dbsu)
 
 	// 4. Related services (systemctl)
-	fmt.Printf("\n%s[Related Services]%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Println("\n" + utils.Colorize(os.Stdout, utils.ColorBold, "[Related Services]"))
 	if knownState {
 		showPostgresRuntimeStatus(statusData.Running)
 	} else {
@@ -523,7 +517,7 @@ func Status(cfg *Config) error {
 		showServiceStatus(serviceName)
 	}
 
-	fmt.Printf("\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Println("\n" + border)
 	if !result.Success {
 		return &utils.ExitCodeError{Code: result.ExitCode(), Err: fmt.Errorf("%s", result.Message), Silent: true}
 	}
@@ -562,13 +556,14 @@ func PrintCompactStatusSummary(cfg *Config) {
 
 func printCompactStatusData(cfg *Config, dataDir string, statusData *PgStatusResultData, controlData PgControlData) {
 	role := detectRoleString(cfg)
-	fmt.Println(renderPgStatusCompactHeader(true))
+	color := output.IsColorEnabled()
+	fmt.Println(renderPgStatusCompactHeader(color))
 	if pg, err := GetPgInstall(cfg); err == nil && pg != nil {
 		utils.PrintHint([]string{pg.PgControldata(), "-D", dataDir})
 	} else if err != nil {
 		logrus.Debugf("cannot resolve pg_controldata command: %v", err)
 	}
-	fmt.Print(renderPgStatusCompactBody(statusData, role, controlData, true))
+	fmt.Print(renderPgStatusCompactBody(statusData, role, controlData, color))
 }
 
 // showPostgresProcesses shows postgres processes for DBSU user
@@ -579,13 +574,13 @@ func showPostgresProcesses(dbsu string) {
 	cmd.Stderr = &out
 
 	if err := cmd.Run(); err != nil {
-		fmt.Printf("  %s(no processes found)%s\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Println("  " + utils.Colorize(os.Stdout, utils.ColorYellow, "(no processes found)"))
 		return
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) <= 1 {
-		fmt.Printf("  %s(no processes found)%s\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Println("  " + utils.Colorize(os.Stdout, utils.ColorYellow, "(no processes found)"))
 		return
 	}
 
@@ -605,7 +600,7 @@ func showPostgresProcesses(dbsu string) {
 	}
 
 	if count == 0 {
-		fmt.Printf("  %s(no postgres processes)%s\n", utils.ColorYellow, utils.ColorReset)
+		fmt.Println("  " + utils.Colorize(os.Stdout, utils.ColorYellow, "(no postgres processes)"))
 	}
 }
 
@@ -631,7 +626,7 @@ func printRelatedServiceStatus(serviceName string, display serviceStatusView) {
 		return
 	}
 
-	fmt.Printf("  %-16s %s%s%s\n", serviceName+":", display.Color, display.Text, utils.ColorReset)
+	fmt.Printf("  %-16s %s\n", serviceName+":", utils.Colorize(os.Stdout, display.Color, display.Text))
 }
 
 func pgStatusRelatedServices() []string {
@@ -689,7 +684,7 @@ type PromoteOptions struct {
 	NoWait  bool
 }
 
-// Promote promotes standby to primary
+// Promote delegates to pg_ctl after the caller has obtained confirmation.
 func Promote(cfg *Config, opts *PromoteOptions) error {
 	dataDir := GetPgData(cfg)
 	dbsu := GetDbSU(cfg)
@@ -835,7 +830,8 @@ func (op *initDBOperation) run() (removed bool, err error) {
 	return removed, nil
 }
 
-func normalizeStopMode(mode string) (string, error) {
+// NormalizeStopMode validates the shutdown mode shared by plans and execution.
+func NormalizeStopMode(mode string) (string, error) {
 	if mode == "" {
 		return DefaultStopMode, nil
 	}

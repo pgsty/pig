@@ -86,7 +86,7 @@ func TestPsqlTextPreservesNativeFileDescriptors(t *testing.T) {
 	for _, fixture := range []struct {
 		file *os.File
 		want string
-	}{{os.Stdout, "out:native input"}, {os.Stderr, " -d 'sales-2026 west'" + utils.ColorReset + "\nerr:native input"}} {
+	}{{os.Stdout, "out:native input"}, {os.Stderr, " -d 'sales-2026 west'\nerr:native input"}} {
 		data, err := os.ReadFile(fixture.file.Name())
 		// PIG prints the command hint to stderr before the native program.
 		if err != nil || !strings.HasSuffix(string(data), fixture.want) {

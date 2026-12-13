@@ -239,7 +239,7 @@ var pgInitCmd = &cobra.Command{
 			fmt.Sprintf("This will overwrite the initialized PostgreSQL data directory %s", postgres.GetPgData(pgConfig)),
 			"pg init --force",
 		); err != nil {
-			return err
+			return runtimeCommandError(cmd, err)
 		}
 		opts.Yes = true
 		return pgInitCommandExec(pgConfig, opts)
@@ -278,10 +278,7 @@ var pgStartCmd = &cobra.Command{
 			NoWait:  pgStartNoWait,
 			Options: pgStartOptions,
 		}
-		if config.IsStructuredOutput() {
-			return handleAuxResult(postgres.StartResult(pgConfig, opts))
-		}
-		return postgres.Start(pgConfig, opts)
+		return runNativeOrResult(cmd, pgConfig, opts, postgres.Start, postgres.StartResult)
 	},
 }
 
@@ -314,10 +311,7 @@ var pgStopCmd = &cobra.Command{
 		if pgStopPlan {
 			return handlePlanOutput(postgres.BuildStopPlan(pgConfig, opts))
 		}
-		if config.IsStructuredOutput() {
-			return handleAuxResult(postgres.StopResult(pgConfig, opts))
-		}
-		return postgres.Stop(pgConfig, opts)
+		return runNativeOrResult(cmd, pgConfig, opts, postgres.Stop, postgres.StopResult)
 	},
 }
 
@@ -351,10 +345,7 @@ var pgRestartCmd = &cobra.Command{
 		if pgRestartPlan {
 			return handlePlanOutput(postgres.BuildRestartPlan(pgConfig, opts))
 		}
-		if config.IsStructuredOutput() {
-			return handleAuxResult(postgres.RestartResult(pgConfig, opts))
-		}
-		return postgres.Restart(pgConfig, opts)
+		return runNativeOrResult(cmd, pgConfig, opts, postgres.Restart, postgres.RestartResult)
 	},
 }
 
@@ -375,7 +366,7 @@ var pgReloadCmd = &cobra.Command{
 		if config.IsStructuredOutput() {
 			return handleAuxResult(postgres.ReloadResult(pgConfig))
 		}
-		return postgres.Reload(pgConfig)
+		return runtimeCommandError(cmd, postgres.Reload(pgConfig))
 	},
 }
 
@@ -424,36 +415,30 @@ var pgPromoteCmd = &cobra.Command{
 			return handlePlanOutput(postgres.BuildPromotePlan(pgConfig, opts))
 		}
 
-		// Structured output mode (YAML/JSON)
-		if config.IsStructuredOutput() {
-			if !pgPromoteYes {
-				return requireStructuredConfirmation(structuredConfirmSpec{
-					Module:         "pg",
-					Code:           output.CodePgConfirmationRequired,
-					Message:        "pg promote requires explicit confirmation",
-					Command:        "promote",
-					Boundary:       "pg:local-instance",
-					Risk:           "critical",
-					ExecuteCommand: postgres.BuildPromoteCommand(pgConfig, opts, false),
-					ExecuteReason:  "execute local-only promotion after explicit confirmation",
-					PlanCommand:    postgres.BuildPromoteCommand(pgConfig, opts, true),
-					PlanReason:     "preview local-only promotion",
-					ExtraActions: []output.NextAction{
-						{Command: "pig pt switchover --help", Reason: "review native Patroni-managed switchover syntax", Required: false},
-					},
-				})
-			}
-			result := postgres.PromoteResult(pgConfig, opts)
-			return handleAuxResult(result)
+		if config.IsStructuredOutput() && !pgPromoteYes {
+			return requireStructuredConfirmation(structuredConfirmSpec{
+				Module:         "pg",
+				Code:           output.CodePgConfirmationRequired,
+				Message:        "pg promote requires explicit confirmation",
+				Command:        "promote",
+				Boundary:       "pg:local-instance",
+				Risk:           "critical",
+				ExecuteCommand: postgres.BuildPromoteCommand(pgConfig, opts, false),
+				ExecuteReason:  "execute local-only promotion after explicit confirmation",
+				PlanCommand:    postgres.BuildPromoteCommand(pgConfig, opts, true),
+				PlanReason:     "preview local-only promotion",
+				ExtraActions: []output.NextAction{
+					{Command: "pig pt switchover --help", Reason: "review native Patroni-managed switchover syntax", Required: false},
+				},
+			})
 		}
-
 		if err := requireTextHighRiskConfirmation(pgPromoteYes,
 			"This will promote the local PostgreSQL standby outside cluster orchestration",
 			"pg promote",
 		); err != nil {
-			return err
+			return runtimeCommandError(cmd, err)
 		}
-		return pgPromoteCommandExec(pgConfig, opts)
+		return runNativeOrResult(cmd, pgConfig, opts, pgPromoteCommandExec, postgres.PromoteResult)
 	},
 }
 
@@ -490,6 +475,11 @@ func registerPostgresCommand() *cobra.Command {
 	pgCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("data") && strings.TrimSpace(pgConfig.PgData) == "" {
 			return preRunParamError(output.MODULE_PG, cmd, "invalid PostgreSQL data directory", "--data/-D must not be empty or whitespace")
+		}
+		if cmd == pgStopCmd || cmd == pgRestartCmd {
+			if _, err := postgres.NormalizeStopMode(cmd.Flag("mode").Value.String()); err != nil {
+				return preRunParamError(output.MODULE_PG, cmd, "invalid shutdown mode", err.Error())
+			}
 		}
 		if err := normalizePgPathOptions(cmd); err != nil {
 			return preRunParamError(output.MODULE_PG, cmd, "invalid PostgreSQL path", err.Error())
@@ -1525,7 +1515,7 @@ var pgVacuumCmd = &cobra.Command{
 				"VACUUM FULL rewrites relations and requires exclusive locks",
 				"pg vacuum --full",
 			); err != nil {
-				return err
+				return runtimeCommandError(cmd, err)
 			}
 		}
 		return runLegacyStructured(output.MODULE_PG, "pig postgres vacuum", args,
@@ -1692,8 +1682,7 @@ var pgTuneCmd = &cobra.Command{
 	Use:     "tune",
 	Short:   "Generate optimized PostgreSQL parameters",
 	Aliases: []string{"tuning"},
-	Args:    cobra.NoArgs,
-	PreRunE: func(cmd *cobra.Command, args []string) error {
+	Args: cobra.MatchAll(cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
 		if pgTuneCPU < 0 {
 			return preRunParamError(output.MODULE_PG, cmd, "invalid tune parameters", "cpu must be >= 0")
 		}
@@ -1707,9 +1696,9 @@ var pgTuneCmd = &cobra.Command{
 			return preRunParamError(output.MODULE_PG, cmd, "invalid tune parameters", "max-conn must be >= 0")
 		}
 		return nil
-	},
-	Annotations: ancsAnn("pig postgres tune", "action", "volatile", "restricted",
-		true, "medium", "recommended", "dbsu", 5000),
+	}),
+	Annotations: ancsAnn("pig postgres tune", "query", "volatile", "safe",
+		true, "safe", "none", "current", 5000),
 	Example: `  pig pg tune                        # auto-detect, oltp profile, output params
   pig pg tune -p olap                 # use olap profile
   pig pg tune -c 8 -m 32768 -d 500   # override hardware detection

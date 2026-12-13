@@ -12,9 +12,9 @@ import (
 // ============================================================================
 
 func TestBuildRestartPlanFromState_Running(t *testing.T) {
-	plan := buildRestartPlanFromState("/pg/data", true, 12345, "fast")
+	plan := shutdownPlan{action: "restart", mode: "fast"}.fromState(nil, "/pg/data", true, 12345)
 	if plan == nil {
-		t.Fatal("buildRestartPlanFromState returned nil")
+		t.Fatal("restart plan returned nil")
 	}
 
 	// Check command
@@ -68,9 +68,9 @@ func TestBuildRestartPlanFromState_Running(t *testing.T) {
 }
 
 func TestBuildRestartPlanFromState_NotRunning(t *testing.T) {
-	plan := buildRestartPlanFromState("/pg/data", false, 0, "fast")
+	plan := shutdownPlan{action: "restart", mode: "fast"}.fromState(nil, "/pg/data", false, 0)
 	if plan == nil {
-		t.Fatal("buildRestartPlanFromState returned nil")
+		t.Fatal("restart plan returned nil")
 	}
 
 	if len(plan.Actions) != 0 {
@@ -92,13 +92,13 @@ func TestBuildRestartPlanFromState_NotRunning(t *testing.T) {
 
 func TestBuildRestartActions(t *testing.T) {
 	// Running instance: 2 actions
-	actions := buildRestartActions(true, "fast")
+	actions := shutdownPlan{action: "restart", mode: "fast"}.fromState(nil, "/pg/data", true, 12345).Actions
 	if len(actions) != 2 {
 		t.Errorf("Expected 2 actions for running instance, got %d", len(actions))
 	}
 
 	// Not running: restart refuses stopped instances.
-	actions = buildRestartActions(false, "fast")
+	actions = shutdownPlan{action: "restart", mode: "fast"}.fromState(nil, "/pg/data", false, 0).Actions
 	if len(actions) != 0 {
 		t.Errorf("Expected no restart actions for stopped instance, got %d", len(actions))
 	}
@@ -106,7 +106,7 @@ func TestBuildRestartActions(t *testing.T) {
 
 func TestBuildRestartAffects(t *testing.T) {
 	// Running instance
-	affects := buildRestartAffects("/pg/data", true, 12345)
+	affects := buildLifecycleAffects("restart", "/pg/data", true, 12345)
 	if len(affects) != 3 {
 		t.Errorf("Expected 3 resources for running instance, got %d", len(affects))
 	}
@@ -127,7 +127,7 @@ func TestBuildRestartAffects(t *testing.T) {
 	}
 
 	// Not running instance
-	affects = buildRestartAffects("/pg/data", false, 0)
+	affects = buildLifecycleAffects("restart", "/pg/data", false, 0)
 	if len(affects) != 1 {
 		t.Errorf("Expected 1 resource for stopped instance, got %d", len(affects))
 	}
@@ -175,9 +175,9 @@ func TestBuildRestartCommand(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		cmd := buildRestartCommand(tt.mode)
+		cmd := shutdownPlan{action: "restart", mode: tt.mode}.command(nil)
 		if !strings.Contains(cmd, tt.contains) {
-			t.Errorf("buildRestartCommand(%q) should contain %q, got %q", tt.mode, tt.contains, cmd)
+			t.Errorf("restart command (%q) should contain %q, got %q", tt.mode, tt.contains, cmd)
 		}
 		if !strings.Contains(cmd, "pig pg restart") {
 			t.Errorf("buildRestartCommand should contain 'pig pg restart', got %q", cmd)
@@ -225,9 +225,9 @@ func TestBuildRestartPlanCommandIncludesTargetOptions(t *testing.T) {
 // ============================================================================
 
 func TestBuildStopPlanFromState_Running(t *testing.T) {
-	plan := buildStopPlanFromState("/pg/data", true, 12345, "fast")
+	plan := shutdownPlan{action: "stop", mode: "fast"}.fromState(nil, "/pg/data", true, 12345)
 	if plan == nil {
-		t.Fatal("buildStopPlanFromState returned nil")
+		t.Fatal("stop plan returned nil")
 	}
 
 	// Check command
@@ -269,9 +269,9 @@ func TestBuildStopPlanFromState_Running(t *testing.T) {
 }
 
 func TestBuildStopPlanFromState_NotRunning(t *testing.T) {
-	plan := buildStopPlanFromState("/pg/data", false, 0, "fast")
+	plan := shutdownPlan{action: "stop", mode: "fast"}.fromState(nil, "/pg/data", false, 0)
 	if plan == nil {
-		t.Fatal("buildStopPlanFromState returned nil")
+		t.Fatal("stop plan returned nil")
 	}
 
 	// No actions when already stopped
@@ -306,7 +306,7 @@ func TestBuildStopActions(t *testing.T) {
 
 func TestBuildStopAffects(t *testing.T) {
 	// Running instance
-	affects := buildStopAffects("/pg/data", true, 12345)
+	affects := buildLifecycleAffects("stop", "/pg/data", true, 12345)
 	if len(affects) != 3 {
 		t.Errorf("Expected 3 resources for running instance, got %d", len(affects))
 	}
@@ -315,7 +315,7 @@ func TestBuildStopAffects(t *testing.T) {
 	}
 
 	// Not running instance
-	affects = buildStopAffects("/pg/data", false, 0)
+	affects = buildLifecycleAffects("stop", "/pg/data", false, 0)
 	if len(affects) != 1 {
 		t.Errorf("Expected 1 resource for stopped instance, got %d", len(affects))
 	}
@@ -375,9 +375,9 @@ func TestBuildStopCommand(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		cmd := buildStopCommand(tt.mode)
+		cmd := shutdownPlan{action: "stop", mode: tt.mode}.command(nil)
 		if !strings.Contains(cmd, tt.contains) {
-			t.Errorf("buildStopCommand(%q) should contain %q, got %q", tt.mode, tt.contains, cmd)
+			t.Errorf("stop command (%q) should contain %q, got %q", tt.mode, tt.contains, cmd)
 		}
 		if !strings.Contains(cmd, "pig pg stop") {
 			t.Errorf("buildStopCommand should contain 'pig pg stop', got %q", cmd)
@@ -439,11 +439,11 @@ func TestPatroniNextActionsUseSupportedNativeHelp(t *testing.T) {
 
 func TestPlanFieldsCompleteness(t *testing.T) {
 	// Test restart plan
-	restartPlan := buildRestartPlanFromState("/pg/data", true, 12345, "fast")
+	restartPlan := shutdownPlan{action: "restart", mode: "fast"}.fromState(nil, "/pg/data", true, 12345)
 	validatePlanFields(t, restartPlan, "restart")
 
 	// Test stop plan
-	stopPlan := buildStopPlanFromState("/pg/data", true, 12345, "fast")
+	stopPlan := shutdownPlan{action: "stop", mode: "fast"}.fromState(nil, "/pg/data", true, 12345)
 	validatePlanFields(t, stopPlan, "stop")
 }
 

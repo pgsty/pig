@@ -143,6 +143,16 @@ func mergeAnn(base map[string]string, extra map[string]string) map[string]string
 	return base
 }
 
+// runNativeOrResult selects one execution path before the operation. Native
+// text streams child output and keeps its exit code. Structured commands may
+// need additional queries (PID, role, backup info) to populate the result.
+func runNativeOrResult[C, O any](cmd *cobra.Command, cfg C, opts O, native func(C, O) error, report func(C, O) *output.Result) error {
+	if config.IsStructuredOutput() {
+		return handleAuxResult(report(cfg, opts))
+	}
+	return runtimeCommandError(cmd, native(cfg, opts))
+}
+
 func handleAuxResult(result *output.Result) error {
 	if result == nil {
 		return fmt.Errorf("nil result")

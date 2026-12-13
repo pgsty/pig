@@ -268,9 +268,9 @@ func StopResult(cfg *Config, opts *StopOptions) *output.Result {
 	if opts == nil {
 		opts = &StopOptions{}
 	}
-	mode, err := normalizeStopMode(opts.Mode)
+	mode, err := NormalizeStopMode(opts.Mode)
 	if err != nil {
-		return output.Fail(output.CodePgStopFailed, "Failed to stop PostgreSQL").WithDetail(err.Error())
+		return output.Fail(output.GenericParamError(output.MODULE_PG), "invalid shutdown mode").WithDetail(err.Error())
 	}
 
 	running, stoppedPID, fail := checkCtlRunning(dbsu, dataDir, &PgStopResultData{StoppedPID: 0, DataDir: dataDir, Mode: mode})
@@ -302,9 +302,9 @@ func RestartResult(cfg *Config, opts *RestartOptions) *output.Result {
 	if opts == nil {
 		opts = &RestartOptions{}
 	}
-	mode, err := normalizeStopMode(opts.Mode)
+	mode, err := NormalizeStopMode(opts.Mode)
 	if err != nil {
-		return output.Fail(output.CodePgRestartFailed, "Failed to restart PostgreSQL").WithDetail(err.Error())
+		return output.Fail(output.GenericParamError(output.MODULE_PG), "invalid shutdown mode").WithDetail(err.Error())
 	}
 
 	running, oldPID, fail := checkCtlRunning(dbsu, dataDir, &PgRestartResultData{OldPID: 0, DataDir: dataDir, Mode: mode})

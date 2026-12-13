@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"pig/cli/ext"
 )
 
 // Exercise Cobra, source selection and the real exit code in a fresh process.
@@ -20,6 +22,10 @@ func TestProjectCommandProcess(t *testing.T) {
 	if os.Getenv("PIG_TEST_PROJECT_CLI") != "1" {
 		return
 	}
+	// PostgreSQL discovery also searches absolute paths outside PATH. Never
+	// select an installed server when a test exercises a native control command.
+	paths := []string{filepath.Join(os.Getenv("HOME"), "pgsql-%s", "pg_config")}
+	ext.PostgresElSearchPath, ext.PostgresDEBSearchPath, ext.PostgresMACSearchPath = paths, paths, paths
 	os.Args = append([]string{"pig"}, os.Args[3:]...)
 	Execute()
 	os.Exit(0)
@@ -27,11 +33,17 @@ func TestProjectCommandProcess(t *testing.T) {
 
 func projectCLI(t *testing.T, dir string, exit int, args ...string) string {
 	t.Helper()
+	out, _ := projectCLIStreams(t, dir, exit, "yes\n", args...)
+	return out
+}
+
+func projectCLIStreams(t *testing.T, dir string, exit int, input string, args ...string) (string, string) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestProjectCommandProcess$", "--"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = cleanSubprocessEnv(t, "PIG_TEST_PROJECT_CLI=1", "PATH="+dir, "HOME="+dir, "PWD="+dir,
 		"PIGSTY_CONFIG=", "PIGSTY_HOME=", "PIGSTY_INVENTORY=", "PIG_NON_INTERACTIVE=1", "PIG_NO_SUDO=1")
-	cmd.Stdin = strings.NewReader("yes\n")
+	cmd.Stdin = strings.NewReader(input)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -44,7 +56,7 @@ func projectCLI(t *testing.T, dir string, exit int, args ...string) string {
 	if len(args) > 1 && args[1] == "json" && !json.Valid(out) {
 		t.Fatalf("expected one JSON value: %s", out)
 	}
-	return string(out)
+	return string(out), stderr.String()
 }
 
 func projectFile(t *testing.T, dir, name, body string, mode os.FileMode) {

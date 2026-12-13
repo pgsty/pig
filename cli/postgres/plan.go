@@ -8,7 +8,6 @@ package postgres
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"pig/internal/output"
 	"pig/internal/utils"
@@ -16,93 +15,99 @@ import (
 
 const patroniPgCtlPrimitiveRisk = "This pg_ctl primitive does not coordinate Patroni, DCS, failover, or client routing; use pig pt or pig pitr when Patroni manages this PGDATA"
 
-// ============================================================================
-// BuildRestartPlan
-// ============================================================================
-
-// BuildRestartPlan constructs a structured execution plan for pg restart.
-// It shows what will happen without actually executing the restart.
+// BuildRestartPlan previews a restart, including the options used to start again.
 func BuildRestartPlan(cfg *Config, opts *RestartOptions) *output.Plan {
-	dataDir := GetPgData(cfg)
-	dbsu := GetDbSU(cfg)
-
-	// Check current state
-	running, pid, _, probeErr := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-
-	// Get shutdown mode
-	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
-		mode = strings.ToLower(opts.Mode)
+	if opts == nil {
+		opts = &RestartOptions{}
 	}
+	return shutdownPlan{action: "restart", mode: opts.Mode, timeout: opts.Timeout, noWait: opts.NoWait, options: opts.Options}.build(cfg)
+}
 
-	plan := buildRestartPlanFromState(dataDir, running, pid, mode)
-	plan.Command = buildRestartCommandFor(cfg, opts, true)
+// BuildStopPlan previews a stop. Stopping a stopped instance is idempotent.
+func BuildStopPlan(cfg *Config, opts *StopOptions) *output.Plan {
+	if opts == nil {
+		opts = &StopOptions{}
+	}
+	return shutdownPlan{action: "stop", mode: opts.Mode, timeout: opts.Timeout, noWait: opts.NoWait}.build(cfg)
+}
+
+// Generate the preview and the suggested execution from the same arguments.
+type shutdownPlan struct {
+	action, mode, options string
+	timeout               int
+	noWait                bool
+}
+
+func (p shutdownPlan) command(cfg *Config) string {
+	args := appendPgTargetCommandFlags([]string{"pig", "pg", p.action}, cfg)
+	args = append(args, "-m", p.mode)
+	if p.timeout > 0 {
+		args = append(args, "-t", strconv.Itoa(p.timeout))
+	}
+	if p.noWait {
+		args = append(args, "--no-wait")
+	}
+	if p.options != "" {
+		args = append(args, "-O", p.options)
+	}
+	return utils.ShellQuoteArgs(args)
+}
+
+func (p shutdownPlan) build(cfg *Config) *output.Plan {
+	mode, err := NormalizeStopMode(p.mode)
+	if err != nil {
+		return &output.Plan{Expected: err.Error(), Preconditions: []output.Check{{Name: "mode", Status: "failed", Detail: err.Error()}}}
+	}
+	p.mode = mode
+	dataDir := GetPgData(cfg)
+	running, pid, _, probeErr := checkPostgresRunningAsDBSUWithError(GetDbSU(cfg), dataDir)
+	plan := p.fromState(cfg, dataDir, running, pid)
+	command := plan.Command
+	plan.Command += " --plan"
 	plan.Boundary = pgLocalBoundary
 	plan.Confirmation = "recommended"
-	plan.Preconditions = append(plan.Preconditions,
-		output.Check{Name: "data_dir", Status: "planned", Detail: dataDir},
+	plan.Preconditions = []output.Check{
+		{Name: "data_dir", Status: "planned", Detail: dataDir},
 		postgresRunningCheck(running, pid, probeErr),
-		output.Check{Name: "boundary", Status: "local-only", Detail: "does not manage Patroni, DCS, VIP, or client routing"},
-	)
-	restartNext := output.NextAction{Command: buildRestartCommandFor(cfg, opts, false), Reason: "execute restart after reviewing the plan", Required: running}
-	if !running {
-		restartNext.Reason = "not running; restart execution will be refused until PostgreSQL is started"
+		{Name: "boundary", Status: "local-only", Detail: "does not manage Patroni, DCS, VIP, or client routing"},
+	}
+	next := output.NextAction{Command: command, Reason: "execute " + p.action + " after reviewing the plan", Required: running}
+	patroni := output.NextAction{Command: "pig pt pause --help", Reason: "review native Patroni pause syntax when Patroni owns this instance"}
+	var req ctlRequirements
+	if p.action == "restart" {
+		req = restartRequirements(&RestartOptions{Options: p.options})
+		patroni = output.NextAction{Command: "pig pt restart --help", Reason: "review native Patroni-managed restart syntax when Patroni owns this instance"}
+		if !running {
+			next.Reason = "not running; restart execution will be refused until PostgreSQL is started"
+		}
 	}
 	if probeErr != nil {
-		plan.Expected = "PostgreSQL running state is unknown; restart will be refused until it can be determined"
-		restartNext.Reason = plan.Expected
+		plan.Expected = "PostgreSQL running state is unknown; " + p.action + " will be refused until it can be determined"
+		next.Reason = plan.Expected
+	} else if running {
+		checkLifecycleTools(plan, cfg, &next, req)
 	}
-	if running && probeErr == nil {
-		checkLifecycleTools(plan, cfg, &restartNext, restartRequirements(opts))
-	}
-	plan.NextActions = append(plan.NextActions,
-		restartNext,
-		output.NextAction{Command: "pig pt restart --help", Reason: "review native Patroni-managed restart syntax when Patroni owns this instance", Required: false},
-	)
+	plan.NextActions = []output.NextAction{next, patroni}
 	return plan
 }
 
-// buildRestartPlanFromState constructs a restart plan from given state.
-// This is separated for easier testing.
-func buildRestartPlanFromState(dataDir string, running bool, pid int, mode string) *output.Plan {
-	actions := buildRestartActions(running, mode)
-	affects := buildRestartAffects(dataDir, running, pid)
-	expected := buildRestartExpected(dataDir, running)
-	risks := buildRestartRisks(running)
-
-	return &output.Plan{
-		Command:  buildRestartCommand(mode),
-		Actions:  actions,
-		Affects:  affects,
-		Expected: expected,
-		Risks:    risks,
+func (p shutdownPlan) fromState(cfg *Config, dataDir string, running bool, pid int) *output.Plan {
+	plan := &output.Plan{
+		Command: p.command(cfg),
+		Affects: buildLifecycleAffects(p.action, dataDir, running, pid),
+		Actions: buildStopActions(running, p.mode),
 	}
-}
-
-func buildRestartActions(running bool, mode string) []output.Action {
-	actions := []output.Action{}
-	step := 1
-
-	if !running {
-		return actions
+	if p.action == "restart" {
+		if running {
+			plan.Actions = append(plan.Actions, output.Action{Step: 2, Description: "Start PostgreSQL server"})
+		}
+		plan.Expected = buildRestartExpected(dataDir, running)
+		plan.Risks = buildRestartRisks(running)
+	} else {
+		plan.Expected = buildStopExpected(dataDir, running)
+		plan.Risks = buildStopRisks(running, p.mode)
 	}
-
-	actions = append(actions, output.Action{
-		Step:        step,
-		Description: fmt.Sprintf("Stop PostgreSQL server (mode: %s)", mode),
-	})
-	step++
-
-	actions = append(actions, output.Action{
-		Step:        step,
-		Description: "Start PostgreSQL server",
-	})
-
-	return actions
-}
-
-func buildRestartAffects(dataDir string, running bool, pid int) []output.Resource {
-	return buildLifecycleAffects("restart", dataDir, running, pid)
+	return plan
 }
 
 func buildLifecycleAffects(impact, dataDir string, running bool, pid int) []output.Resource {
@@ -152,75 +157,6 @@ func buildRestartRisks(running bool) []string {
 	}
 }
 
-func buildRestartCommand(mode string) string {
-	return buildRestartCommandFor(nil, &RestartOptions{Mode: mode}, false)
-}
-
-func buildRestartCommandFor(cfg *Config, opts *RestartOptions, includePlan bool) string {
-	args := appendPgTargetCommandFlags([]string{"pig", "pg", "restart"}, cfg)
-	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
-		mode = strings.ToLower(opts.Mode)
-	}
-	args = append(args, "-m", mode)
-	if opts != nil && opts.Timeout > 0 {
-		args = append(args, "-t", strconv.Itoa(opts.Timeout))
-	}
-	if opts != nil && opts.NoWait {
-		args = append(args, "--no-wait")
-	}
-	if opts != nil && opts.Options != "" {
-		args = append(args, "-O", opts.Options)
-	}
-	if includePlan {
-		args = append(args, "--plan")
-	}
-	return utils.ShellQuoteArgs(args)
-}
-
-// ============================================================================
-// BuildStopPlan
-// ============================================================================
-
-// BuildStopPlan constructs a structured execution plan for pg stop.
-// It shows what will happen without actually executing the stop.
-func BuildStopPlan(cfg *Config, opts *StopOptions) *output.Plan {
-	dataDir := GetPgData(cfg)
-	dbsu := GetDbSU(cfg)
-
-	// Check current state
-	running, pid, _, probeErr := checkPostgresRunningAsDBSUWithError(dbsu, dataDir)
-
-	// Get shutdown mode
-	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
-		mode = strings.ToLower(opts.Mode)
-	}
-
-	plan := buildStopPlanFromState(dataDir, running, pid, mode)
-	plan.Command = buildStopCommandFor(cfg, opts, true)
-	plan.Boundary = pgLocalBoundary
-	plan.Confirmation = "recommended"
-	plan.Preconditions = append(plan.Preconditions,
-		output.Check{Name: "data_dir", Status: "planned", Detail: dataDir},
-		postgresRunningCheck(running, pid, probeErr),
-		output.Check{Name: "boundary", Status: "local-only", Detail: "does not manage Patroni, DCS, VIP, or client routing"},
-	)
-	stopNext := output.NextAction{Command: buildStopCommandFor(cfg, opts, false), Reason: "execute stop after reviewing the plan", Required: running}
-	if probeErr != nil {
-		plan.Expected = "PostgreSQL running state is unknown; stop will be refused until it can be determined"
-		stopNext.Reason = plan.Expected
-	}
-	if running && probeErr == nil {
-		checkLifecycleTools(plan, cfg, &stopNext, ctlRequirements{})
-	}
-	plan.NextActions = append(plan.NextActions,
-		stopNext,
-		output.NextAction{Command: "pig pt pause --help", Reason: "review native Patroni pause syntax when Patroni owns this instance", Required: false},
-	)
-	return plan
-}
-
 func checkLifecycleTools(plan *output.Plan, cfg *Config, next *output.NextAction, req ctlRequirements) {
 	check := output.Check{Name: "pg_ctl", Status: "ok"}
 	pg, err := getPgCtlInstall(cfg, req)
@@ -245,23 +181,6 @@ func postgresRunningCheck(running bool, pid int, err error) output.Check {
 	return check
 }
 
-// buildStopPlanFromState constructs a stop plan from given state.
-// This is separated for easier testing.
-func buildStopPlanFromState(dataDir string, running bool, pid int, mode string) *output.Plan {
-	actions := buildStopActions(running, mode)
-	affects := buildStopAffects(dataDir, running, pid)
-	expected := buildStopExpected(dataDir, running)
-	risks := buildStopRisks(running, mode)
-
-	return &output.Plan{
-		Command:  buildStopCommand(mode),
-		Actions:  actions,
-		Affects:  affects,
-		Expected: expected,
-		Risks:    risks,
-	}
-}
-
 func buildStopActions(running bool, mode string) []output.Action {
 	if !running {
 		// Instance already stopped, no actions needed
@@ -274,10 +193,6 @@ func buildStopActions(running bool, mode string) []output.Action {
 			Description: fmt.Sprintf("Stop PostgreSQL server (mode: %s)", mode),
 		},
 	}
-}
-
-func buildStopAffects(dataDir string, running bool, pid int) []output.Resource {
-	return buildLifecycleAffects("stop", dataDir, running, pid)
 }
 
 func buildStopExpected(dataDir string, running bool) string {
@@ -306,29 +221,6 @@ func buildStopRisks(running bool, mode string) []string {
 	}
 
 	return risks
-}
-
-func buildStopCommand(mode string) string {
-	return buildStopCommandFor(nil, &StopOptions{Mode: mode}, false)
-}
-
-func buildStopCommandFor(cfg *Config, opts *StopOptions, includePlan bool) string {
-	args := appendPgTargetCommandFlags([]string{"pig", "pg", "stop"}, cfg)
-	mode := DefaultStopMode
-	if opts != nil && opts.Mode != "" {
-		mode = strings.ToLower(opts.Mode)
-	}
-	args = append(args, "-m", mode)
-	if opts != nil && opts.Timeout > 0 {
-		args = append(args, "-t", strconv.Itoa(opts.Timeout))
-	}
-	if opts != nil && opts.NoWait {
-		args = append(args, "--no-wait")
-	}
-	if includePlan {
-		args = append(args, "--plan")
-	}
-	return utils.ShellQuoteArgs(args)
 }
 
 func appendPgTargetCommandFlags(args []string, cfg *Config) []string {
