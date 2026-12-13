@@ -49,16 +49,12 @@ var rootCmd = &cobra.Command{
 }
 
 func commandModulePreRun(cmd *cobra.Command, args []string) error {
-	if err := initAllForCommand(cmd); err != nil {
-		return err
-	}
-	applyStructuredOutputSilence(cmd)
-	return nil
+	return initAllForCommand(cmd)
 }
 
 var errConfigInit = errors.New("failed to initialize PIG configuration")
 
-func initAllForCommand(cmd *cobra.Command) error {
+func initCommandOutput(cmd *cobra.Command, _ []string) error {
 	if debug {
 		logLevel = "debug"
 	}
@@ -66,6 +62,14 @@ func initAllForCommand(cmd *cobra.Command) error {
 		return err
 	}
 	if err := initOutputFormat(); err != nil {
+		return err
+	}
+	applyStructuredOutputSilence(cmd)
+	return nil
+}
+
+func initAllForCommand(cmd *cobra.Command) error {
+	if err := initCommandOutput(cmd, nil); err != nil {
 		return err
 	}
 	if commandSkipsConfig(cmd) {

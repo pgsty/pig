@@ -5,6 +5,8 @@ import (
 	"os"
 	"reflect"
 	"strings"
+
+	"pig/internal/utils"
 )
 
 // Texter is an interface for data objects that can render themselves as text.
@@ -13,14 +15,6 @@ import (
 type Texter interface {
 	Text() string
 }
-
-// ANSI color codes for terminal output
-const (
-	colorReset  = "\033[0m"
-	colorGreen  = "\033[32m"
-	colorYellow = "\033[33m"
-	colorRed    = "\033[31m"
-)
 
 // Text symbols for output
 const (
@@ -54,7 +48,7 @@ func (r *Result) ColorText() string {
 
 	// Determine color based on status and category
 	color := r.getColor()
-	return r.formatText(color, colorReset)
+	return r.formatText(color, utils.ColorReset)
 }
 
 // getColor returns the appropriate ANSI color code for this Result.
@@ -62,12 +56,12 @@ func (r *Result) getColor() string {
 	// Check for warning category (state=6, config=7)
 	category := (r.Code % 10000) / 100
 	if category == 6 || category == 7 {
-		return colorYellow
+		return utils.ColorYellow
 	}
 	if r.Success {
-		return colorGreen
+		return utils.ColorGreen
 	}
-	return colorRed
+	return utils.ColorRed
 }
 
 // formatText formats the Result as text with optional color codes.
@@ -153,31 +147,7 @@ func renderDataText(data interface{}) string {
 
 // IsColorEnabled checks if terminal color output should be enabled.
 // Returns false if NO_COLOR is set, TERM=dumb, or stdout is not a TTY.
-func IsColorEnabled() bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
-	if os.Getenv("TERM") == "dumb" {
-		return false
-	}
-	// Check if stdout is a TTY
-	if !isTerminal(os.Stdout) {
-		return false
-	}
-	return true
-}
-
-// isTerminal checks if the given file is a terminal.
-func isTerminal(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
-}
+func IsColorEnabled() bool { return utils.ColorEnabled(os.Stdout) }
 
 // RenderTable formats headers and rows into a simple text table.
 // Returns an empty string if headers are empty.

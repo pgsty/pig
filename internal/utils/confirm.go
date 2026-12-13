@@ -7,10 +7,14 @@ package utils
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 )
+
+// ErrConfirmationDeclined means the prompt already displayed the cancellation.
+var ErrConfirmationDeclined = errors.New("cancelled by user")
 
 // Confirm is the ONLY interactive confirmation primitive for destructive (T2)
 // operations (B38). It prints the warning to stderr and reads one line from
@@ -19,7 +23,7 @@ import (
 // --yes. Piped input like `echo y | pig ...` is a valid wrapper pattern.
 func Confirm(warning, action string) error {
 	yellow, bold, reset := ColorYellow, ColorBold, ColorReset
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+	if !ColorEnabled(os.Stderr) {
 		yellow, bold, reset = "", "", ""
 	}
 	fmt.Fprintf(os.Stderr, "\n%sWARNING: %s%s\n", yellow, warning, reset)
@@ -28,11 +32,12 @@ func Confirm(warning, action string) error {
 	reader := bufio.NewReader(os.Stdin)
 	input, err := reader.ReadString('\n')
 	if err != nil && len(input) == 0 {
+		fmt.Fprintln(os.Stderr)
 		return fmt.Errorf("%s cancelled: %w", action, err)
 	}
 	if !ConfirmationAccepted(input) {
 		fmt.Fprintf(os.Stderr, "\n%s cancelled.\n", action)
-		return fmt.Errorf("%s cancelled by user", action)
+		return fmt.Errorf("%s %w", action, ErrConfirmationDeclined)
 	}
 	fmt.Fprintln(os.Stderr)
 	return nil

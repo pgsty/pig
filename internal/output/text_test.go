@@ -3,6 +3,8 @@ package output
 import (
 	"strings"
 	"testing"
+
+	"pig/internal/utils"
 )
 
 type nilSafeMockTexter struct {
@@ -135,31 +137,31 @@ func TestResult_ColorText(t *testing.T) {
 		{
 			name:         "success uses green",
 			result:       OK("done", nil),
-			expectColor:  colorGreen,
+			expectColor:  utils.ColorGreen,
 			expectSymbol: "✓",
 		},
 		{
 			name:         "error uses red",
 			result:       Fail(100801, "operation failed"),
-			expectColor:  colorRed,
+			expectColor:  utils.ColorRed,
 			expectSymbol: "✗",
 		},
 		{
 			name:         "warning state category uses yellow",
 			result:       Fail(100601, "state issue"),
-			expectColor:  colorYellow,
+			expectColor:  utils.ColorYellow,
 			expectSymbol: "✗",
 		},
 		{
 			name:         "success with warning category uses yellow",
 			result:       &Result{Success: true, Code: 100601, Message: "state warning"},
-			expectColor:  colorYellow,
+			expectColor:  utils.ColorYellow,
 			expectSymbol: "✓",
 		},
 		{
 			name:         "warning config category uses yellow",
 			result:       Fail(100701, "config issue"),
-			expectColor:  colorYellow,
+			expectColor:  utils.ColorYellow,
 			expectSymbol: "✗",
 		},
 	}
@@ -404,10 +406,13 @@ func TestRuneWidth(t *testing.T) {
 	}
 }
 
-func TestIsTerminal(t *testing.T) {
-	// Test with nil
-	if isTerminal(nil) {
-		t.Error("isTerminal(nil) should return false")
+func TestDiagnosticColorFollowsDestination(t *testing.T) {
+	t.Setenv("TERM", "xterm")
+	t.Setenv("NO_COLOR", "")
+	var buf strings.Builder
+	utils.PrintHintTo(&buf, []string{"pg_ctl", "status"})
+	if utils.ColorEnabled(nil) || buf.String() != "$ pg_ctl status\n" {
+		t.Fatalf("ANSI on non-terminal: %q", buf.String())
 	}
 }
 

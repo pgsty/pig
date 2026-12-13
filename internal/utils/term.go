@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 // ANSI color codes for terminal output
@@ -19,6 +21,20 @@ const (
 	ColorCyan     = "\033[36m"
 	ColorBold     = "\033[1m"
 )
+
+// ColorEnabled checks the actual destination. Redirecting stdout does not
+// determine whether a diagnostic on stderr goes to a terminal.
+func ColorEnabled(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && f != nil && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && term.IsTerminal(int(f.Fd()))
+}
+
+func Colorize(w io.Writer, color, text string) string {
+	if color == "" || !ColorEnabled(w) {
+		return text
+	}
+	return color + text + ColorReset
+}
 
 // PrintHint prints a command hint to stderr in blue.
 func PrintHint(cmdArgs []string) {
@@ -35,20 +51,21 @@ func DiagnosticWriter(w io.Writer) io.Writer {
 
 // PrintHintTo writes a command hint to the caller's diagnostic stream.
 func PrintHintTo(w io.Writer, cmdArgs []string) {
-	fmt.Fprintf(DiagnosticWriter(w), "%s$ %s%s\n", ColorBlue, strings.Join(cmdArgs, " "), ColorReset)
+	w = DiagnosticWriter(w)
+	fmt.Fprintln(w, Colorize(w, ColorBlue, "$ "+strings.Join(cmdArgs, " ")))
 }
 
 // PrintWarn prints a warning message to stderr in yellow.
 func PrintWarn(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, "%sWARNING: %s%s\n", ColorYellow, fmt.Sprintf(format, args...), ColorReset)
+	fmt.Fprintln(os.Stderr, Colorize(os.Stderr, ColorYellow, "WARNING: "+fmt.Sprintf(format, args...)))
 }
 
 // PrintInfo prints an info message to stderr in cyan.
 func PrintInfo(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, "%s%s%s\n", ColorCyan, fmt.Sprintf(format, args...), ColorReset)
+	fmt.Fprintln(os.Stderr, Colorize(os.Stderr, ColorCyan, fmt.Sprintf(format, args...)))
 }
 
 // PrintSection prints a section header to stderr.
 func PrintSection(title string) {
-	fmt.Fprintf(os.Stderr, "\n%s=== %s ===%s\n", ColorCyan, title, ColorReset)
+	fmt.Fprintln(os.Stderr, "\n"+Colorize(os.Stderr, ColorCyan, "=== "+title+" ==="))
 }

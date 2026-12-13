@@ -151,7 +151,9 @@ func handleAuxResult(result *output.Result) error {
 		return err
 	}
 	if !result.Success {
-		return &utils.ExitCodeError{Code: result.ExitCode(), Err: fmt.Errorf("%s", result.Message)}
+		// The root already suppresses Cobra and logger diagnostics for
+		// structured results. Text results also need to suppress duplicates.
+		return &utils.ExitCodeError{Code: result.ExitCode(), Err: errors.New(result.Message), Silent: !config.IsStructuredOutput()}
 	}
 	return nil
 }
@@ -238,7 +240,7 @@ func preRunParamError(module int, cmd *cobra.Command, message, detail string) er
 		return err
 	}
 	applyStructuredOutputSilence(cmd)
-	return structuredParamError(module, cmd.CommandPath(), message, detail, nil, nil)
+	return runtimeCommandError(cmd, structuredParamError(module, cmd.CommandPath(), message, detail, nil, nil))
 }
 
 type pathOption struct {
@@ -354,8 +356,12 @@ func runtimeCommandError(cmd *cobra.Command, err error) error {
 	if err == nil {
 		return nil
 	}
-	if !config.IsStructuredOutput() && !utils.IsSilentExit(err) {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	if !config.IsStructuredOutput() && !utils.IsSilentExit(err) && !errors.Is(err, utils.ErrConfirmationDeclined) {
+		cause := err
+		if exit, ok := err.(*utils.ExitCodeError); ok && exit.Err != nil {
+			cause = exit.Err
+		}
+		fmt.Fprintf(os.Stderr, "Error: %v\n", cause)
 	}
 	return silentRuntimeError(cmd, err)
 }
