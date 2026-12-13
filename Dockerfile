@@ -1,6 +1,6 @@
 FROM debian:13
 
-ARG PIG_VERSION=1.13.0
+ARG PIG_VERSION=1.14.0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && curl -fsSL https://repo.pigsty.io/pig -o /tmp/install-pig \

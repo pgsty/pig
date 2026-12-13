@@ -2,7 +2,7 @@
 
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
-[![Version: v1.13.0](https://img.shields.io/badge/version-v1.13.0-slategray?style=flat)](#pig-1130)
+[![Version: v1.14.0](https://img.shields.io/badge/version-v1.14.0-slategray?style=flat)](#pig-1140)
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Extensions: 636](https://img.shields.io/badge/extensions-636-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
@@ -15,9 +15,9 @@ Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
 
-## PIG 1.13.0
+## PIG 1.14.0
 
-PIG installs the Mimus 19 kernel and its 17 native extensions. Inventory validation accepts named schema declarations and inherited `pg_seq` and `pg_role`. Local SSH bootstrap creates P-384 keys as the invoking user when a new key is needed. [Full v1.13.0 release notes](https://pig.pgsty.com/release/pig-1.13.0/)
+Use [Pigsty module commands](https://pig.pgsty.com/ops/) to inspect and change PostgreSQL clusters, nodes, infrastructure, etcd and Redis from one inventory. Each of the 49 changes supports a static `--plan`. During execution, the task board shows progress and PIG checks the result on the affected hosts. Start a new [Pigsty project](https://pig.pgsty.com/sty/) with `pig sty setup` and check its readiness with `pig sty check`.
 
 If you use a cached extension catalog, back up any local edits before running `pig ext reload` under the account that uses it. Hosts upgrading from v1.11.0 should follow the [repository and catalog migration instructions](https://pig.pgsty.com/release/pig-1.12.0/#upgrade).
 
@@ -167,6 +167,9 @@ pig inv df candidate.yml                     # compare with a candidate file
 pig do pgsql-ext <cls> [ext...]              # run a bounded Pigsty extension task
 pig pe get                                    # query pg_exporter metrics
 pig sty template --pg 18                     # find templates for PostgreSQL 18
+pig sty check -H . -i lab.yml                # check the selected project
+pig pgsql list pg-test -H . -i lab.yml       # resolve the declared cluster
+pig redis del-ins redis-ms-1-6380 -H . -i lab.yml --plan
 ```
 
 See the [command reference](https://pig.pgsty.com/cmd/) for the complete command surface and the individual guides for [PostgreSQL](https://pig.pgsty.com/pg/), [Patroni](https://pig.pgsty.com/pt/), [pgBackRest](https://pig.pgsty.com/pb/), [PITR](https://pig.pgsty.com/pitr/), and [Inventory](https://pig.pgsty.com/inventory/).
@@ -355,7 +358,7 @@ For the slim and infra templates, use the `--playbook` suggested by setup for bo
 
 **Usage in Docker**
 
-Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.13.0 DEB from the package repository. To use another published version, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
+Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.14.0 DEB from the package repository. Until that package is published, or to select a different release, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
 
 ```bash
 docker build -t pig-debian:13 - < Dockerfile
