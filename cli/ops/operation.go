@@ -16,6 +16,7 @@ import (
 )
 
 type step struct {
+	view                    taskView
 	play, tags, skip, check string
 	businessRows            []string
 	direct                  targets
@@ -344,7 +345,7 @@ func (o *operation) plan() *output.Plan {
 		p.Affects = append(p.Affects, output.Resource{Type: "target", Name: t.Host, Impact: o.Action, Detail: t.Instance})
 	}
 	if !o.Offline {
-		p.Preconditions = append(p.Preconditions, output.Check{Name: "effective inventory, exact host limits, live identity, protection and availability", Status: "pending"})
+		p.Preconditions = append(p.Preconditions, output.Check{Name: "effective inventory, playbook compatibility, exact host limits, live identity, protection and availability", Status: "pending"})
 	}
 	for _, s := range o.steps {
 		description := strings.Join(s.args(o.Forks), " ")

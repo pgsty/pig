@@ -50,7 +50,11 @@ func (live) prepare(parent context.Context, o *operation, s *step) *failure {
 	if f = o.x.compare(data); f != nil {
 		return f
 	}
-	args := append([]string{"-i", b.file, "--list-hosts", "--list-tasks"}, s.args(o.Forks)...)
+	play, f := b.playArgs(s, o.Forks)
+	if f != nil {
+		return f
+	}
+	args := append([]string{"-i", b.file, "--list-hosts", "--list-tasks"}, play...)
 	data, f = b.command(ctx, "ansible-playbook", args...)
 	if f != nil {
 		return f
@@ -59,52 +63,116 @@ func (live) prepare(parent context.Context, o *operation, s *step) *failure {
 }
 
 func (o *operation) checkTasks(s *step) *failure {
-	if o.Module == "infra" && (o.Action == "add" || o.Action == "del" || o.Action == "set-dashboard") {
-		paths := []string{"roles/infra/tasks/grafana.yml", "roles/infra/tasks/register.yml"}
-		if o.Action == "del" {
-			paths = []string{"infra-rm.yml"}
+	s.view = taskView{}
+	if f := o.projectTasks(s); f != nil {
+		return f
+	}
+	// Freeze the play used to resolve dynamic includes along with the role
+	// replacements. The private inventory and callback remain outside the view.
+	if len(s.view) > 0 && s.view[s.play] == nil {
+		play, err := os.ReadFile(filepath.Join(o.Home, s.play))
+		if err != nil {
+			return dependency("cannot read Pigsty playbook " + s.play)
 		}
-		for _, path := range paths {
-			raw, err := os.ReadFile(filepath.Join(o.Home, path))
-			if err != nil || bytes.Contains(raw, []byte("curl -sS -X")) || bytes.Contains(raw, []byte("export GRAFANA_PASSWORD=")) {
-				return dependency("upgrade the Pigsty infrastructure Grafana tasks before running")
+		s.view[s.play] = play
+	}
+	return nil
+}
+
+func (o *operation) projectTasks(s *step) *failure {
+	switch o.Module {
+	case "infra":
+		switch o.Action {
+		case "del":
+			return o.checkGrafana(s, "infra-rm.yml", "roles/infra/tasks/deregister_grafana.yml")
+		case "add", "set-dashboard":
+			raw, err := os.ReadFile(filepath.Join(o.Home, grafanaTasksFile))
+			if err != nil || bytes.Contains(raw, []byte("export GRAFANA_PASSWORD=")) {
+				return dependency("use the Pigsty dashboard task with protected environment variables")
 			}
-			if path == "infra-rm.yml" && !o.grafanaRemoval(raw, "roles/infra/tasks/deregister_grafana.yml") {
-				return dependency("use the Pigsty Grafana datasource removal tasks")
+			if o.Action == "add" {
+				if f := o.checkGrafanaDirectory(s); f != nil {
+					return f
+				}
+				return o.checkGrafana(s, infraRegister, "")
 			}
+		}
+	case "etcd":
+		if o.Action == "add-cls" {
+			tasks := readTasks(o.Home, etcdTasks)
+			if !hasStdinEtcd(tasks) {
+				return s.view.adapt(etcdTasks, tasks, adaptEtcd)
+			}
+		}
+	case "pgsql":
+		return o.checkPostgresTasks(s)
+	case "redis":
+		if o.Action == "del-ins" && s.play == "redis-rm.yml" {
+			return o.checkRedisRemoval(s)
 		}
 	}
-	if o.Module == "etcd" && o.Action == "add-cls" {
-		raw, _ := os.ReadFile(filepath.Join(o.Home, "roles/etcd/tasks/main.yml"))
-		if bytes.Contains(raw, []byte("--new-user-password")) {
-			return dependency("upgrade the Pigsty etcd auth task to use stdin")
-		}
+	return nil
+}
+
+func (o *operation) checkGrafana(s *step, path, shared string) *failure {
+	tasks := readTasks(o.Home, path)
+	list := tasks
+	if path == "infra-rm.yml" {
+		list, _ = named(tasks, "INFRA REMOVE")["tasks"].([]any)
 	}
-	if o.Module != "pgsql" {
+	if shared != "" && hasImport(list, shared) {
+		// Never resolve or follow an arbitrary import from a project.
+		list = readTasks(o.Home, "roles/infra/tasks/deregister_grafana.yml")
+		if !grafanaURI(list, true) {
+			return dependency("cannot verify shared Grafana datasource removal task")
+		}
 		return nil
 	}
-	return o.checkPostgresTasks(s)
+	if grafanaURI(list, shared != "") {
+		return nil
+	}
+	return s.view.adapt(path, tasks, grafanaTasks(path))
 }
 
-// Pigsty ships the DELETE task either inline or as a shared static import.
-// Only inspect the known project file, never a path supplied by a playbook.
-func (o *operation) grafanaRemoval(raw []byte, expected string) bool {
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		if string(bytes.TrimSpace(line)) == "- import_tasks: "+expected {
-			raw, _ = os.ReadFile(filepath.Join(o.Home, "roles/infra/tasks/deregister_grafana.yml"))
-			break
+func hasImport(tasks []any, path string) bool {
+	for _, item := range tasks {
+		t, _ := item.(task)
+		if t["import_tasks"] == path {
+			return true
 		}
 	}
-	return bytes.Contains(raw, []byte("url_password:")) && bytes.Contains(raw, []byte("method: DELETE"))
+	return false
 }
 
-func (o *operation) supportsPoolRemoval(play string) bool {
-	raw, _ := os.ReadFile(filepath.Join(o.Home, play))
-	if bytes.Contains(raw, []byte("remove absent business user")) {
+func grafanaURI(tasks []any, remove bool) bool {
+	found := false
+	for _, item := range tasks {
+		t, _ := item.(task)
+		shell, _ := t["shell"].(string)
+		if strings.Contains(shell, "curl ") {
+			return false
+		}
+		uri, _ := t["uri"].(task)
+		if uri["url_password"] != nil && t["no_log"] == true && (!remove || uri["method"] == "DELETE") {
+			found = true
+		}
+	}
+	return found
+}
+
+func (o *operation) supportsPoolRemoval(tasks []any) bool {
+	pool := named(tasks, "refresh pgbouncer users")
+	block, _ := pool["block"].([]any)
+	remove := named(block, "remove absent business user from pgbouncer")
+	line, _ := remove["lineinfile"].(task)
+	if line["path"] == "/etc/pgbouncer/userlist.txt" && line["state"] == "absent" &&
+		named(block, "add business users to pgbouncer")["when"] == "user_def.state|default('create') != 'absent'" {
 		return true
 	}
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		if bytes.HasPrefix(bytes.TrimSpace(line), []byte("script: postgres/pgb-user ")) && bytes.Contains(line, []byte("--remove")) {
+	for _, item := range block {
+		t, _ := item.(task)
+		script, _ := t["script"].(string)
+		if strings.HasPrefix(script, "postgres/pgb-user ") && strings.Contains(script, "--remove") {
 			helper, _ := os.ReadFile(filepath.Join(o.Home, "files/postgres/pgb-user"))
 			return bytes.Contains(helper, []byte("--remove"))
 		}
@@ -112,17 +180,35 @@ func (o *operation) supportsPoolRemoval(play string) bool {
 	return false
 }
 
+func (o *operation) checkUserTasks(s *step) *failure {
+	tasks := readTasks(o.Home, userTasks)
+	if !hasStdinUser(tasks) {
+		if f := s.view.adapt(userTasks, tasks, adaptUser); f != nil {
+			return f
+		}
+	}
+	if st, err := os.Stat(filepath.Join(o.Home, "roles/pgsql/templates/pg-user.sql")); err != nil || !st.Mode().IsRegular() {
+		return dependency("missing Pigsty pg-user.sql template")
+	}
+	if s.play != "pgsql-user.yml" {
+		return nil
+	}
+	plays := readTasks(o.Home, s.play)
+	actions := userPlayTasks(plays)
+	remove := o.Action == "del-user" && o.declaration.pool() && slices.ContainsFunc(o.selected, func(t *target) bool { return t.machine.enabled("pgbouncer_enabled", true) }) && !o.supportsPoolRemoval(actions)
+	if !remove && protectUserDefinition(actions)["no_log"] == true {
+		return nil
+	}
+	return s.view.adapt(s.play, plays, func(input *[]any) bool { return adaptUserPlay(input, remove) })
+}
+
 func (o *operation) checkPostgresTasks(s *step) *failure {
 	d := o.declaration
 	init := s.play == "pgsql.yml" && s.tags == ""
-	if init || d != nil && d.key == "pg_users" && (o.Password.Source != "" || d.fields["password"] != nil) {
-		raw, _ := os.ReadFile(filepath.Join(o.Home, "roles/pgsql/tasks/user.yml"))
-		if !bytes.Contains(raw, []byte("stdin:")) {
-			return dependency("use the Pigsty user task with credential-safe SQL stdin")
+	if init || d != nil && d.key == "pg_users" {
+		if f := o.checkUserTasks(s); f != nil {
+			return f
 		}
-	}
-	if o.Action == "del-user" && d.fields["pgbouncer"] == true && !o.supportsPoolRemoval(s.play) {
-		return dependency("upgrade the Pigsty user playbook for pool removal")
 	}
 	if d != nil && d.key == "pg_databases" {
 		raw, _ := os.ReadFile(filepath.Join(o.Home, s.play))
@@ -130,11 +216,12 @@ func (o *operation) checkPostgresTasks(s *step) *failure {
 			return dependency("upgrade Pigsty to honor disabled PgBouncer")
 		}
 	}
-	if len(o.x.groups["infra"]) > 0 && (s.play == "pgsql-db.yml" || init || s.play == "pgsql-rm.yml") {
-		register, _ := os.ReadFile(filepath.Join(o.Home, "roles/pg_monitor/tasks/register_grafana.yml"))
-		remove, _ := os.ReadFile(filepath.Join(o.Home, "roles/pg_remove/tasks/grafana.yml"))
-		if !bytes.Contains(register, []byte("url_password:")) || !o.grafanaRemoval(remove, "../../infra/tasks/deregister_grafana.yml") {
-			return dependency("upgrade Pigsty to the Grafana URI tasks")
+	if len(o.x.groups["infra"]) > 0 {
+		if init || s.play == "pgsql-db.yml" && o.Action != "del-db" {
+			return o.checkGrafana(s, pgRegister, "")
+		}
+		if s.play == "pgsql-rm.yml" || s.play == "pgsql-db.yml" && o.Action == "del-db" {
+			return o.checkGrafana(s, pgDeregister, "../../infra/tasks/deregister_grafana.yml")
 		}
 	}
 	return nil
@@ -280,7 +367,11 @@ func (live) apply(parent context.Context, o *operation, s *step) *failure {
 	}
 	defer b.close()
 	b.stream = true
-	result, f := b.play(ctx, s.args(o.Forks)...)
+	args, f := b.playArgs(s, o.Forks)
+	if f != nil {
+		return f
+	}
+	result, f := b.play(ctx, args...)
 	if f != nil {
 		return f
 	}

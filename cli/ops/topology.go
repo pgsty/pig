@@ -123,8 +123,14 @@ func (o *operation) pgScope(ts, cluster targets, topology bool, provider string)
 		return f
 	}
 	for _, t := range ts {
-		if strings.HasPrefix(o.Action, "add-") && t.machine.str("pg_mode", "pgsql") == "citus" && hasPasswords(t.machine) {
-			return badConfig("Citus password propagation requires a separate reviewed credential workflow")
+		if strings.HasPrefix(o.Action, "add-") {
+			m := t.machine
+			if !m.businessPolicyKnown() {
+				return badConfig("unresolved PostgreSQL provisioning policy")
+			}
+			if m.str("pg_mode", "pgsql") == "citus" && (m.conflicts["pg_users"] || opaque(m.fields["pg_users"]) || hasPasswords(m)) {
+				return badConfig("Citus password propagation requires a separate reviewed credential workflow")
+			}
 		}
 		if strings.HasPrefix(o.Action, "del-") && t.machine.enabled("pg_safeguard", false) {
 			return conflict("pg_safeguard protects this member")

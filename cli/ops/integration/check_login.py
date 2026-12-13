@@ -302,5 +302,14 @@ auth_file = {auth}
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='pig-login-', dir='/tmp') as temp:
-        login(temp, str(pathlib.Path(sys.argv[1]).resolve()), pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None)
+    binary = str(pathlib.Path(sys.argv[1]).resolve())
+    project = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+    if project and len(sys.argv) == 3:
+        # Let PIG prepare the exact project tasks, including any legacy
+        # adaptations. Go owns the temporary view until this test exits.
+        env = dict(os.environ, PIG_TEST_BINARY=binary, PIG_TEST_PIGSTY=str(project))
+        subprocess.run(['go', 'test', '-count=1', '-v', '-run', '^TestModuleProjectLogin$', '.'],
+                       env=env, cwd=pathlib.Path(__file__).resolve().parents[1], check=True)
+    else:
+        with tempfile.TemporaryDirectory(prefix='pig-login-', dir='/tmp') as temp:
+            login(temp, binary, project)

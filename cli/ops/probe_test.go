@@ -91,3 +91,42 @@ http.client.HTTPSConnection=Stub
 		}
 	}
 }
+
+func TestModuleCompatibilityPostconditions(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	const noAuth = `
+import os,subprocess
+os.path.exists=lambda path: path=='/fixture/member'
+def no_auth(args, **kwargs):
+    assert args == ('etcdctl','-w','json','auth','status')
+    return subprocess.CompletedProcess(args,0,'{"enabled":false}')
+subprocess.run=no_auth
+`
+	const stale = `
+import os, urllib.request
+def stale(path):
+    assert path=='/infra/datasources/pg-test-1.demo.json'
+    return True
+os.path.lexists=stale
+def offline(*args, **kwargs):
+    raise AssertionError("unexpected request")
+urllib.request.urlopen=offline
+`
+	for _, tc := range []struct{ name, script, params string }{
+		{"authentication disabled", noAuth, `{"module":"etcd","instance":"etcd-9","host":"192.0.2.9","etcd_data":"/fixture","require_auth":true}`},
+		{"stale datasource", stale, `{"module":"node","instance":"infra-1","datasources":[{"instance":"pg-test-1"}],"name":"demo","remove":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), python, "-I", "-c", tc.script+probeScript)
+			cmd.Stdin = strings.NewReader(tc.params)
+			data, err := cmd.CombinedOutput()
+			var ev evidence
+			if err != nil || json.Unmarshal(data, &ev) != nil || ev.Verified || tc.script == noAuth && ev.Ready {
+				t.Fatalf("postcondition not enforced: %v %s", err, data)
+			}
+		})
+	}
+}

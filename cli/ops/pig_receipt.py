@@ -94,6 +94,10 @@ class CallbackModule(CallbackBase):
             tags = ACTIONS.get(action, set()).intersection(task.tags or ())
             if action == 'script' and not (task.args.get('_raw_params') or '').startswith('postgres/pg-drop-role '):
                 tags = set()
+            # Only the SQL task takes stdin. A pgpass helper can share the
+            # command action and pg_user_create tag without applying any SQL.
+            if 'pg_user_create' in tags and not task.args.get('stdin'):
+                tags = set()
             if tags:
                 self.completed.setdefault(key, set()).update(tags)
 

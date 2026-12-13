@@ -110,6 +110,9 @@ def etcd():
                ETCDCTL_ENDPOINTS='https://%s:%s' % (seed, port))
     def ctl(*args):
         return json.loads(run('etcdctl', '-w', 'json', *args, env=env)[1])
+    if p.get('require_auth') and ctl('auth', 'status').get('enabled') is not True:
+        check(False)
+        return
     members = ctl('member', 'list')
     healthy = {h['endpoint'] for h in ctl('endpoint', 'health', '--cluster') if h['health']}
     # etcdctl can return no JSON at all for "status --cluster" when a
@@ -264,7 +267,7 @@ def business():
             return
         if user:
             lines = pathlib.Path('/etc/pgbouncer/userlist.txt').read_text().splitlines()
-            entries = [s for s in lines if s.startswith('"' + name + '" ')]
+            entries = [s for s in lines if s.startswith(('"' + name + '" ', '"' + name + '"\t'))]
             if bool(entries) == remove:
                 return
             if entries and entries != ['"%s" "%s"' % (name, sql("select rolpassword from pg_authid where rolname='%s'" % name))]:
@@ -283,6 +286,8 @@ def datasources():
     creds = p.get('grafana_admin_username', 'admin') + ':' + p.get('grafana_admin_password', 'pigsty')
     for target in p['datasources']:
         name = target['instance'] + '.' + p['name']
+        if p['remove'] and os.path.lexists('/infra/datasources/' + name + '.json'):
+            return
         url = 'http://127.0.0.1:%s/ui/api/datasources/name/%s' % (p.get('grafana_port', 3000), name)
         req = urllib.request.Request(url, headers={'Authorization': 'Basic ' + base64.b64encode(creds.encode()).decode()})
         try:

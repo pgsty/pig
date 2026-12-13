@@ -276,7 +276,7 @@ func (o *operation) checkEndpoints(ctx context.Context, s *step, t *target, all 
 		if (removed || o.Action == "add-ins" && !after) && slices.Contains(s.direct, n) {
 			continue
 		}
-		ev, f := o.observe(ctx, n, nil)
+		ev, f := o.observe(ctx, n, map[string]any{"require_auth": after && o.Action == "add-cls"})
 		if f != nil {
 			return f
 		}

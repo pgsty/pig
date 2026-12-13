@@ -423,7 +423,13 @@ esac
 `
 	for _, format := range []string{"json", "json-pretty", "yaml", "text"} {
 		dir := t.TempDir()
-		for name, content := range map[string]string{"inv.yml": opsLab, "pgsql.yml": "---\n", "ansible-inventory": inventoryScript, "ansible-playbook": playScript, "roles/pgsql/tasks/user.yml": "stdin: dummy"} {
+		for name, content := range map[string]string{"inv.yml": opsLab, "pgsql.yml": "---\n", "ansible-inventory": inventoryScript, "ansible-playbook": playScript, "roles/pgsql/templates/pg-user.sql": "SELECT 1;", "roles/pgsql/tasks/user.yml": `- name: create postgres user
+  block:
+    - name: apply user SQL from stdin
+      tags: pg_user_create
+      no_log: true
+      command: {stdin: "{{ lookup('template', 'pg-user.sql') }}"}
+`} {
 			path := filepath.Join(dir, name)
 			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 				t.Fatal(err)
@@ -573,5 +579,40 @@ func TestOpsProgressOptions(t *testing.T) {
 				t.Fatal("plan or argument error changed inventory")
 			}
 		}
+	}
+}
+
+func TestOpsUnknownPlaybookStopsBeforeSave(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "roles/pgsql/tasks"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, src := range map[string]string{
+		"inv.yml":                    opsLab,
+		"pgsql-user.yml":             "- hosts: all\n",
+		"roles/pgsql/tasks/user.yml": "# stdin: not an implementation\n- shell: ops-canary\n",
+		"ansible-inventory":          "#!/bin/sh\necho called > side-effect\nexit 1\n",
+	} {
+		mode := os.FileMode(0600)
+		if path == "ansible-inventory" {
+			mode = 0700
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(src), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"pgsql", "add-user", "app", "-l", "pg-test", "-i", "inv.yml", "-H", dir, "--password-file", "missing", "-o", "json", "--debug"}
+	if code, out, _ := runOps(t, dir, "", append(args, "--plan")...); code != 0 || !json.Valid([]byte(out)) {
+		t.Fatal("static preview should not need project tasks or a password", code)
+	}
+	code, out, _ := runOps(t, dir, "", append(args, "-y")...)
+	if code != 4 || !json.Valid([]byte(out)) || !strings.Contains(out, "roles/pgsql/tasks/user.yml") {
+		t.Fatal("expected one dependency error naming the role", code)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "inv.yml")); err != nil || string(raw) != opsLab {
+		t.Fatal("inventory modified")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "side-effect")); !os.IsNotExist(err) {
+		t.Fatal("ran Ansible before checking task compatibility")
 	}
 }

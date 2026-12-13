@@ -34,6 +34,14 @@ for program in ["postgres/pg-drop-role", "postgres/pg-drop-role-other", "postgre
     cb.v2_playbook_on_task_start(task)
     cb.v2_runner_on_ok(types.SimpleNamespace(_task=task, _host=host, is_changed=lambda:False))
     assert cb.completed.get(host.get_name(), set()) == ({"pg_user_drop"} if program=="postgres/pg-drop-role" else set())
+for args,expected in [({"argv":["pg-pass-add", "PRIVATE_FIXTURE"]}, set()),
+                      ({"argv":["psql"],"stdin":"PRIVATE_FIXTURE"}, {"pg_user_create"})]:
+    cb = CallbackModule()
+    cb.progress = False
+    task.action = "ansible.builtin.command"
+    task.args = args
+    cb.v2_runner_on_ok(types.SimpleNamespace(_task=task, _host=host, is_changed=lambda:True))
+    assert cb.completed.get(host.get_name(), set()) == expected
 `
 	cmd := exec.CommandContext(t.Context(), python, "-I", "-c", stub+string(callback)+check)
 	data, err := cmd.CombinedOutput()
@@ -56,12 +64,15 @@ func TestModuleRemovalTaskLayouts(t *testing.T) {
 	}
 	o := &operation{Request: Request{Home: home, Module: "infra", Action: "del"}}
 	const shared = "roles/infra/tasks/deregister_grafana.yml"
-	const removal = "- uri:\n    method: DELETE\n    url_password: '{{ fixture }}'\n"
-	write("infra-rm.yml", removal)
+	const removal = "- no_log: true\n  uri:\n    method: DELETE\n    url_password: '{{ fixture }}'\n"
+	infra := func(body string) {
+		write("infra-rm.yml", "- name: INFRA REMOVE\n  tasks:\n    "+strings.ReplaceAll(body, "\n", "\n    "))
+	}
+	infra(removal)
 	if f := o.checkTasks(&step{}); f != nil {
 		t.Fatal(f)
 	}
-	write("infra-rm.yml", "    - import_tasks: "+shared+"\n")
+	infra("- import_tasks: " + shared)
 	if o.checkTasks(&step{}) == nil {
 		t.Fatal("missing shared task accepted")
 	}
@@ -83,21 +94,22 @@ func TestModuleRemovalTaskLayouts(t *testing.T) {
 	if o.checkTasks(s) == nil {
 		t.Fatal("unrelated shared task accepted")
 	}
-	const users = "pgsql-user.yml"
-	write(users, "- name: remove absent business user from pgbouncer\n")
-	if !o.supportsPoolRemoval(users) {
+	pool := func(items ...any) bool {
+		return o.supportsPoolRemoval([]any{task{"name": "refresh pgbouncer users", "block": items}})
+	}
+	if !pool(task{"name": "remove absent business user from pgbouncer", "lineinfile": task{"path": "/etc/pgbouncer/userlist.txt", "state": "absent"}},
+		task{"name": "add business users to pgbouncer", "when": "user_def.state|default('create') != 'absent'"}) {
 		t.Fatal("inline user removal not recognized")
 	}
-	write(users, "  script: postgres/pgb-user --remove example\n")
-	if o.supportsPoolRemoval(users) {
+	script := task{"script": "postgres/pgb-user --remove example"}
+	if pool(script) {
 		t.Fatal("missing helper accepted")
 	}
 	write("files/postgres/pgb-user", "case $1 in --remove) exit 0;; esac")
-	if !o.supportsPoolRemoval(users) {
+	if !pool(script) {
 		t.Fatal("project userlist helper not recognized")
 	}
-	write(users, "  script: postgres/pgb-user example AUTO\n")
-	if o.supportsPoolRemoval(users) {
+	if pool(task{"script": "postgres/pgb-user example AUTO"}) {
 		t.Fatal("add-only helper call accepted")
 	}
 }
