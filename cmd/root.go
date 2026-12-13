@@ -49,6 +49,15 @@ var rootCmd = &cobra.Command{
 }
 
 func commandModulePreRun(cmd *cobra.Command, args []string) error {
+	if (cmd.Name() == cobra.ShellCompRequestCmd || cmd.Name() == cobra.ShellCompNoDescRequestCmd) && len(args) > 0 {
+		target, _, err := cmd.Root().Find(args[:len(args)-1])
+		if err == nil && target.Parent() != nil {
+			switch target.Parent().Name() {
+			case "pgsql", "node", "infra", "etcd", "redis":
+				return nil // Module completion resolves only the selected static inventory.
+			}
+		}
+	}
 	return initAllForCommand(cmd)
 }
 
@@ -505,6 +514,7 @@ func init() {
 	rootCmd.AddGroup(
 		&cobra.Group{ID: "pgext", Title: "PostgreSQL Extension Manager"},
 		&cobra.Group{ID: "pigsty", Title: "Pigsty Management Commands"},
+		&cobra.Group{ID: "modules", Title: "Pigsty Module Admin Commands"},
 	)
 	registerPostgresCommand()
 	registerPatroniCommand()
@@ -525,6 +535,7 @@ func init() {
 		doCmd,
 		styCmd,
 		inventoryCmd,
+		pgsqlCommands(), nodeCommands(), infraCommands(), etcdCommands(), redisCommands(),
 
 		statusCmd,
 		licenseCmd,

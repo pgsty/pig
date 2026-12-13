@@ -90,6 +90,16 @@ func TestRiskyCommandsRejectUndeclaredPositionals(t *testing.T) {
 		"pig sty setup":               "optional template followed by IPv4 addresses",
 	}
 
+	// The module command surface declares exactly one direct scope. Business
+	// objects and package lists still require -l and must reject a lone operand.
+	for module, verbs := range opsSurface {
+		for _, verb := range strings.Fields(verbs) {
+			if verb == "add-pkg" || strings.HasSuffix(verb, "-user") || strings.HasSuffix(verb, "-db") {
+				continue
+			}
+			allowed["pig "+module+" "+verb] = "one explicit inventory scope"
+		}
+	}
 	var unsafe []string
 	var walk func(*cobra.Command)
 	walk = func(parent *cobra.Command) {

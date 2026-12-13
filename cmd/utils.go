@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"pig/cli/get"
+	"pig/cli/ops"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
@@ -21,6 +23,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 )
 
 const legacyOutputCaptureLimit = 64 * 1024
@@ -817,4 +820,298 @@ type structuredConfirmSpec struct {
 	PlanCommand    string
 	PlanReason     string
 	ExtraActions   []output.NextAction
+}
+
+func opsGroup(module, short string) *cobra.Command {
+	c := &cobra.Command{Use: module, GroupID: "modules", Short: short, Example: "  pig " + module + " list --explain -i lab.yml",
+		Annotations: ancsAnn("pig "+module, "query", "stable", "safe", true, "safe", "none", "current", 50),
+		Args:        commandGroupArgs, RunE: showCommandHelp,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := initOutputFormat(); err != nil {
+				return err
+			}
+			applyStructuredOutputSilence(cmd)
+			return nil
+		}}
+	for _, action := range []string{"list", "status"} {
+		status := action == "status"
+		help := "List declared " + module + " targets without contacting hosts"
+		if status {
+			help = "Observe live " + module + " state and report drift and unknowns"
+		}
+		cmd := opsLeaf(c, action+" [SEL]", help, "-l all", false)
+		if status {
+			cmd.Flags().Duration("timeout", 10*time.Second, "maximum observation time per target")
+		} else {
+			cmd.Flags().Bool("explain", false, "show the matching identities on each host")
+			if module == "redis" {
+				cmd.Flags().String("as", "ins", "display as ins, node or cls")
+			}
+		}
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			r, problem := opsRequest(cmd, args)
+			if problem == nil {
+				problem = r.Query(cmd.Context())
+			}
+			return silentRuntimeError(cmd, handleAuxResult(problem))
+		}
+	}
+	return c
+}
+
+func opsLeaf(parent *cobra.Command, use, short, example string, change bool) *cobra.Command {
+	mod := parent.Name()
+	action, _, _ := strings.Cut(use, " ")
+	path := "pig " + mod + " " + action
+	ann := ancsAnn(path, "query", "stable", "safe", true, "safe", "none", "current", 100)
+	if change {
+		ann = ancsAnn(path, "action", "volatile", "unsafe", strings.HasPrefix(action, "set-"), "high", "recommended", "current", 5000)
+		example += " --plan"
+	}
+	scope := "Provide a selector either as the argument or with -l. SEL accepts group=, ip=, globs, ~regex, union (,), intersection (,&) and exclusion (,!)."
+	switch {
+	case strings.HasSuffix(action, "-user") || strings.HasSuffix(action, "-db"):
+		scope = "Provide NAME -l CLS. Select one PostgreSQL cluster by exact name."
+	case action == "add-pkg":
+		scope = "Provide [PACKAGE ...] -l SEL. Omit package names to use declared node_packages."
+	case strings.HasSuffix(use, " CLS"):
+		scope = "Provide one exact cluster name either as the argument or with -l."
+	}
+	c := &cobra.Command{Use: use, Short: short, Example: "  " + path + " " + example + " -i lab.yml", Annotations: ann,
+		Long: short + ".\n" + scope}
+	c.Args = opsOperands
+	c.Flags().StringArrayP("limit", "l", nil, "one logical scope in the selected inventory")
+	c.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error {
+		return silentRuntimeError(cmd, handleAuxResult(ops.Request{Module: mod}.Invalid("invalid option or value, see "+path+" --help")))
+	})
+	complete := func(limit bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		return func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+			if cmd.DisableFlagParsing {
+				return completeUser(cmd, args, prefix)
+			}
+			// Cobra probes and parses the same flag set during completion.
+			limits, _ := cmd.Flags().GetStringArray("limit")
+			if len(limits) == 2 && limits[0] == limits[1] {
+				_ = cmd.Flags().Lookup("limit").Value.(pflag.SliceValue).Replace(limits[:1])
+			}
+			r, f := opsSource(cmd)
+			if f != nil {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return r.Complete(prefix, limit), cobra.ShellCompDirectiveNoFileComp
+		}
+	}
+	c.ValidArgsFunction = complete(false)
+	_ = c.RegisterFlagCompletionFunc("limit", complete(true))
+	parent.AddCommand(c)
+	return c
+}
+
+func opsSource(cmd *cobra.Command) (ops.Request, *output.Result) {
+	r := ops.Request{Module: cmd.Parent().Name(), Action: cmd.Name()}
+	flags := cmd.Flags()
+	for _, key := range []string{"home", "inventory"} {
+		if flags.Changed(key) && strings.TrimSpace(cmd.Flag(key).Value.String()) == "" {
+			return r, r.Invalid("empty project or inventory option")
+		}
+	}
+	if err := config.InitConfigWithOptions(inventory, pigstyHome, config.InitOptions{SkipEnvironment: true}); err != nil {
+		return r, output.Fail(output.MODULE_CONFIG+output.CAT_CONFIG+1, "cannot resolve Pigsty configuration")
+	}
+	r.Home, r.File = config.PigstyHome, config.PigstyConfig
+	if flags.Changed("output") {
+		r.Format = config.OutputFormat
+	}
+	limits, _ := flags.GetStringArray("limit")
+	if len(limits) > 1 || len(limits) == 1 && strings.TrimSpace(limits[0]) == "" {
+		return r, r.Invalid("supply one non-empty -l scope")
+	}
+	if len(limits) == 1 {
+		r.Selector = limits[0]
+	}
+	return r, nil
+}
+
+func opsRequest(cmd *cobra.Command, args []string) (ops.Request, *output.Result) {
+	r, problem := opsSource(cmd)
+	if problem != nil {
+		return r, problem
+	}
+	f := cmd.Flags()
+	if f.ArgsLenAtDash() >= 0 {
+		return r, r.Invalid("native argument forwarding is not supported")
+	}
+	switch {
+	case strings.HasSuffix(r.Action, "-user") || strings.HasSuffix(r.Action, "-db"):
+		if len(args) != 1 || args[0] == "" || r.Selector == "" {
+			return r, r.Invalid("expected NAME -l CLS")
+		}
+		r.Name = args[0]
+	case r.Action == "add-pkg":
+		r.Packages = args
+	default:
+		if len(args) > 1 || len(args) == 1 && (r.Selector != "" || strings.TrimSpace(args[0]) == "") {
+			return r, r.Invalid("choose one target, positional or -l")
+		}
+		if len(args) == 1 {
+			r.Selector = args[0]
+		}
+	}
+	if r.Action != "list" && r.Action != "status" && r.Selector == "" {
+		return r, r.Invalid("an explicit target is required")
+	}
+	r.Explain, _ = f.GetBool("explain")
+	r.As, _ = f.GetString("as")
+	if f.Changed("as") && r.As == "" {
+		return r, r.Invalid("use --as cls, node or ins")
+	}
+	r.Timeout, _ = f.GetDuration("timeout")
+	return r, nil
+}
+
+var opsProgressModes = []string{"auto", "tui", "plain"}
+
+func opsChange(group *cobra.Command, use, short, example string) *cobra.Command {
+	c := opsLeaf(group, use, short, example, true)
+	f := c.Flags()
+	f.Bool("plan", false, "preview the exact scope, steps, risks and checks offline")
+	f.BoolP("yes", "y", false, "confirm this operation, including any data loss")
+	f.IntP("forks", "f", 0, "positive Ansible fork count (serial operations require 1)")
+	f.CountP("quiet", "q", "reduce output: milestones, recap, errors only")
+	f.CountP("verbose", "v", "increase detail: commands and events, checks, task trace, timing and working directory")
+	f.String("progress", "auto", "progress display: auto, tui, plain")
+	_ = c.RegisterFlagCompletionFunc("progress", cobra.FixedCompletions(opsProgressModes, cobra.ShellCompDirectiveNoFileComp))
+	c.Long += `
+
+Use --plan for an offline preview. During execution the tag table tracks
+the active task, hosts and final verification. Use --progress=plain for
+one line per phase, or add -v to see individual events.
+  -q / -qq / -qqq   Milestones, recap, errors only
+  -v                Show the playbook command and host events
+  -vv               Include preflight and verification commands
+  -vvv              Stream safe task events with loop counts and elapsed time
+  -vvvv             Include timestamps, pending hosts and working directory
+Raw output, credentials and task bodies stay private at every level.`
+	c.Example += "\n  pig " + c.CommandPath() + " " + example + " -i lab.yml --plan -vv"
+	if strings.HasPrefix(c.Name(), "del") {
+		c.Annotations["confirm"] = "required"
+	}
+	c.RunE = runOpsChange
+	return c
+}
+
+func opsDisplay(cmd *cobra.Command, r *ops.Request) error {
+	f := cmd.Flags()
+	quiet, _ := f.GetCount("quiet")
+	verbose, _ := f.GetCount("verbose")
+	r.Progress, _ = f.GetString("progress")
+	if quiet < 0 || quiet > 3 || verbose < 0 || verbose > 4 || quiet > 0 && verbose > 0 {
+		return silentRuntimeError(cmd, handleAuxResult(r.Invalid("use up to three -q or four -v flags, without mixing them")))
+	}
+	r.Verbosity = verbose - quiet
+	if r.Progress != "auto" && r.Progress != "plain" && r.Progress != "tui" {
+		return silentRuntimeError(cmd, handleAuxResult(r.Invalid("use --progress=auto, tui or plain, raw output is not available for module operations")))
+	}
+	if !config.IsStructuredOutput() {
+		r.Display = cmd.ErrOrStderr()
+	}
+	return nil
+}
+
+func runOpsChange(cmd *cobra.Command, args []string) error {
+	f := cmd.Flags()
+	if cmd.DisableFlagParsing {
+		if help, _ := f.GetBool("help"); help {
+			return cmd.Help()
+		}
+		args = f.Args()
+	}
+	r, problem := opsRequest(cmd, args)
+	if problem != nil {
+		return silentRuntimeError(cmd, handleAuxResult(problem))
+	}
+	flag := func(k string) bool { v, _ := f.GetBool(k); return v }
+	r.Yes, r.Plan, r.Offline = flag("yes"), flag("plan"), flag("no-apply")
+	if err := opsDisplay(cmd, &r); err != nil {
+		return err
+	}
+	r.WithNode, r.KeepData, r.KeepBackup, r.Uninstall = flag("with-node"), flag("keep-data"), flag("keep-backup"), flag("uninstall")
+	r.Forks, _ = f.GetInt("forks")
+	r.Only, _ = f.GetString("only")
+	if f.Changed("forks") && r.Forks <= 0 || f.Changed("only") && r.Only == "" {
+		return silentRuntimeError(cmd, handleAuxResult(r.Invalid("use a positive --forks and non-empty --only")))
+	}
+	if f.Changed("modules") {
+		r.Modules = strings.Split(f.Lookup("modules").Value.String(), ",")
+	}
+	r.Fields = map[string]any{}
+	f.Visit(func(fl *pflag.Flag) {
+		k := strings.ReplaceAll(fl.Name, "-", "_")
+		switch k {
+		case "roles", "extensions":
+			r.Fields[k] = strings.Split(fl.Value.String(), ",")
+		case "expire_in", "connlimit":
+			r.Fields[k], _ = f.GetInt(fl.Name)
+		case "pgbouncer", "login", "createdb", "createrole", "inherit":
+			r.Fields[k] = flag(fl.Name)
+		case "owner", "encoding", "locale", "template", "comment", "expire_at":
+			r.Fields[k] = fl.Value.String()
+		}
+	})
+	r.Password, _ = cmd.Context().Value(userPasswordKey{}).(ops.Password)
+	r.Password.Plaintext, r.Password.SCRAM = flag("plaintext"), flag("scram")
+	opsConfirmation(cmd, &r)
+	plan, result := r.Run(cmd.Context())
+	if plan != nil {
+		return handlePlanOutput(plan)
+	}
+	if result.Success && !config.IsStructuredOutput() && r.Verbosity == -3 {
+		return nil
+	}
+	err := handleAuxResult(result)
+	if r.Display != nil {
+		for _, next := range result.NextActions {
+			fmt.Fprintln(r.Display, "  "+next.Reason)
+			if next.Command != "" {
+				fmt.Fprintln(r.Display, "  $ "+next.Command)
+			}
+		}
+	}
+	return silentRuntimeError(cmd, err)
+}
+
+func opsConfirmation(cmd *cobra.Command, r *ops.Request) {
+	if !config.IsStructuredOutput() && os.Getenv("PIG_NON_INTERACTIVE") == "" && term.IsTerminal(int(os.Stdin.Fd())) && r.Password.Source != "stdin" {
+		r.Confirm = func(plan string) bool { return requireTextHighRiskConfirmation(false, plan, cmd.CommandPath()) == nil }
+	}
+	if r.Password.Source == "argument" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "Warning: command-line passwords may appear in shell history and process listings")
+	}
+	if r.Password.Source != "" && !r.Plan && r.Verbosity > -3 {
+		mode := "SCRAM-SHA-256 verifier"
+		if r.Password.Plaintext {
+			mode = "plaintext password"
+		}
+		fmt.Fprintln(cmd.ErrOrStderr(), "Inventory storage: "+mode)
+	}
+}
+
+func opsOperands(cmd *cobra.Command, args []string) error {
+	f := cmd.Flags()
+	action := cmd.Name()
+	n := len(args)
+	scope := f.Changed("limit")
+	valid := n <= 1 && (!scope || n == 0)
+	switch {
+	case strings.HasSuffix(action, "-user") || strings.HasSuffix(action, "-db"):
+		valid = n == 1 && scope
+	case action == "add-pkg":
+		valid = scope
+	case action != "list" && action != "status":
+		valid = valid && (scope || n == 1)
+	}
+	if valid && f.ArgsLenAtDash() < 0 {
+		return nil
+	}
+	return silentRuntimeError(cmd, handleAuxResult(ops.Request{Module: cmd.Parent().Name()}.Invalid("expected "+cmd.UseLine()+", use one explicit scope")))
 }
