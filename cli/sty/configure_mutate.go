@@ -306,7 +306,10 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 		}
 	}
 	for _, scope := range scopes {
-		if err := scope.apply(mutation); err != nil {
+		if scope.rewrite == nil {
+			continue
+		}
+		if err := mutation.Set(scope.rewrite.Path, scope.major); err != nil {
 			return nil, err
 		}
 	}
@@ -404,9 +407,9 @@ func validateTemplateMajor(mode string, requested int) error {
 		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s does not configure a PostgreSQL cluster. Omit --pg", mode)
 	case "demo/kernel":
 		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s defines per-cluster PostgreSQL majors and does not accept --pg", mode)
-	case "fat", "rich", "vibe", "docker", "supabase", "app/supa", "fork/pgsql", "demo/demo", "demo/saas":
+	case "vibe": // Its meta database also requires Apache AGE.
 		supported = []int{15, 16, 17, 18}
-	case "ha/citus", "build/oss":
+	case "fat", "rich", "docker", "supabase", "app/supa", "fork/pgsql", "demo/demo", "demo/saas", "ha/citus", "build/oss":
 		supported = []int{15, 16, 17, 18, 19}
 	case "app/jumpserver":
 		supported = []int{16, 17, 18, 19}
@@ -425,7 +428,7 @@ func validateTemplateMajor(mode string, requested int) error {
 var forkTemplateMajors = map[string][]int{
 	"agens": {}, "ivory": {}, "pgtde": {}, "polar": {},
 	"mysql": {19}, "mimus": {19}, "mssql": {18, 17},
-	"mongo": {16, 17, 18, 19}, "oriole": {16, 17, 18}, "pgedge": {15, 16, 17, 18},
+	"mongo": {16, 17, 18, 19}, "oriole": {16, 17, 18}, "pgedge": {15, 16, 17, 18, 19},
 }
 
 func templateKernel(mode string) string {

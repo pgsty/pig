@@ -50,7 +50,7 @@ func TestTemplateCatalogIsLocalAndUsesRenderer(t *testing.T) {
 		name, pg, play string
 		slots          int
 	}{
-		{"trio", "17", "deploy.yml", 3}, {"./conf/slim.yml", "", "slim.yml", 1}, {"infra", "", "infra.yml", 1}, {"alias", "", "deploy.yml", 1}, {"supabase", "18", "deploy.yml", 1}, {"vibe", "", "deploy.yml", 1},
+		{"trio", "17", "deploy.yml", 3}, {"./conf/slim.yml", "", "slim.yml", 1}, {"infra", "", "infra.yml", 1}, {"alias", "", "deploy.yml", 1}, {"supabase", "19", "deploy.yml", 1}, {"vibe", "", "deploy.yml", 1},
 	} {
 		r := Templates(home, tc.name, tc.pg)
 		if !r.Success {
@@ -61,13 +61,31 @@ func TestTemplateCatalogIsLocalAndUsesRenderer(t *testing.T) {
 			t.Fatal(r.Text())
 		}
 	}
-	for _, tc := range [][2]string{{"escape", ""}, {"rich", "19"}, {"pg19", "17"}, {"not-there", ""}, {"infra", "17"}, {"../meta", ""}, {"bad", ""}, {"meta", "abc"}} {
+	for _, tc := range [][2]string{{"escape", ""}, {"rich", "20"}, {"pg19", "17"}, {"not-there", ""}, {"infra", "17"}, {"../meta", ""}, {"bad", ""}, {"meta", "abc"}} {
 		if result := Templates(home, tc[0], tc[1]); result.Success || strings.Contains(result.Text(), "PRIVATE_SENTINEL") {
 			t.Fatal(result.Text())
 		}
 	}
-	if r = Templates(home, "", "19"); !r.Success || strings.Contains(r.Text(), "rich") || !strings.Contains(r.Text(), "pg19") {
+	if r = Templates(home, "", "19"); !r.Success || !strings.Contains(r.Text(), "rich") || !strings.Contains(r.Text(), "pg19") {
 		t.Fatal(r.Text())
+	}
+}
+
+func TestRichTemplateOffersPG19AndKeepsPG18Default(t *testing.T) {
+	home := t.TempDir()
+	for _, source := range []string{"examples", "project"} {
+		if source == "project" {
+			setupFile(t, filepath.Join(home, "conf", "rich.yml"), setupTemplate)
+		}
+		r := Templates(home, "rich", "")
+		if !r.Success {
+			t.Fatal(r.Text())
+		}
+		data := r.Data.(*TemplateData)
+		item := data.Templates[0]
+		if data.Source != source || item.PGVersion != 18 || !slices.Equal(item.SupportedPG, []int{15, 16, 17, 18, 19}) {
+			t.Fatalf("%s catalog: %s", source, r.Text())
+		}
 	}
 }
 

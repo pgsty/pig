@@ -368,7 +368,7 @@ func TestMutateTemplatePG19StableDoesNotInjectBeta(t *testing.T) {
 	}
 }
 
-func TestConfigurePG19OptionalExtensions(t *testing.T) {
+func TestConfigurePG19PreservesExtensions(t *testing.T) {
 	const template = `all:
   vars:
     pg_version: 18
@@ -382,7 +382,7 @@ func TestConfigurePG19OptionalExtensions(t *testing.T) {
     pg_databases:
       - name: timescaledb
         extensions:
-          - timescaledb # remove
+          - timescaledb # keep
           # keep this comment
           - {name: citus, schema: citus}
           - {name: vector, schema: public}
@@ -401,30 +401,25 @@ func TestConfigurePG19OptionalExtensions(t *testing.T) {
     shard:
       vars: {pg_mode: citus, pg_version: 18, pg_extensions: [citus]}
 `
-	opts := mutationOptions{Mode: "custom", PGVersion: 19}
-	got, _, _, err := mutateTemplate(template, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"pg_libs: 'citus, pg_stat_statements, auto_explain' # keep",
-		`shared_preload_libraries: "'citus'"`,
-		"pg_extensions: [ postgis, timescaledb_toolkit, citus ]", "pg_packages: [ citus_$v, postgresql-19-citus ]",
-		"repo_packages: [ pg19-time, pg19-olap, 'pg19-main jq citus pgvector', timescaledb-utils ]",
-		"repo_extra_packages: [ 'postgresql-${pg_version}-citus', postgresql-18-timescaledb, citus_18 ]", "pg_default_extensions: [citus]",
-		"- name: timescaledb\n        extensions:\n          # keep this comment\n          - {name: citus, schema: citus}\n          - {name: vector, schema: public}",
-		"- {name: metrics, extensions: [vector, citus_columnar, citus]}", "other: {extensions: [timescaledb, citus], pg_extensions: [timescaledb, citus]}",
-		"vars: {pg_version: 18, pg_packages: [pg18-main], pg_extensions: [timescaledb, citus]}",
-		"vars: {pg_libs: timescaledb, pg_packages: [pg18-time]}",
-		"db1: {pg_version: 19, pg_packages: [pg19-main], pg_extensions: [citus]}", `vars: {pg_libs: "", pg_extensions: ['{{ timescaledb }}']}`,
-		"vars: {pg_mode: citus, pg_version: 18, pg_extensions: [citus]}",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in:\n%s", want, got)
+	// Only the global version and aliases in scopes selecting PG 19 change.
+	want := strings.Replace(template, "pg_version: 18", "pg_version: 19", 1)
+	want = strings.Replace(want, "pg18-main jq", "pg19-main jq", 1)
+	want = strings.Replace(want, "db1: {pg_version: 19, pg_packages: [pg18-main]", "db1: {pg_version: 19, pg_packages: [pg19-main]", 1)
+	for _, tc := range []struct {
+		source string
+		major  int
+	}{{template, 19}, {want, 0}, {want, 19}} {
+		doc, err := inventory.Parse("custom.yml", []byte(tc.source))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if twice, _, _, err := mutateTemplate(got, opts); err != nil || twice != got {
-		t.Fatalf("second PG 19 configuration changed the result: %v", err)
+		result, err := preparePGTemplate(doc, "custom", tc.major)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(result.Document.Bytes()); got != want {
+			t.Errorf("PG %d changed extension declarations or unrelated content:\n%s", tc.major, got)
+		}
 	}
 }
 
@@ -484,17 +479,17 @@ func TestConfigurePG19FollowsEffectiveMajor(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	home := t.TempDir()
 	outputPath := filepath.Join(home, "result.yml")
-	const fields = "    pg_extensions: [timescaledb]\n    node_repo_modules: 'node,pgsql,beta'\n    repo_modules: pgsql,beta\n"
+	const fields = "    pg_extensions: [timescaledb, citus]\n    node_repo_modules: 'node,pgsql,beta'\n    repo_modules: pgsql,beta\n"
 	for _, tc := range []struct {
-		mode                 string
-		template, requested  int
-		wantExtensions, repo string
+		mode                string
+		template, requested int
+		repo                string
 	}{
-		{"pg19", 19, 0, "[]", "pgsql"},
-		{"pg19", 19, 19, "[]", "pgsql"},
-		{"pg18", 18, 19, "[timescaledb]", "pgsql,beta"},
-		{"meta", 18, 20, "[timescaledb]", "pgsql,beta"},
-		{"meta", 19, 0, "[]", "pgsql,beta"},
+		{"pg19", 19, 0, "pgsql"},
+		{"pg19", 19, 19, "pgsql"},
+		{"pg18", 18, 19, "pgsql,beta"},
+		{"meta", 18, 20, "pgsql,beta"},
+		{"meta", 19, 0, "pgsql,beta"},
 	} {
 		input := fmt.Sprintf("all:\n  vars:\n    admin_ip: 10.10.10.10\n    pg_version: %d\n%s", tc.template, fields)
 		writeConfigureTemplate(t, home, tc.mode, input)
@@ -511,7 +506,7 @@ func TestConfigurePG19FollowsEffectiveMajor(t *testing.T) {
 		}
 		data, err := os.ReadFile(outputPath)
 		got := string(data)
-		if err != nil || !strings.Contains(got, "pg_extensions: "+tc.wantExtensions+"\n") ||
+		if err != nil || !strings.Contains(got, "pg_extensions: [timescaledb, citus]\n") ||
 			!strings.Contains(got, "node_repo_modules: 'node,"+tc.repo+"'\n") || !strings.Contains(got, "repo_modules: "+tc.repo+"\n") {
 			t.Errorf("%s -v %d: %v\n%s", tc.mode, tc.requested, err, got)
 		}
@@ -672,11 +667,12 @@ func TestConfigureForkPGVersions(t *testing.T) {
 		{"fork/halo", "mysql", 14, 0, 19}, {"fork/mysql", "mysql", 14, 19, 19}, {"mysql", "mysql", 14, 18, 0},
 		{"fork/mimus", "mimus", 19, 0, 19}, {"mimus", "mimus", 19, 19, 19}, {"fork/mimus", "mimus", 19, 18, 0},
 		{"fork/oriole", "oriole", 18, 17, 17}, {"fork/oriole", "oriole", 18, 19, 0}, {"fork/pgedge", "pgedge", 18, 15, 15},
+		{"fork/pgedge", "pgedge", 18, 19, 19},
 		{"fork/mongo", "", 18, 15, 0}, {"fork/pgtde", "pgtde", 18, 19, 0}, {"fork/polar", "polar", 17, 20, 0},
 		{"fork/pgtde", "pgtde", 19, 0, 19}, {"pgtde", "pgtde", 19, 18, 18}, {"fork/pgtde", "pgtde", 19, 17, 0},
-		{"fork/pgsql", "", 18, 19, 0}, {"fork/custom", "", 16, 17, 0},
+		{"fork/pgsql", "", 18, 19, 19}, {"fork/custom", "", 16, 17, 0},
 		{"fork/mongo", "", 18, 0, 18}, {"fork/mongo", "", 18, 19, 19},
-		{"fat", "", 18, 15, 15}, {"fat", "", 18, 19, 0},
+		{"fat", "", 18, 15, 15}, {"fat", "", 18, 19, 19},
 	} {
 		t.Run(fmt.Sprintf("%s/%d", tc.mode, tc.requested), func(t *testing.T) {
 			content := fmt.Sprintf("all:\n  vars: {node_repo_modules: pgsql, pg_version: %d, pg_packages: [pg%d-main]}\n", tc.preset, tc.preset)
@@ -861,8 +857,8 @@ func TestConfigureCitusRewritesOnlyPackageAliases(t *testing.T) {
 		for _, part := range []string{
 			"pg_version: 19", "'pg19-core,pg19-full  pg19-time', vendor-pg18-addon, pg18-main-extra, pg18-archive",
 			"[pg19-client, '{{ pg18-main }}']", "node_packages: pg19-devel", "node_default_packages: [pg19-basic]",
-			"[pg19-main, citus] # pg18-main stays in this comment", "[pg19-olap, citus]", "pg_libs: citus",
-			"name: pg18-archive, extensions: [citus]", "path: /srv/pg18-history", "custom: {pg_packages: [pg18-main]}",
+			"[pg19-main, citus] # pg18-main stays in this comment", "[pg19-olap, citus, timescaledb]", "pg_libs: citus,timescaledb",
+			"name: pg18-archive, extensions: [citus, timescaledb]", "path: /srv/pg18-history", "custom: {pg_packages: [pg18-main]}",
 			"vars: {pg_version: 18, pg_packages: [pg18-main]}",
 			"pg18-node: {pg_version: 19, pg_packages: [pg19-server], note: pg18-main}",
 		} {
@@ -2401,7 +2397,9 @@ func TestPigstyNamedTemplateVersionBoundaries(t *testing.T) {
 		mode      string
 		good, bad int
 	}{
-		{"rich", 18, 19}, {"app/supa", 18, 20}, {"ha/citus", 19, 20}, {"build/oss", 19, 20}, {"pg19", 19, 18},
+		{"rich", 19, 20}, {"fat", 19, 20}, {"docker", 19, 20}, {"supabase", 19, 20}, {"app/supa", 19, 20},
+		{"demo/demo", 19, 20}, {"demo/saas", 19, 20}, {"fork/pgsql", 19, 20}, {"vibe", 18, 19},
+		{"ha/citus", 19, 20}, {"build/oss", 19, 20}, {"pg19", 19, 18},
 		{"app/jumpserver", 19, 15}, {"fork/ivory", 18, 17}, {"demo/kernel", 0, 18},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {

@@ -119,8 +119,8 @@ MODE is equivalent to --conf MODE. Specify the mode either positionally or with
 and build/ in that order. Relative paths such as ha/full select that template
 directly. The conf/ prefix and .yml suffix are optional.
 
-PostgreSQL major versions: %s. PG 19 omits optional TimescaleDB
-packages, preload libraries, and database extensions. ha/citus accepts PG 15–19.
+PostgreSQL major versions: %s. Omit --pg to use the template's default.
+PG 19 preserves the template's TimescaleDB and Citus settings.
 Named templates reject unsupported majors. demo/kernel uses per-cluster majors
 and rejects --version. OpenHalo and Mimus require PG 19. Babelfish defaults to PG 18.
 
@@ -140,7 +140,7 @@ const styConfigureExample = `
   pig sty conf full                  # find conf/ha/full.yml (same as ha/full)
   pig sty conf slim                  # use conf/slim.yml template (minimal install)
   pig sty conf supabase              # use conf/supabase.yml template (self-hosting)
-  pig sty conf rich -v 17            # use conf/rich.yml template with PostgreSQL 17
+  pig sty conf rich --pg 19          # use PostgreSQL 19 with TimescaleDB
   pig sty conf -r china -s           # use china mirrors and placeholder primary IP
   pig sty conf -m -s                 # mirror mode with admin preflight skipped
   pig sty conf -x                    # write proxy env from environment to config
