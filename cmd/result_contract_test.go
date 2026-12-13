@@ -334,3 +334,31 @@ func TestStructuredBoundariesBeforeNativeLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestModuleOutputInitialization(t *testing.T) {
+	for _, format := range resultFormats {
+		t.Run(format, func(t *testing.T) {
+			dir := t.TempDir()
+			projectFile(t, dir, "inv.yml", opsLab, 0600)
+			args := []string{"-o", format, "-i", "inv.yml", "pgsql", "list"}
+			logPath := filepath.Join(dir, "pig.log")
+			projectCLI(t, dir, 0, append(args, "--log-path", logPath)...)
+			if _, err := os.Stat(logPath); err != nil {
+				t.Fatal(err)
+			}
+
+			// Log setup must fail before an offline declaration can change the file.
+			logFailure := projectCLI(t, dir, 1, "-o", format, "-i", "inv.yml", "--log-path", "missing/pig.log",
+				"pgsql", "add-user", "alice", "-l", "pg-test", "--no-apply")
+			if data, err := os.ReadFile(filepath.Join(dir, "inv.yml")); err != nil || string(data) != opsLab {
+				t.Fatalf("inventory changed after log initialization failed: %v", err)
+			}
+			projectFile(t, dir, ".pig/config.yml", "broken: [", 0600)
+			configFailure := projectCLI(t, dir, 8, args...)
+			if format != "text" {
+				checkResult(t, format, logFailure, output.CodeSystemCommandFailed)
+				checkResult(t, format, configFailure, output.CodeSystemConfigInvalid)
+			}
+		})
+	}
+}

@@ -826,13 +826,7 @@ func opsGroup(module, short string) *cobra.Command {
 	c := &cobra.Command{Use: module, GroupID: "modules", Short: short, Example: "  pig " + module + " list --explain -i lab.yml",
 		Annotations: ancsAnn("pig "+module, "query", "stable", "safe", true, "safe", "none", "current", 50),
 		Args:        commandGroupArgs, RunE: showCommandHelp,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if err := initOutputFormat(); err != nil {
-				return err
-			}
-			applyStructuredOutputSilence(cmd)
-			return nil
-		}}
+		PersistentPreRunE: initCommandOutput}
 	for _, action := range []string{"list", "status"} {
 		status := action == "status"
 		help := "List declared " + module + " targets without contacting hosts"
@@ -927,7 +921,7 @@ func opsSource(cmd *cobra.Command) (ops.Request, *output.Result) {
 		}
 	}
 	if err := config.InitConfigWithOptions(inventory, pigstyHome, config.InitOptions{SkipEnvironment: true}); err != nil {
-		return r, output.Fail(output.MODULE_CONFIG+output.CAT_CONFIG+1, "cannot resolve Pigsty configuration")
+		return r, output.Fail(output.CodeSystemConfigInvalid, "cannot resolve Pigsty configuration")
 	}
 	r.Home, r.File = config.PigstyHome, config.PigstyConfig
 	if flags.Changed("output") {
