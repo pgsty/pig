@@ -84,6 +84,9 @@ func (opts DeployOptions) Plan() (*output.Plan, *output.Result) {
 		Expected: "Deploy starts immediately when --plan is omitted.",
 		Risks:    []string{"The playbook can change target hosts and the controller."},
 	}
+	if !opts.RawOutput() && !opts.Structured && opts.Verbosity >= deployHostTable && opts.Progress != "plain" && play != "slim.yml" {
+		p.Risks = append(p.Risks, "The live board can sample repository size with read-only Ansible du commands on active infra hosts.")
+	}
 	if !opts.NoLog {
 		p.Risks = append(p.Risks, "The private log in ~/.pig/logs/deploy/ may contain secrets. Use --no-log to disable it.")
 	}

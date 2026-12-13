@@ -48,7 +48,7 @@ func TestDeployMilestones(t *testing.T) {
 	send(deployEvent{Kind: "ok", Host: 2})
 	send(deployEvent{Kind: "retry", Host: 3})
 	board := strings.Join(v.frame(90, 24, v.last.Add(2*time.Minute), false), "\n")
-	for _, want := range []string{"✓ Node identity", "– Vault", "– Object storage", "▶ Replicas", "· Data & backup", "Wait for replica port", "pending 1", "02:02", "02:00 ago"} {
+	for _, want := range []string{"✓ Node identity", "– Vault", "– Object storage", "▶ Replicas", "· Data & backup", "PGSQL INIT  /  wait for postgres replica", "pending 1", "elapsed 02:04", "02:00 ago"} {
 		if !strings.Contains(board, want) {
 			t.Errorf("missing %q:\n%s", want, board)
 		}
@@ -208,8 +208,9 @@ func TestDeployPlanAndObservedTasks(t *testing.T) {
 	}
 }
 
-func TestDeployEventWindow(t *testing.T) {
+func TestDeployVerboseEventWindow(t *testing.T) {
 	v, _ := testDeployView()
+	v.level = 1
 	v.terminal = os.Stderr
 	send := func(e deployEvent) {
 		e.Seq = v.seq + 1
@@ -222,14 +223,14 @@ func TestDeployEventWindow(t *testing.T) {
 	}
 	send(deployEvent{Kind: "task", Label: "private", Name: "pg_db", Action: "copy"})
 	send(deployEvent{Kind: "task", Action: "secret", Name: "secret"})
-	if len(v.events) != 10 || !strings.Contains(v.events[0], "#4  Provision databases  [pg_db]  · template") {
+	if len(v.events) != 10 || !strings.Contains(v.events[0], "#8  Provision databases  [pg_db]  · template") {
 		t.Fatal(v.events)
 	}
 	if !strings.Contains(v.events[8], "Protected task") || strings.Contains(strings.Join(v.events, ""), "copy") || strings.Contains(v.events[9], "secret") {
 		t.Fatal("unsafe label in event window")
 	}
 	for _, width := range []int{60, 79, 109} {
-		lines := v.frame(width, 24, v.last, false)
+		lines := v.frame(width, 32, v.last, false)
 		if !strings.Contains(lines[len(lines)-11], " Events ") {
 			t.Fatal("expected 10 visible events")
 		}
@@ -245,8 +246,88 @@ func TestDeployEventWindow(t *testing.T) {
 	}
 }
 
+func TestDeployDetailLevels(t *testing.T) {
+	v, _ := testDeployView()
+	v.level, v.terminal = deployEventWindow, os.Stderr
+	send := func(e deployEvent) {
+		e.Seq = v.seq + 1
+		v.observe(e, v.last.Add(time.Second))
+	}
+	send(deployEvent{Kind: "play", Label: "ETCD INIT"})
+	send(deployEvent{Kind: "task", Label: "etcd_config", Tag: "etcd_files", Name: "render etcd files", Action: "template"})
+	for i := 1; i <= 3; i++ {
+		send(deployEvent{Kind: "run", Host: i, Target: fmt.Sprintf("192.0.2.%d", i), Node: fmt.Sprintf("node-%d", i)})
+	}
+	send(deployEvent{Kind: "item", Host: 1, Item: "etcd.conf", Length: 3, Outcome: "changed"})
+	send(deployEvent{Kind: "item", Host: 1, Item: "etcd.service", Length: 3, Outcome: "ok"})
+	send(deployEvent{Kind: "retry", Host: 2})
+	events := strings.Join(v.events, "\n")
+	for _, want := range []string{"render etcd files  [etcd_files]", "etcd.conf · item 1/3 · changed", "etcd.service · item 2/3 · ok", "retry 1"} {
+		if !strings.Contains(events, want) || strings.Contains(events, "Configure etcd") {
+			t.Fatalf("want %q in:\n%s", want, events)
+		}
+	}
+
+	v.level = deployOverview
+	overview := strings.Join(v.frame(99, 24, v.last, false), "\n")
+	if strings.Count(overview, "pending") != 1 || !strings.Contains(overview, "hosts 3   ok 0   skipped 0   retries 1   items 2") ||
+		strings.Contains(overview, "192.0.2.") || strings.Contains(overview, "longest") || strings.Contains(overview, " Events ") {
+		t.Fatal(overview)
+	}
+	v.transcript = &deployTranscript{tail: deployTail{"native result"}}
+	for _, size := range [][2]int{{79, 24}, {110, 32}, {46, 19}, {79, 14}} {
+		w, h := size[0], size[1]
+		v.level = deployHostTable
+		base := v.frame(w, h, v.last, false)
+		if strings.Contains(strings.Join(base, "\n"), "etcd.conf") {
+			t.Fatal("previous item in the current host table")
+		}
+		for _, level := range []int{deployEventWindow, deployNativeWindow} {
+			v.level = level
+			lines := v.frame(w, h, v.last, false)
+			if len(lines) > h || len(lines) < len(base) || strings.Join(lines[:len(base)], "\n") != strings.Join(base, "\n") {
+				t.Fatalf("level %d displaced the board at %dx%d:\n%s", level, w, h, strings.Join(lines, "\n"))
+			}
+			if h-len(base) >= 2 {
+				tail := strings.Join(lines[len(base):], "\n")
+				if strings.Contains(tail, "native result") != (level == deployNativeWindow) || strings.Contains(tail, " Events ") != (level == deployEventWindow) {
+					t.Fatal(tail)
+				}
+			}
+		}
+	}
+	v.level = deployEventWindow
+	send(deployEvent{Kind: "task", Label: "private", Name: "hidden title", Action: "template", Tag: "hidden_tag"})
+	send(deployEvent{Kind: "item", Host: 1, Item: "hidden item", Message: "hidden message"})
+	send(deployEvent{Kind: "task", Label: "etcd_config", Name: "reload service", Action: "command"})
+	send(deployEvent{Kind: "failed", Host: 2})
+	if strings.Contains(strings.Join(v.events, "\n"), "hidden") || !strings.Contains(v.issue, "ETCD INIT / reload service") {
+		t.Fatal(v.events)
+	}
+}
+
+func TestDeployPlainMilestones(t *testing.T) {
+	v, buf := testDeployView()
+	v.level = deployOverview
+	for _, e := range []deployEvent{
+		{Kind: "play", Label: "IDENTITY"},
+		{Kind: "task", Label: "node-id"},
+		{Kind: "task", Label: "node-id"},
+		{Kind: "task", Label: "pg-id"},
+		{Kind: "play", Label: "IDENTITY"},
+		{Kind: "task", Label: "node-id"},
+	} {
+		e.Seq = v.seq + 1
+		v.observe(e, v.last)
+	}
+	if strings.Count(buf.String(), "Node identity") != 2 || strings.Count(buf.String(), "DB identity") != 1 || strings.Contains(buf.String(), "TASK") {
+		t.Fatal(buf.String())
+	}
+}
+
 func TestDeployHostLabels(t *testing.T) {
 	v, _ := testDeployView()
+	v.level = 1
 	v.terminal = os.Stderr
 	send := func(e deployEvent) {
 		e.Seq = v.seq + 1
@@ -293,7 +374,7 @@ func TestDeployUnsafeHostLabels(t *testing.T) {
 	v, buf := testDeployView()
 	for i, unsafe := range []string{
 		"db\nforged", "db\x1b[2J", "user:pass@db", "postgres://db", "10.0.0.1:22",
-		"fe80::1%private", "10.0.999.1", "{{ host }}", "db..local", "private_host", strings.Repeat("a", 64),
+		"fe80::1%private", "10.0.999.1", "{{ host }}", "db..local", "private_host", "private-host", "db-secret", strings.Repeat("a", 64),
 	} {
 		v.observe(deployEvent{Seq: i + 1, Kind: "changed", Host: i + 1, Target: unsafe}, v.last)
 		if v.hostLabel(i+1) != fmt.Sprintf("host #%d", i+1) || strings.Contains(buf.String(), unsafe) {
@@ -313,8 +394,10 @@ func TestDeployNativeWindow(t *testing.T) {
 	if len(lines) != 10 || lines[0] != "line 7" || lines[8] != "joined 中文" || lines[9] != "partial" {
 		t.Fatal(lines)
 	}
-	if got := clipNative(lines[8], 10); got != "joined 中" {
-		t.Fatal(got)
+	for width, want := range map[int]string{0: "", 1: "…", 7: "joined…", 10: "joined 中…", 11: "joined 中文"} {
+		if got := clipNative(lines[8], width); got != want {
+			t.Fatalf("at %d columns got %q, want %q", width, got, want)
+		}
 	}
 	fmt.Fprint(log, strings.Repeat("x", 1<<20))
 	if len(log.partial) > 4096 {
@@ -538,7 +621,7 @@ func TestDeployAnsibleCallback(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"ansible.cfg": "[defaults]\n",
-		"hosts.ini":   "[test]\n192.0.2.10 ansible_connection=local\nsecret_b ansible_host=192.0.2.11 ansible_connection=local\n",
+		"hosts.ini":   "[test]\n192.0.2.10 ansible_connection=local nodename=pg-test-1\nsecret_b ansible_host=192.0.2.11 ansible_connection=local\n",
 		"include.yml": "- name: secret inner task\n  debug: {msg: secret}\n  tags: [pg_db]\n",
 		"deploy.yml": `
 - name: VAULT INIT
@@ -592,16 +675,278 @@ func TestDeployAnsibleCallback(t *testing.T) {
 		if (err != nil) != inject || v.incomplete || v.recap.Hosts != 2 || v.recap.Rescued != 2 || v.recap.Ignored != 2 || (v.recap.Failures == 1) != inject {
 			t.Fatalf("inject=%t: %v, recap=%+v\n%s", inject, err, v.recap, buf)
 		}
+		if !v.reached["192.0.2.10"] || v.reached["192.0.2.11"] {
+			t.Fatal("alias confused with literal host", v.reached)
+		}
+		for id, ip := range v.targets {
+			if ip == "192.0.2.10" && v.nodes[id] != "pg-test-1" {
+				t.Fatal("missing inventory nodename", v.nodes)
+			}
+		}
 		if v.total != 10 || v.position != v.total || v.tasks == 0 {
 			t.Fatalf("plan %d/%d, observed %d tasks\n%s", v.position, v.total, v.tasks, buf)
 		}
-		for _, want := range []string{"skipped (no hosts)", "Protected task", "Wait for replica port", "Provision databases", "Register database monitoring", "CHANGED  192.0.2.10", "CHANGED  192.0.2.11", "ITEM"} {
+		for _, want := range []string{"skipped (no hosts)", "Protected task", "wait for postgres replica", "Provision databases", "Register database monitoring", "CHANGED  192.0.2.10", "CHANGED  192.0.2.11", "ITEM"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("missing %q\n%s", want, buf)
 			}
 		}
 		if strings.Contains(buf.String(), "secret") {
 			t.Fatal("callback exposed synthetic data")
+		}
+	}
+}
+
+func TestDeployTaskTable(t *testing.T) {
+	v, buf := testDeployView()
+	v.terminal = os.Stderr
+	send := func(e deployEvent) {
+		e.Seq = v.seq + 1
+		v.observe(e, v.last.Add(time.Second))
+	}
+	send(deployEvent{Kind: "start", Total: 120})
+	send(deployEvent{Kind: "play", Label: "INFRA INIT", End: 120})
+	send(deployEvent{Kind: "task", Label: "grafana", Name: "sync grafana dashboards", Action: "copy", Position: 30})
+	for i := 1; i <= 7; i++ {
+		node := "pg-" + strings.Repeat("a", i)
+		if i == 6 {
+			node = "PRIVATE_SENTINEL\x1b[2J"
+		}
+		send(deployEvent{Kind: "run", Host: i, Target: fmt.Sprintf("192.0.2.%d", i), Node: node})
+	}
+	initial := v.frame(105, 24, v.last, false)
+	v.draw(initial, 24)
+	buf.Reset()
+	v.draw(initial, 24)
+	if buf.Len() != 0 {
+		t.Fatal("unchanged frame redrawn")
+	}
+	send(deployEvent{Kind: "item", Host: 1, Item: "grafana.ini.j2 -> /etc/grafana/grafana.ini", Length: 4, Outcome: "changed", Bytes: new(int64(1024))})
+	if rows := strings.Join(v.hostRows(150, 14, v.last), "\n"); !strings.Contains(rows, "grafana.ini.j2 -> /etc/grafana/grafana.ini · item 1/4 · changed · 1024 bytes") {
+		t.Fatal(rows)
+	}
+	send(deployEvent{Kind: "item", Host: 1, Item: "dashboard.yml", Length: 4, Outcome: "ok", Bytes: new(int64(256))})
+	send(deployEvent{Kind: "retry", Host: 2})
+	send(deployEvent{Kind: "changed", Host: 7})
+	send(deployEvent{Kind: "skip", Host: 3})
+	current := v.frame(105, 24, v.last, false)
+	screen := strings.Join(current, "\n")
+	for _, label := range []string{v.began.Format("15:04:05"), "Elapsed", "25%", "INFRA INIT  /  sync grafana dashboards", "Nodename", "Module", "dashboard.yml · item 2/4 · ok · 256 bytes", "retry 1", "CHANGED", "SKIP"} {
+		if !strings.Contains(screen, label) {
+			t.Errorf("missing %q\n%s", label, screen)
+		}
+	}
+	if strings.Contains(screen, "PRIVATE") || strings.Contains(screen, " Events ") || strings.Contains(screen, "item 1/4") || len(v.events) > 0 || len(current) != len(initial) {
+		t.Fatal(screen)
+	}
+	if current[10] != strings.Repeat("─", 105) || !strings.HasPrefix(current[11], "Task 1   elapsed ") || current[12] != current[10] ||
+		!strings.HasPrefix(current[13], "INFRA INIT  /  sync grafana dashboards") || !strings.HasSuffix(current[13], "[grafana]") ||
+		strings.Join(strings.Fields(current[14]), " ") != "IP Nodename Status Module Message" {
+		t.Fatal("expected status and divider between milestones and task", screen)
+	}
+	table := strings.Join(current[14:], "\n")
+	if strings.Contains(strings.ToLower(table), "elapsed") || strings.Contains(table, "[grafana]") || strings.Contains(screen, "Provision Grafana") {
+		t.Fatal("timer repeated in host table", screen)
+	}
+	found, module := 0, -1
+	for i, line := range current {
+		if !strings.HasPrefix(line, "192.0.2.") {
+			continue
+		}
+		found++
+		if found == 1 {
+			module = strings.Index(line, "copy")
+		}
+		if strings.Fields(line)[0] != strings.Fields(initial[i])[0] || module < 0 || strings.Index(line, "copy") != module {
+			t.Fatal("host or module moved", line, screen)
+		}
+	}
+	if found != 7 {
+		t.Fatal(screen)
+	}
+	v.draw(current, 24)
+	if strings.Contains(buf.String(), "Plan 30") || strings.Contains(buf.String(), "Prepare") || strings.Contains(buf.String(), "\x1b[J") || strings.Contains(buf.String(), "\n") {
+		t.Fatal("redrawing unchanged lines", buf.String())
+	}
+	for i := 1; i <= 6; i++ {
+		send(deployEvent{Kind: "ok", Host: i})
+	}
+	if len(v.hostRows(100, 20, v.last)) != 8 || len(v.waiting) != 0 {
+		t.Fatal("completed rows disappeared")
+	}
+	for _, width := range []int{36, 42, 55, 66, 80, 100} {
+		for h := 5; h <= 28; h++ {
+			rows := v.frame(width, h, v.last, false)
+			if len(rows) > h {
+				t.Fatal("too many rows", h, rows)
+			}
+			for _, row := range rows {
+				if utf8.RuneCountInString(row) > width {
+					t.Fatalf("overflow %d: %q", width, row)
+				}
+			}
+		}
+	}
+	send(deployEvent{Kind: "task", Label: "private", Action: "copy", Name: "sync grafana dashboards"})
+	send(deployEvent{Kind: "ok", Host: 8, Target: "192.0.2.8"})
+	rows := strings.Join(v.frame(100, 24, v.last, false), "\n")
+	if strings.Contains(rows, "Nodename") || strings.Contains(rows, "copy") || strings.Contains(rows, "dashboard") || !strings.Contains(rows, "Protected task") || strings.Count(rows, "192.0.2.") != 1 {
+		t.Fatal(rows)
+	}
+}
+
+func TestDeployTaskMessages(t *testing.T) {
+	v, _ := testDeployView()
+	send := func(e deployEvent) {
+		e.Seq = v.seq + 1
+		v.observe(e, v.last.Add(time.Second))
+	}
+	send(deployEvent{Kind: "play", Label: "INFRA INIT"})
+	send(deployEvent{Kind: "task", Label: "grafana", Name: "wait for grafana service online", Action: "uri"})
+	send(deployEvent{Kind: "run", Host: 1, Target: "10.10.10.10", Node: "pg-meta-1"})
+	for i, outcome := range []string{"skipped", "failed", "ok"} {
+		send(deployEvent{Kind: "item", Host: 1, Length: 3, Outcome: outcome, HTTP: []int{0, 503, 200}[i]})
+		rows := v.hostRows(79, 8, v.last)
+		want := []string{"item 1/3 · skipped", "item 2/3 · failed · HTTP 503", "item 3/3 · ok · HTTP 200"}[i]
+		if len(rows) != 2 || !strings.Contains(rows[1], want) || len(v.waiting) != 1 {
+			t.Fatal(rows)
+		}
+	}
+	send(deployEvent{Kind: "failed", Host: 1})
+	if row := v.hostRows(79, 8, v.last)[1]; !strings.Contains(row, "3 items") || strings.Contains(row, "HTTP 200") || len(v.waiting) != 0 {
+		t.Fatal(row)
+	}
+	for _, tc := range []struct {
+		action string
+		event  deployEvent
+		want   string
+	}{
+		{"command", deployEvent{RC: new(0)}, "rc=0"},
+		{"shell", deployEvent{RC: new(2)}, "rc=2"},
+		{"package", deployEvent{State: "current"}, "Nothing to do"},
+		{"systemd", deployEvent{State: "started"}, "started"},
+		{"systemd", deployEvent{State: "secret\x1b[2J"}, ""},
+		{"secret", deployEvent{State: "started", HTTP: 200, RC: new(0)}, ""},
+		{"uri", deployEvent{HTTP: 700}, ""},
+	} {
+		if got := tc.event.moduleMessage(tc.action); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.action, got, tc.want)
+		}
+	}
+}
+
+func TestDeployHeadingAndLongItem(t *testing.T) {
+	v, _ := testDeployView()
+	send := func(e deployEvent) {
+		e.Seq = v.seq + 1
+		v.apply(e, v.last)
+	}
+	send(deployEvent{Kind: "play", Label: "ETCD INIT"})
+	send(deployEvent{Kind: "task", Name: "generate etcd config", Label: "etcd_config", Tag: "etcd_config_file", Action: "template"})
+	send(deployEvent{Kind: "run", Host: 1, Target: "10.10.10.10", Node: "pg-meta-1"})
+	item := "etcd.conf -> /etc/etcd/etcd.conf mode=0644 owner=etcd group=etcd " + strings.Repeat("extra ", 10) + "last"
+	send(deployEvent{Kind: "item", Host: 1, Item: item, Outcome: "changed"})
+	for _, width := range []int{60, 79, 144, 200, 238} {
+		title := v.taskHeading(width)
+		if !strings.HasPrefix(title, "ETCD INIT  /  generate etcd config") || !strings.HasSuffix(title, "[etcd_config_file]") || len(title) != width {
+			t.Fatal(title)
+		}
+		row := v.hostRows(width, 6, v.last)[1]
+		if strings.Contains(row, "[etcd_") || utf8.RuneCountInString(row) != width || strings.ContainsAny(row, "\r\n") {
+			t.Fatal(row)
+		}
+		if width <= 144 && !strings.HasSuffix(row, "…") || width >= 200 && !strings.Contains(row, item+" · item 1 · changed") {
+			t.Fatal(row)
+		}
+	}
+	send(deployEvent{Kind: "changed", Host: 1})
+	if row := v.hostRows(238, 6, v.last)[1]; !strings.Contains(row, item+" · 1 item") {
+		t.Fatal(row)
+	}
+	if fit("目录文件", 6) != "目录… " || fit("目录文件", 5) != "目录…" {
+		t.Fatal("wide characters broke clipping")
+	}
+	for _, unsafe := range []string{"postgres://admin:pass@host/db", "word\nforged", "x\x1b[2J", "password=hidden", "secret-value"} {
+		send(deployEvent{Kind: "task", Name: unsafe, Tag: unsafe, Action: "copy"})
+		send(deployEvent{Kind: "item", Host: 1, Item: unsafe})
+		if strings.Contains(strings.Join(v.frame(180, 24, v.last, false), "\n"), unsafe) {
+			t.Fatalf("displayed %q", unsafe)
+		}
+	}
+}
+
+// Observe the pipe itself so even a short-lived item and a protected task
+// are covered independently of the terminal refresh interval.
+func TestDeployAnsibleDisplayFields(t *testing.T) {
+	exe := os.Getenv("PIG_TEST_ANSIBLE")
+	if exe == "" {
+		t.Skip("PIG_TEST_ANSIBLE not set")
+	}
+	dir := t.TempDir()
+	setupFile(t, filepath.Join(dir, "ansible.cfg"), "[defaults]\n")
+	setupFile(t, filepath.Join(dir, "templates", "packages.j2"), "patroni postgresql18-contrib\n")
+	setupFile(t, filepath.Join(dir, "deploy.yml"), `
+- name: ETCD INIT
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    target_name: PRIVATE_SENTINEL
+    target_value: violet-orchid-938
+    entries: [{name: "{{ target_value }}"}, {key: "{{ target_value }}"}]
+  tasks:
+    - name: generate etcd config
+      tags: [etcd_config_file, etcd_config]
+      debug: {msg: "{{ config_file }}"}
+      loop_control: {loop_var: config_file, label: "{{ config_file.password }}"}
+      loop:
+        - {src: etcd.conf, dest: /etc/etcd/etcd.conf, mode: "0644", password: PRIVATE_SENTINEL}
+    - name: check {{ target_name }}
+      debug: {msg: PRIVATE_SENTINEL}
+      loop: [postgresql18-server, "postgres://admin:PRIVATE_SENTINEL@example/db"]
+    - name: check status output
+      debug: {msg: "all database services are ready"}
+    - name: check mapped items
+      debug: {msg: "{{ item }}"}
+      loop: "{{ entries }}"
+    - name: check templated items
+      debug: {msg: "{{ item }}"}
+      loop:
+        - {src: "{{ target_value }}", dest: "/tmp/{{ target_value }}"}
+        - "{{ target_value }}"
+    - name: download repo packages
+      shell: ":"
+      loop: "{{ lookup('template', 'packages.j2').splitlines() | reject('equalto', '') | list }}"
+    - name: protect config
+      no_log: true
+      debug: {msg: "{{ item }}"}
+      loop: [never-shown]
+`)
+	cmd := exec.Command(exe, "-i", "localhost,", "deploy.yml")
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "ANSIBLE_CONFIG=" + filepath.Join(dir, "ansible.cfg")}
+	reader, cleanup, err := prepareDeployCallback(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ExtraFiles[0].Close()
+	_ = reader.SetReadDeadline(time.Now().Add(20 * time.Second))
+	body, err := io.ReadAll(reader)
+	if runErr := cmd.Wait(); runErr != nil || err != nil {
+		t.Fatalf("command %v, read %v", runErr, err)
+	}
+	for _, forbidden := range []string{"PRIVATE_SENTINEL", "postgres://", "never-shown", "protect config", "violet-orchid-938"} {
+		if bytes.Contains(body, []byte(forbidden)) {
+			t.Fatal("callback exposed protected data")
+		}
+	}
+	for _, want := range []string{"generate etcd config", "etcd_config_file", "etcd.conf -> /etc/etcd/etcd.conf mode=0644", "check {{ target_name }}", "postgresql18-server", "patroni postgresql18-contrib", "all database services are ready"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Fatalf("missing %q in events: %s", want, body)
 		}
 	}
 }

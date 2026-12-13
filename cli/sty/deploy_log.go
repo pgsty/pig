@@ -129,13 +129,20 @@ func (t *deployTranscript) finish(out io.Writer, quiet bool) {
 // Native text can contain wide characters. Budget conservatively so even
 // wide cells and emoji stay inside the redrawn region.
 func clipNative(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	last := 0
 	for i, r := range s {
+		if width > 0 {
+			last = i
+		}
 		width--
 		if r > 127 {
 			width--
 		}
 		if width < 0 {
-			return s[:i]
+			return s[:last] + "…"
 		}
 	}
 	return s

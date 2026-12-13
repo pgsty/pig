@@ -58,6 +58,7 @@ var deployPlays = [...]struct {
 	{"NODE MONITOR", nodeMonitor, nodeMonitor}, {"ETCD INIT", etcdSetup, etcdSetup},
 	{"VAULT INIT", vaultSetup, vaultSetup}, {"MINIO INIT", objectStore, objectStore},
 	{"PGSQL INIT", pgInstall, pgMonitor},
+	{"INFRA", nodeID, nodeMonitor}, // infra.yml combines several roles in one play
 }
 
 // The callback sends literal keys only. Specific tags precede inherited
@@ -73,6 +74,7 @@ var deployTasks = []struct {
 	{"ca_cert", "Sign CA certificate", localCA},
 	{"repo_check", "Check local repository", repoCheck},
 	{"repo_prepare", "Prepare local repository", repoCheck},
+	{"repo_url_pkg", "Download repository files", repoBuild},
 	{"repo_pkg", "Download repository packages", repoBuild},
 	{"repo_create", "Build repository index", repoBuild},
 	{"repo_build", "Prepare software repository", repoBuild},
@@ -157,7 +159,7 @@ var deployTasks = []struct {
 // tasks that inherit the same role tag.
 var deployActions = strings.Fields(`assert apt apt_repository apt_key archive authorized_key blockinfile
 	command copy cron debug dnf fail file find get_url git group hostname include_role include_tasks
-	ini_file lineinfile meta mount openssl_privatekey package package_facts pause ping pip raw
+	ini_file lineinfile meta modprobe mount openssl_privatekey package package_facts pause ping pip raw
 	reboot replace script service service_facts set_fact setup shell slurp stat synchronize sysctl
 	systemd systemd_service template timezone unarchive uri user wait_for yum yum_repository`)
 
@@ -176,9 +178,14 @@ func deployLabels() string {
 type deployEvent struct {
 	Seq, Host, Total, Position, End         int
 	Kind, Label, Name, Action, Target, Node string
-	Parallel                                bool
+	Tag, Item, Path, Message                string
+	Parallel, Direct                        bool
 	Hosts, OK, Changed, Skipped             int
 	Failures, Unreachable, Ignored, Rescued int
+	Outcome, State                          string
+	Length, HTTP                            int
+	RC                                      *int
+	Bytes                                   *int64
 }
 
 type deployMark struct {
@@ -186,15 +193,30 @@ type deployMark struct {
 }
 
 type deployHost struct {
-	id       int
-	result   string
-	duration time.Duration
-	items    int
+	id                    int
+	result, message, item string
+	items, retries        int
+	size                  *repoSize
 }
 
-const maxDeployHostRows = 4
-
 var deployHostPart = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
+var (
+	deployText      = regexp.MustCompile(`^[\p{L}\p{N}_ .,+&/(){}|:~*=>…-]+$`)
+	deployTag       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
+	deploySensitive = regexp.MustCompile(`(?i)password|passwd|pgpass|secret|token|credential|authorization|bearer |private[_-]|dbuser\.|://|[a-zA-Z0-9_]{48,}`)
+)
+
+func validDeployText(s string) bool {
+	return len(s) > 0 && len(s) <= 4095 && deployText.MatchString(s) && !deploySensitive.MatchString(s)
+}
+
+func joinDeployMessage(left, right string) string {
+	if left == "" || right == "" {
+		return left + right
+	}
+	return left + " · " + right
+}
 
 // Revalidate the callback field at the terminal boundary. In particular
 // reject scoped IPv6, user@host strings, ports and terminal controls.
@@ -202,7 +224,7 @@ func deployTarget(value string) string {
 	if addr, err := netip.ParseAddr(value); err == nil && addr.Zone() == "" {
 		return addr.String()
 	}
-	if len(value) > 63 || strings.Trim(value, "0123456789.") == "" {
+	if len(value) > 63 || strings.Trim(value, "0123456789.") == "" || deploySensitive.MatchString(value) {
 		return ""
 	}
 	for _, part := range strings.Split(value, ".") {
@@ -221,23 +243,26 @@ type deployCheck struct {
 }
 
 type deployState struct {
-	began, last, taskStart      time.Time
-	seq, plays, tasks           int
-	total, position, playEnd    int
-	tag, action                 string
-	play, step                  int // -1 for unrecognized plays
-	title, issue                string
-	marks                       [len(deploySteps)]deployMark
-	targets                     map[int]string
-	waiting                     map[int]time.Time
-	recent                      []deployHost
-	nodes                       map[int]string
-	hosts                       map[int]*deployHost
-	ok, skipped, retries, items int
-	recap                       deployEvent
-	incomplete, parallel        bool
-	check                       *deployCheck
-	checks                      [3]deployCheck
+	began, last, taskStart           time.Time
+	seq, plays, tasks                int
+	total, position, playEnd         int
+	tag, action, taskName, playTitle string
+	download                         bool
+	play, step                       int // -1 for unrecognized plays
+	title, issue                     string
+	marks                            [len(deploySteps)]deployMark
+	targets                          map[int]string
+	nodes                            map[int]string
+	direct                           map[int]bool
+	reached                          map[string]bool
+	waiting                          map[int]time.Time
+	rows                             []*deployHost
+	hosts                            map[int]*deployHost
+	ok, skipped, retries, items      int
+	recap                            deployEvent
+	incomplete, parallel             bool
+	check                            *deployCheck
+	checks                           [3]deployCheck
 }
 
 // Use the run-local ID for accounting even when two aliases share an IP.
@@ -249,20 +274,34 @@ func (s *deployState) hostLabel(id int) string {
 }
 
 func (s *deployState) playName() string {
+	if s.playTitle != "" {
+		return s.playTitle
+	}
 	if s.play >= 0 {
 		return deployPlays[s.play].name
 	}
 	return fmt.Sprintf("PLAY %d", s.plays)
 }
 
+// Prefer the same validated source name in the live view, event history
+// and failure summary. Older callbacks may only provide a known label.
+func (s *deployState) taskLabel() string {
+	if s.taskName != "" {
+		return s.taskName
+	}
+	return s.title
+}
+
 func (s *deployState) resetTask(now time.Time) {
 	s.taskStart = now
 	clear(s.waiting)
 	clear(s.hosts)
-	s.recent = s.recent[:0]
+	s.rows = s.rows[:0]
 	s.check = nil
 	s.tag = ""
 	s.action = ""
+	s.taskName = ""
+	s.download = false
 	s.ok, s.skipped, s.retries, s.items = 0, 0, 0, 0
 }
 
@@ -284,6 +323,20 @@ func (s *deployState) beginTask(e deployEvent, now time.Time) {
 	if slices.Contains(deployActions, e.Action) {
 		s.action = e.Action
 	}
+	if validDeployText(e.Name) {
+		s.taskName = e.Name
+	}
+	// A known task name can refine the step without replacing its real tag.
+	for _, task := range deployTasks {
+		if task.key == e.Label && !strings.Contains(task.key, " ") {
+			s.tag = task.key
+			break
+		}
+	}
+	s.download = s.tag == "repo_pkg" || s.tag == "repo_url_pkg" || e.Name == "download repo packages"
+	if deployTag.MatchString(e.Tag) && !deploySensitive.MatchString(e.Tag) {
+		s.tag = e.Tag
+	}
 	if s.play >= 0 && deployPlays[s.play].first == pgInstall {
 		switch e.Name {
 		case "check postgres primary ready", "recheck postgres primary ready":
@@ -303,7 +356,6 @@ func (s *deployState) beginTask(e deployEvent, now time.Time) {
 				continue
 			}
 			s.title = task.title
-			s.tag = task.key
 			if s.play >= 0 {
 				play := deployPlays[s.play]
 				if play.first <= task.step && task.step <= play.last {
@@ -315,21 +367,96 @@ func (s *deployState) beginTask(e deployEvent, now time.Time) {
 	}
 }
 
-func (s *deployState) hostEvent(e deployEvent) {
+// Keep a slot through completion, including skipped hosts and results for
+// which an older callback omitted the start. Forks can join a task in waves.
+func (s *deployState) hostEvent(e deployEvent, now time.Time) {
 	if s.targets[e.Host] == "" {
 		s.targets[e.Host] = deployTarget(e.Target)
+		s.direct[e.Host] = e.Direct
 	}
 	if node := deployTarget(e.Node); node != "" && node != s.targets[e.Host] {
 		if _, err := netip.ParseAddr(node); err != nil {
 			s.nodes[e.Host] = node
 		}
 	}
-	if e.Kind == "item" {
-		if s.hosts[e.Host] == nil {
-			s.hosts[e.Host] = &deployHost{id: e.Host}
-		}
-		s.hosts[e.Host].items++
+	h := s.hosts[e.Host]
+	if h == nil {
+		h = &deployHost{id: e.Host}
+		s.hosts[e.Host] = h
+		s.rows = append(s.rows, h)
 	}
+	if _, active := s.waiting[e.Host]; !active && e.Kind == "run" {
+		*h = deployHost{id: e.Host, result: "running"}
+	}
+	h.message = e.moduleMessage(s.action)
+	if s.action != "" && strings.HasPrefix(e.Path, "/") && validDeployText(e.Path) {
+		h.message = joinDeployMessage(e.Path, h.message)
+	}
+	switch e.Kind {
+	case "run", "retry", "item":
+		if _, active := s.waiting[e.Host]; !active {
+			s.waiting[e.Host] = now
+		}
+		if e.Kind == "retry" {
+			h.retries++
+			h.result = "retry"
+		} else if e.Kind == "item" {
+			h.items++
+			h.item = ""
+			if s.action != "" && validDeployText(e.Item) {
+				h.item = e.Item
+			}
+			h.result = "running"
+			h.message = e.itemMessage(h.items, h.message)
+		}
+	case "ok", "changed", "skip", "failed", "unreachable", "ignored":
+		h.result = e.Kind
+		delete(s.waiting, e.Host)
+	}
+}
+
+// Build a short message from typed observations, never a free-form Ansible
+// result, module argument or loop value. Only the last item stays on screen.
+func (e deployEvent) moduleMessage(action string) string {
+	switch action {
+	case "debug":
+		if validDeployText(e.Message) {
+			return e.Message
+		}
+	case "command", "shell", "script", "raw":
+		if e.RC != nil && *e.RC >= -255 && *e.RC <= 255 {
+			return fmt.Sprintf("rc=%d", *e.RC)
+		}
+	case "uri", "get_url":
+		if e.HTTP >= 100 && e.HTTP <= 599 {
+			return fmt.Sprintf("HTTP %d", e.HTTP)
+		}
+	case "service", "systemd", "systemd_service":
+		switch e.State {
+		case "started", "stopped", "restarted", "reloaded":
+			return e.State
+		}
+	case "package", "apt", "dnf", "yum":
+		if e.State == "current" {
+			return "Nothing to do"
+		}
+	}
+	if (action == "copy" || action == "template" || action == "get_url") && e.Bytes != nil && *e.Bytes >= 0 {
+		return fmt.Sprintf("%d bytes", *e.Bytes)
+	}
+	return ""
+}
+
+func (e deployEvent) itemMessage(n int, message string) string {
+	item := fmt.Sprintf("item %d", n)
+	if e.Length >= n {
+		item += fmt.Sprintf("/%d", e.Length)
+	}
+	switch e.Outcome {
+	case "ok", "changed", "skipped", "failed":
+		item += " · " + e.Outcome
+	}
+	return joinDeployMessage(item, message)
 }
 
 func (s *deployState) apply(e deployEvent, now time.Time) {
@@ -338,7 +465,7 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 	}
 	s.seq, s.last = e.Seq, now
 	if e.Host > 0 {
-		s.hostEvent(e)
+		s.hostEvent(e, now)
 	}
 	if e.Position > 0 && e.Position <= s.total {
 		s.position = max(s.position, e.Position)
@@ -349,6 +476,10 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 		s.total = e.Total
 	case "play":
 		s.plays++
+		s.playTitle = ""
+		if validDeployText(e.Name) {
+			s.playTitle = e.Name
+		}
 		s.play, s.step, s.playEnd = -1, -1, e.End
 		for i, play := range deployPlays {
 			if play.name == e.Label {
@@ -376,9 +507,6 @@ func (s *deployState) apply(e deployEvent, now time.Time) {
 	case "task":
 		s.beginTask(e, now)
 	case "run", "retry":
-		if _, ok := s.waiting[e.Host]; !ok {
-			s.waiting[e.Host] = now
-		}
 		if e.Kind == "retry" {
 			s.retries++
 		}
@@ -405,12 +533,11 @@ func (s *deployState) result(e deployEvent) {
 		}
 		s.check.results[e.Host] = e.Kind == "ok" || e.Kind == "changed"
 	}
-	if start, ok := s.waiting[e.Host]; ok && len(s.recent) < maxDeployHostRows {
-		s.recent = append(s.recent, deployHost{id: e.Host, result: e.Kind, duration: s.last.Sub(start)})
-	}
-	delete(s.waiting, e.Host)
 	switch e.Kind {
 	case "ok", "changed":
+		if s.direct[e.Host] {
+			s.reached[s.targets[e.Host]] = true
+		}
 		s.ok++
 		if s.step >= 0 {
 			s.marks[s.step].ran = true
@@ -423,7 +550,7 @@ func (s *deployState) result(e deployEvent) {
 		if s.step >= 0 {
 			s.marks[s.step].issue = true
 		}
-		s.issue = fmt.Sprintf("%s (%s)  %s / %s", s.hostLabel(e.Host), e.Kind, s.playName(), s.title)
+		s.issue = fmt.Sprintf("%s (%s)  %s / %s", s.hostLabel(e.Host), e.Kind, s.playName(), s.taskLabel())
 	}
 }
 
@@ -432,8 +559,8 @@ func (s *deployState) summary() string {
 	if r.Kind == "" {
 		return "No Ansible recap received. Progress unavailable."
 	}
-	line := fmt.Sprintf("%d hosts  ok %d  changed %d  skipped %d  failed %d  unreachable %d",
-		r.Hosts, r.OK, r.Changed, r.Skipped, r.Failures, r.Unreachable)
+	line := fmt.Sprintf("%s  ok %d  changed %d  skipped %d  failed %d  unreachable %d",
+		hostCount(r.Hosts), r.OK, r.Changed, r.Skipped, r.Failures, r.Unreachable)
 	if r.Rescued > 0 || r.Ignored > 0 {
 		line += fmt.Sprintf("  rescued %d  ignored %d", r.Rescued, r.Ignored)
 	}

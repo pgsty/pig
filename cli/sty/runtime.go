@@ -203,12 +203,15 @@ type DeployOptions struct {
 	Structured                      bool
 	Verbosity                       int
 	NoLog                           bool
+	inventoryRevision               string
 }
 
 func Deploy(opts DeployOptions) error {
 	if _, err := exec.LookPath("ansible-playbook"); err != nil {
-		logrus.Errorf("ansible-playbook command not found: %v", err)
-		logrus.Infof("have you run: pig sty boot to install ansible?")
+		if !opts.Structured {
+			logrus.Errorf("ansible-playbook command not found: %v", err)
+			logrus.Infof("have you run: pig sty boot to install ansible?")
+		}
 		return commandFailed(output.CodeStyDeployDependencyMissing, err)
 	}
 
@@ -216,7 +219,7 @@ func Deploy(opts DeployOptions) error {
 	if err != nil {
 		return err
 	}
-	if opts.Verbosity > -2 {
+	if !opts.Structured && opts.Verbosity >= deployOverview {
 		logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
 	}
 	return commandFailed(output.CodeStyDeployFailed, runDeployment(opts, playbookName))

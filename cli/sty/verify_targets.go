@@ -27,7 +27,7 @@ type probeHost struct {
 
 var probeKeys = []string{
 	"minio_cluster", "minio_https", "minio_port", "vault_port",
-	"ansible_host", "ansible_ssh_host",
+	"ansible_host", "ansible_ssh_host", "repo_home", "repo_name",
 	"pg_cluster", "pg_role", "pg_port", "patroni_enabled", "patroni_mode", "patroni_port", "patroni_ssl_enabled",
 	"pgbouncer_enabled", "pgbouncer_port", "grafana_enabled", "grafana_port", "vmetrics_enabled", "vmetrics_port", "etcd_port",
 }

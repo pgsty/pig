@@ -19,6 +19,7 @@ import (
 
 	"pig/internal/output"
 	"pig/internal/utils"
+	"pig/inventory"
 )
 
 //go:embed assets/pig_progress.py
@@ -26,10 +27,19 @@ var deployCallback []byte
 
 // The signed count is also the Ansible verbosity for positive levels.
 const (
-	deployOverview = iota - 1
+	deployErrorsOnly = iota - 3
+	deployRecapOnly
+	deployOverview
 	deployHostTable
 	deployEventWindow
+	deployNativeWindow
+	deployNativeStream
 )
+
+// RawOutput gives Ansible the terminal at high verbosity in text mode.
+func (opts DeployOptions) RawOutput() bool {
+	return !opts.Structured && (opts.Progress == "raw" || opts.Verbosity >= deployNativeStream)
+}
 
 func ValidDeployProgress(mode string) bool {
 	switch mode {
@@ -37,6 +47,23 @@ func ValidDeployProgress(mode string) bool {
 		return true
 	}
 	return false
+}
+
+// Ancillary observations must not adopt new targets or ports from a
+// replacement inventory. Ansible still receives the original -i argument.
+func (opts *DeployOptions) pinInventory() {
+	doc, _ := inventory.Load(opts.PigstyConfig)
+	opts.inventoryRevision = doc.Revision() // empty for a non-static source
+}
+
+func (opts *DeployOptions) prepareObservations(view *deployView) {
+	sample := view.terminal != nil && view.level >= deployHostTable && view.playbook != "slim.yml"
+	if sample {
+		opts.pinInventory()
+	}
+	if sample && opts.inventoryRevision != "" {
+		view.repo = &repoMonitor{opts: *opts}
+	}
 }
 
 func runDeployment(opts DeployOptions, playbook string) (runErr error) {
@@ -47,6 +74,7 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 	// for the copy goroutines once ansible-playbook itself has exited.
 	cmd.WaitDelay = time.Second
 	log := &deployTranscript{}
+	logShown := false
 	if !opts.NoLog {
 		var err error
 		log.file, err = newDeployLog()
@@ -58,23 +86,50 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 			if opts.Structured {
 				out = io.Discard
 			}
-			log.finish(out, opts.Verbosity == -3 && runErr == nil)
+			log.finish(out, logShown || opts.Verbosity == deployErrorsOnly && runErr == nil)
 		}()
 	}
 
+	view := opts.prepareDisplay(cmd, log, playbook)
+	logShown = view.live() && log.file != nil
+	if logShown {
+		fmt.Fprintln(view.out, "  Ansible log:", log.file.Name())
+	}
+	events, cleanup, err := prepareDeployCallback(cmd)
+	if err != nil {
+		if view.level >= deployOverview {
+			fmt.Fprintln(os.Stderr, "Progress unavailable. Running Ansible once without events.")
+		}
+	} else {
+		defer cleanup()
+		opts.prepareObservations(view)
+	}
+	err = waitDeployment(observeDeployment(cmd, events, view), log)
+	if err == nil && !view.incomplete && view.recap.Kind == "recap" && view.recap.Hosts == 0 {
+		err = commandFailedf(output.CodeStyDeployNoHosts, "Ansible processed no hosts. Check the playbook and pig inv desc")
+	}
+	if !opts.Structured && !opts.RawOutput() && cmd.Process == nil {
+		fmt.Fprintln(view.out, "Could not start ansible-playbook. Check the executable and the Pigsty directory.")
+	}
+	if !opts.RawOutput() {
+		view.finish(time.Now(), err)
+	}
+	return err
+}
+
+func (opts DeployOptions) prepareDisplay(cmd *exec.Cmd, log *deployTranscript, playbook string) *deployView {
 	cmd.Stdout, cmd.Stderr = log, log
-	silent := opts.Structured || opts.Progress == "raw"
-	if opts.Progress == "raw" && !opts.Structured {
+	if opts.RawOutput() {
 		forwardDeployStreams(cmd, log)
 	}
 	view := newDeployView(os.Stderr, playbook, opts.Progress)
 	view.level = opts.Verbosity
 	view.transcript = log
-	if silent {
+	if opts.Structured || opts.RawOutput() {
 		// Keep only the recap, without changing the native stream.
-		view.level, view.terminal = -3, nil
+		view.level, view.terminal, view.out = deployErrorsOnly, nil, io.Discard
 	}
-	if view.level == 2 {
+	if view.level == deployNativeWindow {
 		if view.terminal != nil {
 			log.tail = make(deployTail, 0, deployTailRows)
 		} else {
@@ -82,26 +137,7 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 			cmd.Stderr = cmd.Stdout
 		}
 	}
-	events, cleanup, err := prepareDeployCallback(cmd)
-	if err != nil {
-		if view.level > -2 {
-			fmt.Fprintln(os.Stderr, "Progress unavailable. Running Ansible once without events.")
-		}
-	} else {
-		defer cleanup()
-	}
-	err = waitDeployment(observeDeployment(cmd, events, view), log)
-	if err == nil && !view.incomplete && view.recap.Kind == "recap" && view.recap.Hosts == 0 {
-		err = commandFailedf(output.CodeStyDeployNoHosts, "Ansible processed no hosts. Check the playbook and pig inv desc")
-	}
-	if silent {
-		return err
-	}
-	if cmd.Process == nil {
-		fmt.Fprintln(view.out, "Could not start ansible-playbook. Check the executable and the Pigsty directory.")
-	}
-	view.finish(time.Now(), err)
-	return err
+	return view
 }
 
 func forwardDeployStreams(cmd *exec.Cmd, log *deployTranscript) {
@@ -262,20 +298,22 @@ func observeDeployment(cmd *exec.Cmd, reader *os.File, view *deployView) error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var refresh <-chan time.Time
-	if view != nil && view.terminal != nil && view.level > -2 {
+	if view != nil && view.live() {
 		tick := time.NewTicker(200 * time.Millisecond)
 		defer tick.Stop()
 		refresh = tick.C
+		defer view.repo.stop()
 		view.redraw(time.Now(), false)
 	}
 	var runErr error
 	for done != nil || events != nil {
 		select {
 		case sig := <-interrupts:
+			_ = cmd.Process.Signal(sig)
 			if view != nil {
 				view.interrupted = true
+				view.repo.stop()
 			}
-			_ = cmd.Process.Signal(sig)
 		case err := <-done:
 			runErr, done = err, nil
 			if events != nil {
@@ -283,6 +321,9 @@ func observeDeployment(cmd *exec.Cmd, reader *os.File, view *deployView) error {
 				_ = reader.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 			}
 		case now := <-refresh:
+			if view.repo != nil && done != nil {
+				view.repo.poll(view, now)
+			}
 			view.redraw(now, false)
 		case event, ok := <-events:
 			if !ok {
@@ -290,6 +331,9 @@ func observeDeployment(cmd *exec.Cmd, reader *os.File, view *deployView) error {
 				continue
 			}
 			view.observe(event, time.Now())
+			if view.repo != nil && !view.downloading() {
+				view.repo.stop()
+			}
 		}
 	}
 	return runErr
