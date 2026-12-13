@@ -33,7 +33,7 @@ func TestOpsEntry(t *testing.T) {
 func runOps(t *testing.T, dir, input string, args ...string) (int, string, string) {
 	t.Helper()
 	proc := exec.Command(os.Args[0], append([]string{"-test.run=^TestOpsEntry$", "--"}, args...)...)
-	proc.Env = append(os.Environ(), "PIG_OPS_ENTRY=1", "GORACE=atexit_sleep_ms=0", "HOME="+dir, "PIGSTY_CONFIG=", "PIGSTY_HOME=", "PIGSTY_INVENTORY=", "PIG_NON_INTERACTIVE=1", "TEST_PW=ops-canary", "PGPASSWORD=unrelated-canary", "PATH="+dir)
+	proc.Env = cleanSubprocessEnv(t, "PIG_OPS_ENTRY=1", "HOME="+dir, "PIGSTY_CONFIG=", "PIGSTY_HOME=", "PIGSTY_INVENTORY=", "PIG_NON_INTERACTIVE=1", "TEST_PW=ops-canary", "PGPASSWORD=unrelated-canary", "PATH="+dir)
 	proc.Dir = dir
 	proc.Stdin = strings.NewReader(input)
 	var out, diag bytes.Buffer

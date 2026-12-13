@@ -80,7 +80,7 @@ func TestPgRejectsExplicitBlankDataBeforeExecution(t *testing.T) {
 						t.Fatal(err)
 					}
 					child := exec.Command(os.Args[0], "-test.run=^TestPgRejectsExplicitBlankDataBeforeExecution$")
-					child.Env = append(os.Environ(), "PIG_TEST_PG_DATA_ARGS="+string(raw))
+					child.Env = cleanSubprocessEnv(t, "PIG_TEST_PG_DATA_ARGS="+string(raw))
 					if out, err := child.CombinedOutput(); err != nil {
 						t.Fatalf("Cobra rejected blank directory incorrectly: %v\n%s", err, out)
 					}

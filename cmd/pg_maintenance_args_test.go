@@ -21,7 +21,7 @@ func TestPgMaintenanceRejectsConnectionStringsBeforePlanningOrExecution(t *testi
 		for _, format := range []string{"text", "json", "yaml"} {
 			t.Run(format, func(t *testing.T) {
 				child := exec.Command(os.Args[0], "-test.run=^TestPgMaintenanceRejectsConnectionStringsBeforePlanningOrExecution$")
-				child.Env = append(os.Environ(), "PIG_TEST_MAINTENANCE_FORMAT="+format)
+				child.Env = cleanSubprocessEnv(t, "PIG_TEST_MAINTENANCE_FORMAT="+format)
 				if raw, err := child.CombinedOutput(); err != nil {
 					t.Fatalf("%v\n%s", err, raw)
 				}

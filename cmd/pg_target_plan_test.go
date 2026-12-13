@@ -143,7 +143,7 @@ func TestPgPlanAndConfirmationPreserveTarget(t *testing.T) {
 				t.Run(strings.Join(args, " "), func(t *testing.T) {
 					raw, _ := json.Marshal(args)
 					child := exec.Command(os.Args[0], "-test.run=^TestPgPlanAndConfirmationPreserveTarget$")
-					child.Env = append(os.Environ(), "PIG_TEST_TARGET_PLAN_ARGS="+string(raw))
+					child.Env = cleanSubprocessEnv(t, "PIG_TEST_TARGET_PLAN_ARGS="+string(raw))
 					if out, err := child.CombinedOutput(); err != nil {
 						t.Fatalf("%v\n%s", err, out)
 					}
