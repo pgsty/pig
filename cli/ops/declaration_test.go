@@ -243,3 +243,32 @@ func TestOfflinePlans(t *testing.T) {
 		}
 	}
 }
+
+func TestCanceledDeclaration(t *testing.T) {
+	for _, offline := range []bool{true, false} {
+		x := fixture(t, strings.Replace(lab, "pg_users: []", "pg_users: [{name: alice}]", 1))
+		r := request(x, "del-user", "alice")
+		ctx, cancel := context.WithCancel(t.Context())
+		r.Offline, r.Yes = offline, false
+		r.Confirm = func(string) bool {
+			cancel()
+			return true
+		}
+		b := &recorder{}
+		_, result := r.run(ctx, b)
+		cancel()
+		if result.Success || !x.unchanged() || len(b.steps) != 0 || result.Data.(*receipt).Inventory.State != "unchanged" {
+			t.Errorf("offline=%t success=%t unchanged=%t applied=%d", offline, result.Success, x.unchanged(), len(b.steps))
+		}
+	}
+}
+
+func TestCanceledInventorySave(t *testing.T) {
+	x := fixture(t, lab)
+	candidate := fixture(t, lab+"# changed\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if x.save(ctx, candidate.doc) == nil || !x.unchanged() {
+		t.Fatal("a canceled save replaced the inventory")
+	}
+}

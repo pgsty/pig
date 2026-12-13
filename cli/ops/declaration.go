@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"context"
 	"maps"
 	"os"
 	"reflect"
@@ -371,7 +372,7 @@ func (x *index) unchanged() bool {
 }
 
 // Lock the original inode. Waiters re-check its identity after the rename.
-func (x *index) save(candidate *inv.Document) *failure {
+func (x *index) save(ctx context.Context, candidate *inv.Document) *failure {
 	file := x.doc.Name()
 	fd, err := unix.Open(file, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -380,6 +381,10 @@ func (x *index) save(candidate *inv.Document) *failure {
 	defer unix.Close(fd)
 	if unix.Flock(fd, unix.LOCK_EX) != nil || !x.unchanged() {
 		return conflict("inventory changed, review the current revision")
+	}
+	// Confirmation or waiting for the lock may outlive the request.
+	if ctx.Err() != nil {
+		return conflict("operation interrupted before saving inventory")
 	}
 	if err := utils.AtomicWriteFile(file, candidate.Bytes(), x.info.Mode().Perm()&0600); err != nil {
 		return failed("atomic inventory replacement failed")

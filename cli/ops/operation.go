@@ -519,6 +519,9 @@ func (o *operation) authorize(ctx context.Context, b backend) (bool, *failure) {
 			return false, denied
 		}
 	}
+	if ctx.Err() != nil {
+		return false, conflict("operation interrupted before execution")
+	}
 	if !o.x.unchanged() {
 		return false, conflict("inventory changed after selection")
 	}
@@ -549,7 +552,7 @@ func (o *operation) saveDeclaration(ctx context.Context, b backend, rec *receipt
 		}
 	}
 	rec.Steps[0].Started = true
-	if f = o.x.save(candidate); f != nil {
+	if f = o.x.save(ctx, candidate); f != nil {
 		rec.Steps[0].State = "failed"
 		if f.category == output.CAT_OPERATION && !o.x.unchanged() {
 			rec.Inventory.State, rec.Steps[0].State = "unknown", "unknown"
