@@ -366,3 +366,11 @@ func isIPv4(value string) bool {
 	ip := net.ParseIP(value)
 	return ip != nil && ip.To4() != nil
 }
+
+// ValidBusinessName applies the same identifier limits to declarative operations.
+func ValidBusinessName(name string, user bool) bool {
+	if user {
+		return validPigstyUserName(name)
+	}
+	return validPigstyDatabaseName(name)
+}

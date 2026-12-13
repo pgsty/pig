@@ -20,6 +20,11 @@ const (
 	MODULE_FORK   = 190000 // PostgreSQL fork/clone operations (MM=19)
 	MODULE_STY    = 200000 // Pigsty management (MM=20)
 	MODULE_DO     = 210000 // Task orchestration (MM=21)
+	MODULE_PGSQL  = 220000 // Pigsty cluster operations
+	MODULE_NODE   = 230000
+	MODULE_INFRA  = 240000
+	MODULE_ETCD   = 250000
+	MODULE_REDIS  = 260000
 	MODULE_CONFIG = 900000 // Configuration system (MM=90)
 	MODULE_SYSTEM = 990000 // System-level errors (MM=99)
 )

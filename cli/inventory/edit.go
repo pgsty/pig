@@ -345,3 +345,9 @@ func firstDiagnosticMessage(diagnostics []inventory.Diagnostic) string {
 	}
 	return "inventory validation failed"
 }
+
+// CheckCandidate applies the same scoped validation as inventory edit without
+// returning potentially sensitive diagnostics to operation receipts.
+func CheckCandidate(original, candidate *inventory.Document, scope inventory.Path) bool {
+	return len(editBlockingDiagnostics(editRuleDiagnostics(original), editRuleDiagnostics(candidate), scope)) == 0
+}

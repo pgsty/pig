@@ -432,6 +432,8 @@ func renderNewValue(value any, flow bool) (string, error) {
 	switch typed := value.(type) {
 	case nil:
 		return "null", nil
+	case objectList:
+		return string(typed), nil
 	case implicitMapping:
 		if flow {
 			return "{}", nil
