@@ -1,14 +1,13 @@
 package sty
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 
 	"pig/cli/get"
@@ -265,39 +264,43 @@ func (s *Setup) loadExisting(dir string) error {
 
 func (s *Setup) loadTemplate(dir string) error {
 	mode, path, err := resolveTemplatePath(dir, s.opts.Conf.Mode)
-	if err != nil {
-		return commandFailedf(output.CodeStyConfigureTemplateNotFound, "template not found under conf/")
+	if errors.Is(err, errOutsideTemplate) {
+		return setupConflict(err.Error())
 	}
-	root, err := filepath.EvalSymlinks(filepath.Join(dir, "conf"))
 	if err != nil {
-		return err
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || !strings.HasPrefix(real, root+string(os.PathSeparator)) {
-		return setupConflict("template must resolve inside the project's conf directory")
+		return commandFailedf(output.CodeStyConfigureTemplateNotFound, "template not found under conf/. List names with pig sty template")
 	}
 	if !s.install() {
-		s.templateRevision, err = os.Stat(real)
+		s.templateRevision, err = os.Stat(path)
 		if err != nil {
 			return err
 		}
 	}
-	doc, err := inventory.Load(real)
+	doc, err := inventory.Load(path)
 	if err != nil {
 		return commandFailedf(output.CodeStyInventoryInvalid, "could not parse the selected template")
 	}
-	if !s.opts.GenerateSet && customSetupPassword(doc) {
+	if !s.opts.GenerateSet && doc.HasCustomTemplatePassword() {
 		return setupConflict("template contains custom credentials. Choose --generate or --generate=false explicitly")
 	}
 	s.prepared, err = preparePGTemplate(doc, mode, s.pg)
 	if err != nil {
 		return commandFailedf(output.StatusCodeOf(err, output.CodeStyInventoryInvalid), "cannot prepare this template with the selected PostgreSQL major")
 	}
-	s.data.Mode, s.data.PGVersion = mode, formatOptionalPGVersion(s.prepared.EffectivePGVersion)
-	if len(s.ips) > 0 {
-		return s.validateIPs()
+	s.data.Playbook, s.data.FollowUp = recommendedPlaybook(dir, mode), templateFollowUp(mode, s.prepared.Document)
+	if note := templateReview(mode); note != "" {
+		s.warn(note)
 	}
-	return nil
+	s.data.Mode, s.data.PGVersion = mode, formatOptionalPGVersion(s.prepared.EffectivePGVersion)
+	if err := s.validateIPs(); err != nil {
+		return err
+	}
+	if play := templatePlaybook(mode); play != "deploy.yml" {
+		if _, err := resolveDeployPlaybook(dir, play); err != nil {
+			return commandFailedf(output.CodeStyDeployResourceMissing, "%s needs %s in the selected project", mode, play)
+		}
+	}
+	return s.previewScope()
 }
 
 func (s *Setup) validateIPs() error {
@@ -311,77 +314,66 @@ func (s *Setup) validateIPs() error {
 	if err := validateConfigureIPReplacementPlanDoc(doc, mode, s.ips); err != nil {
 		return setupInvalid("IP list conflicts with existing template hosts")
 	}
-	if s.opts.Conf.PrimaryIP != "" {
-		plan := replaceConfigurePlaceholdersDetailed(string(doc.Bytes()), mutationOptions{Mode: mode, PrimaryIPs: s.ips})
-		if len(plan.DiscardedIPs) > 0 {
-			return setupInvalid("more addresses than matching template placeholders")
+	slots := templateHostSlots(mode, doc.Topology())
+	if len(s.ips) > slots && !s.opts.Conf.Skip {
+		unit := "IPs"
+		if slots == 1 {
+			unit = "IP"
 		}
+		return setupInvalid(fmt.Sprintf("%s accepts %d %s, got %d. See pig sty template %s%s", mode, slots, unit, len(s.ips), mode, homeSelector(s.data.Home, s.opts.ExplicitHome != "")))
 	}
 	return nil
 }
 
-func customSetupPassword(doc *inventory.Document) bool {
-	for _, key := range configurePasswordKeys {
-		for _, path := range doc.PathsByKey(key) {
-			value, ok := doc.Lookup(path)
-			if !ok || value.Scalar == nil || !setupExamplePassword(fmt.Sprint(value.Scalar.Value)) {
-				return true
-			}
-		}
+func hostCount(n int) string {
+	if n == 1 {
+		return "1 host"
 	}
-	return false
+	return fmt.Sprintf("%d hosts", n)
 }
 
-func setupExamplePassword(value string) bool {
-	switch value {
-	case "pigsty", "DBUser.DBA", "DBUser.Monitor", "DBUser_Monitor", "DBUser.Replicator", "Patroni.API", "S3User.MinIO", "Etcd.Root":
-		return true
+// Positional IPs bind consecutive declared nodes from .10. A reference,
+// commented example or VIP is never another node.
+func templateHostSlots(mode string, t inventory.Topology) int {
+	if strings.HasPrefix(mode, "build/") {
+		return 0
 	}
-	return strings.HasPrefix(value, "CHANGE_ME_")
+	for i := 0; i < MaxConfigureIPs; i++ {
+		if !slices.Contains(t.Hosts, fmt.Sprintf("10.10.10.%d", 10+i)) {
+			return i
+		}
+	}
+	return MaxConfigureIPs
+}
+
+func (s *Setup) previewScope() error {
+	doc := s.prepared.Document
+	if len(s.ips) > 0 {
+		replaced := replaceConfigurePlaceholdersDetailed(string(doc.Bytes()), mutationOptions{Mode: s.data.Mode, PrimaryIPs: s.ips})
+		candidate, err := inventory.Parse("preview.yml", []byte(replaced.Content))
+		if err != nil {
+			return setupInvalid("cannot map these IPs to template hosts")
+		}
+		doc = candidate
+	}
+	t := doc.Topology()
+	if s.opts.Conf.Generate {
+		t.Review.ExampleCredentials = false
+	}
+	if !s.opts.Conf.Skip && len(s.ips) == 0 && templateHostSlots(s.data.Mode, t) > 0 {
+		// Auto-selection is deferred; only the first slot can be filled.
+		t.Review.ExampleHosts--
+		t.Review.ExampleAdmin = false
+	}
+	s.data.Hosts, s.draft, s.review = len(t.Hosts), t.Draft() || s.opts.Conf.Skip, t.ReviewReason()
+	return nil
 }
 
 func (s *Setup) reviewDraft(doc *inventory.Document) {
-	if s.draft {
-		return
+	t := doc.Topology()
+	s.data.Hosts, s.review = len(t.Hosts), t.ReviewReason()
+	s.draft = s.opts.Conf.Skip || t.Draft()
+	if t.Draft() {
+		s.warn("Review " + t.ReviewReason() + " before deployment.")
 	}
-	if s.opts.Conf.Skip || hasSetupPlaceholders(doc) {
-		s.draft = true
-		s.data.Warnings = append(s.data.Warnings, "Review placeholder addresses or sample credentials before deploying.")
-	}
-}
-
-// Only the ten addresses handled by the template renderer are placeholders.
-func setupPlaceholderAddress(ip string) bool {
-	last, ok := strings.CutPrefix(ip, "10.10.10.")
-	n, err := strconv.Atoi(last)
-	return ok && err == nil && n >= 10 && n < 10+MaxConfigureIPs
-}
-
-func hasSetupPlaceholders(doc *inventory.Document) bool {
-	for _, group := range doc.Inventory().Groups {
-		for _, host := range group.Hosts {
-			if setupPlaceholderAddress(host.Name) {
-				return true
-			}
-		}
-	}
-	for _, path := range doc.PathsByKey("admin_ip") {
-		if value, ok := doc.Lookup(path); ok && value.Scalar != nil && setupPlaceholderAddress(fmt.Sprint(value.Scalar.Value)) {
-			return true
-		}
-	}
-	for _, key := range configurePasswordKeys {
-		for _, path := range doc.PathsByKey(key) {
-			if value, ok := doc.Lookup(path); ok && value.Scalar != nil && setupExamplePassword(fmt.Sprint(value.Scalar.Value)) {
-				return true
-			}
-		}
-	}
-	body := doc.Bytes()
-	for _, token := range configurePasswordTokens {
-		if bytes.Contains(body, []byte(token)) {
-			return true
-		}
-	}
-	return false
 }

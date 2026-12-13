@@ -491,3 +491,21 @@ func checkFixtureSnapshot(t *testing.T, home, inventoryPath string) string {
 	}
 	return strings.Join(entries, "\x00")
 }
+
+func TestDraftCheckDefersRemoteProbes(t *testing.T) {
+	home, path := makeCheckFixture(t, "10.10.10.71")
+	runtime := fakeCheckRuntime()
+	runtime.dial = func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("contacted a template address")
+		return nil, nil
+	}
+	result := checkWithRuntime(CheckOptions{Home: home, Path: path, Profiles: []string{"network", "ssh"}}, runtime)
+	if result.Code != output.CodeInventoryDraft || result.Data.(*CheckData).Ready {
+		t.Fatal(result.Text())
+	}
+	runtime.lookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	result = checkWithRuntime(CheckOptions{Home: home, Path: path}, runtime)
+	if result.Code != output.CodeInventoryCheckDependencyMissing {
+		t.Fatal("draft masked controller failure", result.Text())
+	}
+}

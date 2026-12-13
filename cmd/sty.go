@@ -39,6 +39,7 @@ var (
 	pigstyConfPort            string
 	pigstyConfGenerate        bool
 	pigstyConfMirror          bool
+	pigstyConfForce           bool
 	pigstyGrafanaEndpoint     string
 	pigstyGrafanaUsername     string
 	pigstyGrafanaPassword     string
@@ -49,6 +50,8 @@ var (
 	pigstyGrafanaDryRun       bool
 
 	pigstyDeployProgress string
+	pigstyDeployPlaybook string
+	pigstyDeployPlan     bool
 	pigstyDeployQuiet    int
 	pigstyDeployVerbose  int
 	pigstyDeployNoLog    bool
@@ -70,26 +73,29 @@ var styCmd = &cobra.Command{
 	Long: `Manage the local Pigsty installation, releases, configuration, deployment,
 and controller-side Grafana dashboards.
 
+  pig sty template [NAME] [--pg MAJOR] # compare templates and IP slots
   pig sty setup [CONF [IP...]]         # install, bootstrap and configure without deploying
   pig sty init                         # install Pigsty (~/pigsty by default)
   pig sty boot                         # install Ansible and prepare offline pkg
   pig sty conf                         # generate pigsty.yml through Inventory APIs
-  pig sty deploy                       # immediately run the deployment playbook
+  pig sty deploy [--plan]              # preview or run the installation playbook
+  pig sty verify                       # check declared service endpoints
   pig sty list [version]               # list available Pigsty releases
   pig sty get [version]                # download a Pigsty source tarball
   pig sty grafana [info|list|boot|init|load|dump|clean|lang|style]
 `,
 	Example: `  Get Started: https://pigsty.io/docs/setup/install/
-  pig sty setup --plan         # preview a standard installation
-  pig sty setup                # prepare and verify
-  pig inv edit                 # optional
-  pig sty deploy               # deploy
+  pig sty template             # compare templates (optional)
+  pig sty setup                # prepare the project and controller
+  pig inv summary              # review the declared hosts and roles
+  pig sty deploy --plan        # preview the playbook and targets
+  pig sty deploy               # start deployment
+  pig sty verify               # check declared services
 
-  Or run each step separately:
-  pig sty init                 # extract and init ~/pigsty
-  pig sty boot                 # install ansible & other deps
-  pig sty conf                 # generate pigsty.yml config file
-  pig sty deploy               # run the deploy.yml playbook`,
+  For custom projects, run init, boot and conf separately in place of setup:
+  pig sty init -H /srv/pigsty
+  pig sty boot -H /srv/pigsty
+  pig sty conf -H /srv/pigsty -g`,
 }
 
 func styConfigureVersionSummary() string {
@@ -101,6 +107,9 @@ func styConfigureVersionSummary() string {
 }
 
 var styConfigureLong = fmt.Sprintf(`Configure Pigsty through the native Inventory workflow.
+
+Existing files require confirmation or --force, including -O destinations.
+Write a candidate with -O candidate.yml to compare it before replacing a file.
 
 MODE is equivalent to --conf MODE. Specify the mode either positionally or with
 --conf, not both. Bare names search conf/ first, then ha/, fork/, app/, demo/,
@@ -137,6 +146,26 @@ const styConfigureExample = `
   pig sty conf full -g -O ha.yml     # full HA template with random passwords to ha.yml
 `
 
+func newStyTemplateCommand() *cobra.Command {
+	var major string
+	cmd := &cobra.Command{
+		Use:         "template [name]",
+		Short:       "Compare configuration templates, host counts and playbooks",
+		Long:        "Read this project's conf/ without running Ansible. Before installation, show a short list of built-in examples. IP slots count consecutive host addresses accepted by setup. Use --pg to filter by PostgreSQL major.",
+		Example:     "  pig sty template\n  pig sty template trio\n  pig sty template --pg 17 -H ./pigsty",
+		Annotations: ancsAnn("pig sty template", "query", "stable", "safe", true, "safe", "none", "current", 1000),
+		Args:        projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "pg"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
+				return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyConfigureInvalidArgs, "expected a template name")))
+			}
+			return silentRuntimeError(cmd, handleAuxResult(stycli.Templates(config.PigstyHome, firstArg(args), major)))
+		},
+	}
+	cmd.Flags().StringVar(&major, "pg", "", "filter by PostgreSQL major")
+	return cmd
+}
+
 var pigstySetupCmd = newPigstySetupCommand()
 
 func newPigstySetupCommand() *cobra.Command {
@@ -147,11 +176,12 @@ func newPigstySetupCommand() *cobra.Command {
 		Short: "Prepare and verify a Pigsty controller without deploying",
 		Long: `Install or reuse one Pigsty project, bootstrap the controller and prepare
 <Home>/pigsty.yml. The default template is meta. Supply up to ten IPv4
-addresses after the template, separated by spaces or commas.
+addresses after the template, separated by spaces or commas. Check the
+template's IP slots with pig sty template NAME. Extra addresses are rejected.
 
 Setup rejects -i/--inventory and preserves existing inventories even with
---force. Edit with pig inv edit if needed, then run pig sty deploy.
-Complete draft inventories before deploying. Use sty init, boot and
+--force. Review the hosts with pig inv summary. Complete drafts with pig inv
+edit before deploying. Use sty init, boot and
 conf separately for custom sources, offline packages or output files.`,
 		Example: `  pig sty setup --plan
   pig sty setup
@@ -159,7 +189,7 @@ conf separately for custom sources, offline packages or output files.`,
   pig sty setup trio 10.0.0.10 10.0.0.11 10.0.0.12
   pig sty setup -p /srv/pigsty -n -y -o json`,
 		Annotations: ancsAnn("pig sty setup", "action", "volatile", "unsafe", true, "high", "required", "current", 90000),
-		Args:        rejectEmptySelectors(output.MODULE_STY, "path", "home", "dir", "version", "pg", "domain", "port", "progress"),
+		Args:        projectArgs(output.MODULE_STY, nil, "path", "home", "dir", "version", "pg", "domain", "port", "progress"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return silentRuntimeError(cmd, runPigstySetup(cmd, args, opts, plan, yes))
 		},
@@ -241,31 +271,43 @@ var pigstyInitCmd = &cobra.Command{
 	Short:       "Install Pigsty",
 	Annotations: ancsAnn("pig sty init", "action", "volatile", "unsafe", false, "medium", "recommended", "root", 30000),
 	Aliases:     []string{"i"},
-	Args:        cobra.MaximumNArgs(1),
+	Args:        projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "path", "dir", "version"),
 	Long: `Install a Pigsty release into the target directory.
 
 The version may be supplied positionally or with --version; the default is the
-latest release. Existing targets are preserved unless --force is set. Pigsty Pro
+latest release. --home also selects the destination. If both --path and --home
+are set they must agree. --force preserves pigsty.yml, ansible.cfg and PKI. Pigsty Pro
 requires interactive EULA acceptance or --accept-eula.`,
 	Example: `
   pig sty init                   # install to ~/pigsty with the latest version
-  pig sty init -f                # install and OVERWRITE existing pigsty dir
+  pig sty init -f                # refresh the source in an existing project
   pig sty init -m                # install from mirror source
   pig sty init -p /tmp/pigsty    # install to another location /tmp/pigsty
   pig sty init -v 4.7            # install the latest 4.7.x release
   pig sty init 4                 # get & install specific version v4 latest
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLegacyStructuredKind(output.MODULE_STY, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
-			"path":        pigstyInitPath,
+		path, home := pigstyInitPath, ""
+		if cmd.Flags().Changed("home") {
+			home = config.PigstyHome
+			if !cmd.Flags().Changed("path") {
+				path = ""
+			}
+		}
+		target, err := stycli.InitTarget(path, home)
+		if err != nil {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyInitInvalidArgs, err.Error())))
+		}
+		return runLegacyStructuredContract(output.MODULE_STY, "pig sty init", "pig.sty.init/v1", args, map[string]interface{}{
+			"path":        target,
 			"force":       pigstyInitForce,
 			"mirror":      pigstyInitMirror,
 			"accept_eula": pigstyInitEULA,
 			"version":     pigstyVersion,
 			"dir":         pigstyDownloadDir,
-		}, func() error {
+		}, func() []output.NextAction { return stycli.InitNextActions(target) }, func() error {
 			return pigstyInitExec(stycli.InitOptions{
-				TargetPath:  pigstyInitPath,
+				TargetPath:  target,
 				Force:       pigstyInitForce,
 				Mirror:      pigstyInitMirror,
 				AcceptEULA:  pigstyInitEULA,
@@ -323,12 +365,34 @@ var pigstyBootSSHWorkerCmd = &cobra.Command{
 	},
 }
 
+// Resolve the caller's Home once. A sudo child may have a different HOME,
+// environment and PIG config. Keep flags ahead of a trailing "--".
+func bootstrapHomeArgs(args []string, home string) []string {
+	if home == "" {
+		return args
+	}
+	out := append([]string(nil), args...)
+	if n := len(out); n > 0 && out[n-1] == "--" {
+		out = out[:n-1]
+	}
+	return append(out, "--home="+home)
+}
+
+// A non-root caller with a project always forwards its absolute -H. If the
+// caller had no project, do not adopt a different one from root's config.
+func bootstrapProjectHome(home string, explicit bool) string {
+	if uid := strings.TrimSpace(os.Getenv("SUDO_UID")); !explicit && uid != "" && uid != "0" {
+		return ""
+	}
+	return home
+}
+
 var pigstyBootCmd = &cobra.Command{
 	Use:         "boot",
 	Short:       "Bootstrap Pigsty",
 	Annotations: ancsAnn("pig sty boot", "action", "volatile", "unsafe", true, "medium", "none", "root", 60000),
 	Aliases:     []string{"b", "bootstrap"},
-	Args:        cobra.NoArgs,
+	Args:        projectArgs(output.MODULE_STY, cobra.NoArgs, "home", "path", "region"),
 	Long: `Prepare the local environment for Pigsty deployment.
 
 On Debian 12 and 13, Bootstrap first performs a best-effort en_US.UTF-8 locale
@@ -342,7 +406,8 @@ or --keep is specified.
 
 After Ansible is ready, Pig checks key-based localhost SSH for the invoking
 user. For repairs it reuses a usable key or generates an ECDSA P-384 key at
-~/.ssh/id_ecdsa. If ~/pigsty is missing, Pig initializes it from an available
+~/.ssh/id_ecdsa. When a project is selected, boot preserves it and skips implicit initialization.
+Otherwise, if ~/pigsty is missing, Pig initializes it from an available
 upstream source or local pigsty-v*.tgz archive. Online source downloads show a
 transient progress bar.
 Failures in these best-effort steps are reported as warnings and do not fail the
@@ -353,8 +418,11 @@ command.`,
 			bootRegion = "china"
 		}
 
+		if err := config.CheckProjectPaths(config.PigstyHome); err != nil {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyInitInvalidArgs, err.Error())))
+		}
 		if pigstyBootEUID() != 0 {
-			outcome := pigstyBootReexec(os.Args[1:], os.Stderr)
+			outcome := pigstyBootReexec(bootstrapHomeArgs(os.Args[1:], config.PigstyHome), os.Stderr)
 			if len(outcome.Output) > 0 {
 				if _, err := os.Stdout.Write(outcome.Output); err != nil {
 					return err
@@ -381,6 +449,7 @@ command.`,
 		}
 		result := pigstyBootNativeExec(cmd.Context(), stycli.NativeBootstrapOptions{
 			Region:      bootRegion,
+			ProjectHome: bootstrapProjectHome(config.PigstyHome, cmd.Flags().Changed("home")),
 			PackagePath: pigstyBootPackage,
 			Keep:        pigstyBootKeep,
 		})
@@ -393,10 +462,13 @@ var pigstyConfCmd = &cobra.Command{
 	Short:       "Configure Pigsty",
 	Annotations: ancsAnn("pig sty conf", "action", "volatile", "unsafe", false, "medium", "recommended", "current", 10000),
 	Aliases:     []string{"c", "configure"},
-	Args:        cobra.MaximumNArgs(1),
+	Args:        projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "inventory", "ip", "pg", "version", "output-file", "conf", "port"),
 	Long:        styConfigureLong,
 	Example:     styConfigureExample,
-	RunE: func(_ *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyConfigureInvalidArgs, "expected a template name")))
+		}
 		command := "pig sty conf"
 		confRegion := pigstyConfRegion
 		if pigstyConfMirror {
@@ -409,7 +481,7 @@ var pigstyConfCmd = &cobra.Command{
 				args, styConfigureParams(confRegion, pigstyConfName),
 			)
 		}
-		return runPigstyConfigureNative(confRegion, confMode)
+		return silentRuntimeError(cmd, runPigstyConfigureNative(cmd, confRegion, confMode))
 	},
 }
 
@@ -620,22 +692,42 @@ func styConfigureParams(region, mode string) map[string]interface{} {
 	}
 }
 
-func runPigstyConfigureNative(region, mode string) error {
+func runPigstyConfigureNative(cmd *cobra.Command, region, mode string) error {
 	opts := stycli.ConfigureOptions{
-		PigstyHome:     config.PigstyHome,
-		Mode:           mode,
-		PrimaryIP:      pigstyConfIP,
-		Domain:         pigstyConfDomain,
-		PGVersion:      pigstyConfVer,
-		Region:         region,
-		SSHPort:        pigstyConfPort,
-		OutputFile:     pigstyConfOutput,
-		Skip:           pigstyConfSkip,
-		UseProxy:       pigstyConfProxy,
-		NonInteractive: pigstyConfNonInteractive,
-		Generate:       pigstyConfGenerate,
+		PigstyHome:       config.PigstyHome,
+		Mode:             mode,
+		PrimaryIP:        pigstyConfIP,
+		Domain:           pigstyConfDomain,
+		PGVersion:        pigstyConfVer,
+		Region:           region,
+		SSHPort:          pigstyConfPort,
+		OutputFile:       pigstyConfOutput,
+		Skip:             pigstyConfSkip,
+		UseProxy:         pigstyConfProxy,
+		NonInteractive:   pigstyConfNonInteractive || utils.IsNonInteractive() || !utils.StdinIsTerminal(),
+		Force:            pigstyConfForce,
+		ExplicitHome:     cmd.Flags().Changed("home"),
+		ConfirmOverwrite: highRiskTextConfirm,
+		Generate:         pigstyConfGenerate,
 	}
-	return handleAuxResult(stycli.ConfigureNative(opts))
+	result := stycli.ConfigureNative(opts)
+	if result.Code == output.CodeStyConfConfirmationRequired && !opts.NonInteractive {
+		// The interactive prompt already reported cancellation.
+		return &utils.ExitCodeError{Code: result.ExitCode(), Silent: true}
+	}
+	return handleAuxResult(result)
+}
+
+// Preserve Cobra's completion metadata, but diagnose conflicts before
+// bootstrap or configure initialize OS tools.
+func excludeStyFlags(cmd *cobra.Command, first, second string) {
+	cmd.MarkFlagsMutuallyExclusive(first, second)
+	cmd.Args = cobra.MatchAll(cmd.Args, func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed(first) && cmd.Flags().Changed(second) {
+			return projectInputError(cmd, output.MODULE_STY, "choose either --"+first+" or --"+second)
+		}
+		return nil
+	})
 }
 
 func addStyConfigureFlags(cmd *cobra.Command) {
@@ -645,7 +737,9 @@ func addStyConfigureFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&pigstyConfName, "conf", "c", "", "config template mode (same as positional mode)")
 	cmd.Flags().StringVar(&pigstyConfIP, "ip", "", fmt.Sprintf("up to %d comma-separated IPv4 addresses", stycli.MaxConfigureIPs))
 	cmd.Flags().StringVar(&pigstyConfDomain, "domain", stycli.DefaultConfigureDomain, "replace the i.pigsty placeholder domain")
-	cmd.Flags().StringVarP(&pigstyConfVer, "version", "v", "", "postgres major version")
+	cmd.Flags().StringVar(&pigstyConfVer, "pg", "", "PostgreSQL major version")
+	cmd.Flags().StringVarP(&pigstyConfVer, "version", "v", "", "same as --pg")
+	cmd.Flags().BoolVarP(&pigstyConfForce, "force", "f", false, "replace an existing output file without prompting")
 	cmd.Flags().StringVarP(&pigstyConfRegion, "region", "r", "", "upstream repo region")
 	cmd.Flags().BoolVarP(&pigstyConfMirror, "mirror", "m", false, "same as --region china")
 	cmd.Flags().StringVarP(&pigstyConfOutput, "output-file", "O", "", "output config file path")
@@ -711,6 +805,24 @@ var (
 	pigstyDeployExec       = stycli.Deploy
 )
 
+var pigstyVerifyCmd = &cobra.Command{
+	Use:   "verify",
+	Short: "Check declared Pigsty services after deployment",
+	Long: `Probe declared IPv4 hosts from one static inventory. PostgreSQL and
+PgBouncer answer a protocol handshake. Patroni, Grafana and VictoriaMetrics
+answer health requests. etcd is checked for TCP reachability only.
+
+No SSH, SQL, credentials or playbook execution. This does not verify backups,
+application logins or replication lag. Allow 3s per check and 30s overall.
+Use -o json to see individual checks, including disabled services.`,
+	Example:     "  pig sty verify\n  pig sty verify -H /srv/pigsty -i candidate.yml -o json",
+	Args:        projectArgs(output.MODULE_STY, cobra.NoArgs, "home", "inventory"),
+	Annotations: ancsAnn("pig sty verify", "query", "stable", "safe", true, "low", "none", "current", 30000),
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(stycli.Verify(cmd.Context(), config.PigstyHome, config.PigstyConfig)))
+	},
+}
+
 var pigstyDeployCmd = &cobra.Command{
 	Use:   "deploy",
 	Short: "Deploy Pigsty immediately with Ansible",
@@ -719,10 +831,13 @@ var pigstyDeployCmd = &cobra.Command{
 		map[string]string{"consent": "invocation"},
 	),
 	Aliases: []string{"d", "de"},
-	Args:    cobra.NoArgs,
-	Long: `Deploy Pigsty using the deploy.yml playbook
+	Args:    projectArgs(output.MODULE_STY, cobra.NoArgs, "home", "inventory", "playbook"),
+	Long: `Preview or run a Pigsty installation playbook.
 
-This command runs the deploy.yml playbook from your Pigsty installation.
+--plan reads local files only. Explicitly select --playbook slim.yml for a
+minimal installation or --playbook infra.yml for monitoring only.
+
+The default is deploy.yml in the selected project.
 For backward compatibility, if deploy.yml doesn't exist but install.yml does,
 it will use install.yml instead.
 
@@ -739,12 +854,17 @@ Native output and the private log in ~/.pig/logs/deploy/ may contain secrets.
 Use --no-log to disable recording. JSON and YAML return one result without
 a transcript. The recap describes this run only.
 `,
-	Example: `  pig sty deploy
+	Example: `  pig sty deploy --plan
+  pig sty deploy --playbook slim.yml
+  pig sty deploy
   pig sty deploy -v
   pig sty deploy -qq
   pig sty deploy --progress=plain
   pig sty deploy --progress=raw`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if !stycli.ValidDeployPlaybook(pigstyDeployPlaybook) {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyDeployInvalidArgs, "choose --playbook deploy.yml, slim.yml or infra.yml")))
+		}
 		if !stycli.ValidDeployProgress(pigstyDeployProgress) {
 			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid progress mode",
 				"--progress must be auto, tui, plain, or raw", nil, nil)
@@ -755,6 +875,8 @@ a transcript. The recap describes this run only.
 				"use -q or -v up to three times, without mixing them or combining -q with raw", nil, nil)
 		}
 		opts := stycli.DeployOptions{
+			ExplicitHome: cmd.Flags().Changed("home"), ExplicitInventory: cmd.Flags().Changed("inventory"),
+			Playbook:     pigstyDeployPlaybook,
 			PigstyHome:   config.PigstyHome,
 			PigstyConfig: config.PigstyConfig,
 			Progress:     pigstyDeployProgress,
@@ -762,19 +884,38 @@ a transcript. The recap describes this run only.
 			Verbosity:    pigstyDeployVerbose - pigstyDeployQuiet,
 			NoLog:        pigstyDeployNoLog,
 		}
+		if pigstyDeployPlan {
+			plan, failure := opts.Plan()
+			if failure != nil {
+				return silentRuntimeError(cmd, handleAuxResult(failure))
+			}
+			return handlePlanOutput(plan)
+		}
 		if opts.Verbosity == 3 {
 			opts.Progress = "raw"
 		}
 		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
-			args, nil, nil, legacyStructuredPolicy{RedactCapturedOutput: true}, func() error { return pigstyDeployExec(opts) })
-		if !opts.Structured && opts.Progress != "raw" && output.StatusCodeOf(err, 0) == output.CodeStyDeployFailed {
+			args, nil, opts.VerifyAction, legacyStructuredPolicy{RedactCapturedOutput: true, FailureHints: map[int]string{
+				output.CodeStyDeployNoHosts:           "Ansible processed no hosts. Check the playbook and pig inv summary.",
+				output.CodeStyDeployDependencyMissing: "Install ansible-playbook on the controller.",
+				output.CodeStyDeployResourceMissing:   "Check the project, inventory and playbook with pig sty deploy --plan.",
+			}}, func() error { return pigstyDeployExec(opts) })
+		if err == nil && !opts.Structured && opts.Progress != "raw" && opts.Verbosity >= 0 {
+			if next := opts.VerifyAction(); len(next) > 0 {
+				fmt.Fprintln(os.Stderr, "  → "+next[0].Command)
+			}
+		}
+		code := output.StatusCodeOf(err, 0)
+		if !opts.Structured && opts.Progress != "raw" && (code == output.CodeStyDeployFailed || code == output.CodeStyDeployNoHosts) {
 			return silentRuntimeError(cmd, err) // the board already printed the run outcome
 		}
-		return err
+		return runtimeCommandError(cmd, err)
 	},
 }
 
 func init() {
+	pigstyDeployCmd.Flags().BoolVar(&pigstyDeployPlan, "plan", false, "preview local inputs and declared scope without running Ansible")
+	pigstyDeployCmd.Flags().StringVar(&pigstyDeployPlaybook, "playbook", "", "select deploy.yml, slim.yml or infra.yml")
 	pigstyDeployCmd.Flags().StringVar(&pigstyDeployProgress, "progress", "auto", "progress display: auto, tui, plain, raw")
 	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployQuiet, "quiet", "q", "reduce output: milestones, recap, errors only")
 	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployVerbose, "verbose", "v", "increase detail: host events, native tail, full Ansible output")
@@ -790,11 +931,12 @@ func init() {
 	pigstyBootCmd.Flags().BoolVarP(&pigstyBootMirror, "mirror", "m", false, "same as --region china")
 	pigstyBootCmd.Flags().StringVarP(&pigstyBootPackage, "path", "p", "", "offline package file or HTTP(S) URL")
 	pigstyBootCmd.Flags().BoolVarP(&pigstyBootKeep, "keep", "k", false, "preserve existing repositories instead of replacing them")
-	pigstyBootCmd.MarkFlagsMutuallyExclusive("mirror", "region")
+	excludeStyFlags(pigstyBootCmd, "mirror", "region")
 
 	addStyConfigureFlags(pigstyConfCmd)
-	pigstyConfCmd.MarkFlagsMutuallyExclusive("mirror", "region")
-	pigstyConfCmd.MarkFlagsMutuallyExclusive("skip", "ip")
+	excludeStyFlags(pigstyConfCmd, "mirror", "region")
+	excludeStyFlags(pigstyConfCmd, "skip", "ip")
+	excludeStyFlags(pigstyConfCmd, "pg", "version")
 	pigstyGrafanaCmd.PersistentFlags().StringVar(&pigstyGrafanaEndpoint, "endpoint", "", "Grafana origin and optional path prefix (default http://i.pigsty/ui)")
 	pigstyGrafanaCmd.PersistentFlags().StringVar(&pigstyGrafanaUsername, "username", "", "Grafana API username")
 	pigstyGrafanaCmd.PersistentFlags().StringVar(&pigstyGrafanaPassword, "password", "", "Grafana API password (insecure: visible in process arguments and shell history)")
@@ -814,5 +956,5 @@ func init() {
 		pigstyGrafanaLoadCmd, pigstyGrafanaInitCmd, pigstyGrafanaDumpCmd, pigstyGrafanaCleanCmd,
 		pigstyGrafanaLangCmd, pigstyGrafanaStyleCmd,
 	)
-	styCmd.AddCommand(pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyListcmd, pigstyGetcmd)
+	styCmd.AddCommand(newStyTemplateCommand(), pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyVerifyCmd, pigstyListcmd, pigstyGetcmd)
 }

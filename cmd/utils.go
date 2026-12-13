@@ -48,6 +48,8 @@ type legacyCommandData struct {
 
 type legacyStructuredPolicy struct {
 	RedactCapturedOutput bool
+	// Constant diagnostics selected by code, never from a subprocess.
+	FailureHints map[int]string
 }
 
 type captureResult struct {
@@ -180,17 +182,36 @@ func handleCodedCommandError[T output.StatusCoder](cmd *cobra.Command, err error
 	return runtimeCommandError(cmd, wrapCodedError[T](err, fallbackPrefix, fallbackCode))
 }
 
-// Reject explicit empty selectors before their zero value can widen the target.
-// Omitted flags retain the command's default scope.
-func rejectEmptySelectors(module int, names ...string) cobra.PositionalArgs {
-	return func(cmd *cobra.Command, _ []string) error {
-		for _, name := range names {
-			if flag := cmd.Flag(name); flag != nil && flag.Changed && flag.Value.String() == "" {
-				return preRunParamError(module, cmd, "invalid target", "--"+name+" must not be empty")
-			}
+// Omitted flags keep the default scope. A supplied empty value must never
+// silently select a different target.
+func emptySelector(cmd *cobra.Command, names []string) string {
+	for _, name := range names {
+		if flag := cmd.Flag(name); flag != nil && flag.Changed && flag.Value.String() == "" {
+			return name
+		}
+	}
+	return ""
+}
+
+// Project commands validate before controller discovery. Show one synopsis
+// without echoing unexpected positionals or printing the entire flag catalog.
+func projectArgs(module int, count cobra.PositionalArgs, selectors ...string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if count != nil && count(cmd, args) != nil {
+			return projectInputError(cmd, module, "expected "+cmd.UseLine())
+		}
+		if name := emptySelector(cmd, selectors); name != "" {
+			return projectInputError(cmd, module, "--"+name+" must not be empty")
 		}
 		return nil
 	}
+}
+
+func projectInputError(cmd *cobra.Command, module int, message string) error {
+	if err := initOutputFormat(); err != nil {
+		return err
+	}
+	return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.GenericParamError(module), message)))
 }
 
 func preRunParamError(module int, cmd *cobra.Command, message, detail string) error {
@@ -235,10 +256,6 @@ func runLegacyStructured(module int, command string, args []string, params map[s
 	return runLegacyStructuredContract(module, command, "", args, params, nil, fn)
 }
 
-func runLegacyStructuredKind(module int, command, kind string, args []string, params map[string]interface{}, fn func() error) error {
-	return runLegacyStructuredContract(module, command, kind, args, params, nil, fn)
-}
-
 func runLegacyStructuredSensitiveWithNextActions(module int, command string, args []string, params map[string]interface{}, nextActions func() []output.NextAction, fn func() error) error {
 	return runLegacyStructuredContractWithPolicy(module, command, "", args, params, nextActions, legacyStructuredPolicy{RedactCapturedOutput: true}, fn)
 }
@@ -280,6 +297,9 @@ func runLegacyStructuredContractWithPolicy(module int, command, kind string, arg
 			WithData(data)
 		if policy.RedactCapturedOutput {
 			result.Detail = "sensitive command failed; output and error details withheld"
+			if hint := policy.FailureHints[code]; hint != "" {
+				result.Detail = hint
+			}
 			data.OutputRedacted = true
 		}
 		return handleAuxResult(result)

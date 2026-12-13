@@ -458,6 +458,7 @@ func TestConfigureCitusKeepsTemplateMajor(t *testing.T) {
 				t.Fatal(err)
 			}
 			opts.PGVersion = tc.requested
+			opts.Force = true
 			result := ConfigureNative(opts)
 			if !result.Success {
 				t.Fatal(result.Message)
@@ -499,7 +500,7 @@ func TestConfigurePG19FollowsEffectiveMajor(t *testing.T) {
 		writeConfigureTemplate(t, home, tc.mode, input)
 		result := ConfigureNative(ConfigureOptions{
 			PigstyHome: home, Mode: tc.mode, PGVersion: formatOptionalPGVersion(tc.requested),
-			OutputFile: outputPath, Region: "default", Skip: true, NonInteractive: true, DisablePreflight: true,
+			OutputFile: outputPath, Region: "default", Skip: true, NonInteractive: true, DisablePreflight: true, Force: true,
 		})
 		if !result.Success {
 			t.Fatalf("%s -v %d: %s", tc.mode, tc.requested, result.Message)
@@ -1069,6 +1070,7 @@ func TestMutateTemplatePasswordGeneration(t *testing.T) {
 func TestMutateTemplatePasswordGenerationRewritesCommentTokens(t *testing.T) {
 	content := `all:
   vars:
+    grafana_view_password: CHANGE_ME_GRAFANA_VIEW
     backup_secret: S3User.Backup # example: S3User.Backup
     # minio_users:
     #   - { access_key: pgbackrest, secret_key: S3User.Backup, policy: pgsql }
@@ -1082,7 +1084,7 @@ func TestMutateTemplatePasswordGenerationRewritesCommentTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, token := range []string{"S3User.Backup", "S3User.Meta"} {
+	for _, token := range []string{"S3User.Backup", "S3User.Meta", "CHANGE_ME_GRAFANA_VIEW"} {
 		if strings.Contains(got, token) {
 			t.Fatalf("comment retained public token %q:\n%s", token, got)
 		}
@@ -1263,7 +1265,7 @@ func TestMutateChinaPigstyCorpusActivatesTemplateKeys(t *testing.T) {
 func TestMutatePasswordGenerationPigstyCorpus(t *testing.T) {
 	root := pigstyConfTestRoot(t)
 	tokens := []string{
-		"DBUser.Meta", "DBUser.Viewer", "S3User.Backup", "S3User.Meta",
+		"DBUser.Meta", "DBUser.Viewer", "CHANGE_ME_GRAFANA_VIEW", "S3User.Backup", "S3User.Meta",
 		"S3User.Data", "DBUser.Supa", "Vibe.Coding",
 	}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -1821,7 +1823,7 @@ func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 	if data.EffectivePGVersion != strconv.Itoa(pgver.BetaMajor) {
 		t.Fatalf("effective pg_version = %q", data.EffectivePGVersion)
 	}
-	if len(data.Warnings) != 1 || !strings.Contains(data.Warnings[0], "ignored") {
+	if len(data.Warnings) != 2 || !strings.Contains(data.Warnings[0], "ignored") || !strings.Contains(data.Warnings[1], "no declared IPv4 hosts") {
 		t.Fatalf("expected ignored-version warning: %v", data.Warnings)
 	}
 
@@ -1890,7 +1892,7 @@ func TestConfigureNativeValidationFailureDoesNotOverwriteOutput(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	result := ConfigureNative(ConfigureOptions{
 		PigstyHome: tmp, Mode: "meta", PrimaryIP: defaultPrimaryIP, Region: "default",
-		OutputFile: outPath, DisablePreflight: true,
+		OutputFile: outPath, DisablePreflight: true, Force: true,
 	})
 	if result == nil || result.Success {
 		t.Fatalf("expected validation failure, got %+v", result)
@@ -1943,10 +1945,8 @@ func TestConfigureDataText(t *testing.T) {
 		"[ OK ] ssh_port   = 2222",
 		"[ OK ] primary_ip = 10.10.10.10",
 		"[WARN] warn-a",
-		"[WARN] don't forget to check it and change passwords!",
-		"proceed with:",
-		"    pig inv edit       # adjust config inventory",
-		"    pig sty deploy     # deploy everything",
+		"  → pig inv edit",
+		"  → pig sty deploy",
 	}, "\n")
 	if text != expected {
 		t.Fatalf("unexpected configure text output:\n%s\nwant:\n%s", text, expected)
@@ -1972,9 +1972,8 @@ func TestConfigureDataTextCustomOutputCommand(t *testing.T) {
 		t.Fatalf("requested pg_version fallback missing:\n%s", text)
 	}
 	expected := strings.Join([]string{
-		"proceed with:",
-		"    pig inv edit -i '/tmp/custom inventory.yml'   # adjust config inventory",
-		"    pig sty deploy -i '/tmp/custom inventory.yml' # deploy everything",
+		"  → pig inv edit -i '/tmp/custom inventory.yml'",
+		"  → pig sty deploy -i '/tmp/custom inventory.yml'",
 	}, "\n")
 	if !strings.Contains(text, expected) {
 		t.Fatalf("custom inventory commands missing or unsafe:\n%s", text)

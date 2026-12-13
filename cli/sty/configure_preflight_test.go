@@ -326,6 +326,7 @@ func TestConfigureNativePrintsKnownValuesBeforeIPPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := `all:
+  hosts: {10.10.10.10: {}}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -370,9 +371,8 @@ func TestConfigureNativePrintsKnownValuesBeforeIPPrompt(t *testing.T) {
 	}
 	for _, expected := range []string{
 		"[ OK ] primary_ip = 10.0.0.2",
-		"proceed with:",
-		"pig inv edit",
-		"pig sty deploy",
+		"pig inv edit -H " + home,
+		"pig sty deploy -H " + home,
 	} {
 		if !strings.Contains(finalText, expected) {
 			t.Fatalf("final output omitted %q:\n%s", expected, finalText)

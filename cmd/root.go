@@ -115,7 +115,8 @@ func commandAvoidsPersistentConfig(cmd *cobra.Command) bool {
 		return true
 	}
 	path := cmd.CommandPath()
-	return path == "pig repo rm" || path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") ||
+	return path == "pig repo rm" || isDoRemoval(cmd) ||
+		path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") ||
 		path == "pig sty" || strings.HasPrefix(path, "pig sty ")
 }
 
@@ -124,6 +125,9 @@ func commandSkipsEnvironment(cmd *cobra.Command) bool {
 		return false
 	}
 	path := cmd.CommandPath()
+	if isDoRemoval(cmd) {
+		return true
+	}
 	if path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") {
 		// CMDB load alone needs the controller OS defaults/package map in order
 		// to preserve inventory_load parity.

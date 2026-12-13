@@ -52,6 +52,17 @@ var inventoryStatusCmd = &cobra.Command{
 	},
 }
 
+var inventorySummaryCmd = &cobra.Command{
+	Use:         "summary",
+	Short:       "Summarize declared hosts, groups and PostgreSQL roles",
+	Long:        "Read one static Inventory without running Ansible or contacting hosts. Use -o json for all members and pig inv check for readiness.",
+	Annotations: ancsAnn("pig inventory summary", "query", "stable", "safe", true, "safe", "none", "current", 500),
+	Args:        projectArgs(output.MODULE_INVENTORY, cobra.NoArgs, "home", "inventory"),
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(inventorycli.Summary(config.PigstyConfig)))
+	},
+}
+
 var inventoryListCmd = &cobra.Command{
 	Use:         "list [selector]",
 	Aliases:     []string{"ls"},
@@ -118,7 +129,8 @@ const inventoryCheckLong = `Check whether the active Inventory and controller ap
 
 The default is deterministic and local: it validates the Inventory, checks the
 Pigsty project layout, and inspects required local tools. Remote observations
-are explicit with --profile network or --profile ssh. SSH runs only the exact
+are explicit with --profile network or --profile ssh. Draft inventories
+require review and skip remote probes. SSH runs only the exact
 remote command "true"; --sudo separately permits only "sudo -n true".
 
 External command allowlist:
@@ -143,12 +155,12 @@ var inventoryCheckCmd = &cobra.Command{
   pig inv ck --profile network
   pig inv ck --profile ssh --user admin
   pig inv ck --profile ssh --sudo`,
-	RunE: func(_ *cobra.Command, _ []string) error {
-		return handleAuxResult(inventoryCheckExec(inventorycli.CheckOptions{
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(inventoryCheckExec(inventorycli.CheckOptions{
 			Path: config.PigstyConfig, Home: config.PigstyHome,
 			Profiles: inventoryCheckProfiles, Sudo: inventoryCheckSudo,
 			Port: inventoryCheckPort, User: inventoryCheckUser,
-		}))
+		})))
 	},
 }
 
@@ -183,10 +195,10 @@ var inventoryValidateCmd = &cobra.Command{
 		if inventoryValidateAnsible {
 			timeout = inventoryValidateTimeout
 		}
-		return handleAuxResult(inventoryValidateExec(inventorycli.ValidateOptions{
+		return silentRuntimeError(cmd, handleAuxResult(inventoryValidateExec(inventorycli.ValidateOptions{
 			Path: path, Strict: inventoryValidateStrict, Ansible: inventoryValidateAnsible,
 			Timeout: timeout,
-		}))
+		})))
 	},
 }
 
@@ -195,8 +207,8 @@ var inventoryDiffCmd = &cobra.Command{
 	Short:       "Compare declarations without emitting Inventory values",
 	Annotations: ancsAnn("pig inventory diff", "query", "stable", "safe", true, "safe", "none", "current", 1000),
 	Args:        cobra.ExactArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
-		return handleAuxResult(inventoryDiffExec(inventorycli.DiffOptions{Path: config.PigstyConfig, OtherPath: args[0]}))
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(inventoryDiffExec(inventorycli.DiffOptions{Path: config.PigstyConfig, OtherPath: args[0]})))
 	},
 }
 
@@ -385,7 +397,7 @@ func init() {
 	inventoryCMDBEnableCmd.Flags().BoolVar(&inventoryCMDBEnablePlan, "plan", false, "inspect the guarded source switch without writing files")
 	inventoryCMDBDisableCmd.Flags().BoolVar(&inventoryCMDBDisablePlan, "plan", false, "inspect the guarded source switch without writing files")
 	inventoryCMDBCmd.AddCommand(inventoryCMDBCheckCmd, inventoryCMDBInitCmd, inventoryCMDBLoadCmd, inventoryCMDBDumpCmd, inventoryCMDBEnableCmd, inventoryCMDBDisableCmd)
-	inventoryCmd.AddCommand(inventoryStatusCmd, inventoryListCmd, inventoryShowCmd, inventoryEditCmd, inventoryValidateCmd, inventoryCheckCmd, inventoryDiffCmd, inventoryCMDBCmd)
+	inventoryCmd.AddCommand(inventoryStatusCmd, inventorySummaryCmd, inventoryListCmd, inventoryShowCmd, inventoryEditCmd, inventoryValidateCmd, inventoryCheckCmd, inventoryDiffCmd, inventoryCMDBCmd)
 }
 
 var (

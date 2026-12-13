@@ -4,6 +4,7 @@ import (
 	"pig/cli/do"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 
 	"github.com/spf13/cobra"
 )
@@ -13,35 +14,52 @@ var (
 	doRedisRmUninstall bool
 )
 
-type doParams func() map[string]interface{}
-type doExecutor func(args []string) error
-
-func doRunE(operation string, params doParams, execute doExecutor) func(*cobra.Command, []string) error {
+func doPlaybooksRunE(operation string, build do.PlaybookBuilder) func(*cobra.Command, []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		var values map[string]interface{}
-		if params != nil {
-			values = params()
-		}
-		return runLegacyStructured(output.MODULE_DO, operation, args, values, func() error {
-			return execute(args)
+		return runLegacyStructured(output.MODULE_DO, operation, args, nil, func() error {
+			commands, err := build(args)
+			if err != nil {
+				return err
+			}
+			return do.RunPlaybooks(config.PigstyConfig, commands)
 		})
 	}
 }
 
-func doPlaybooksRunE(operation string, params doParams, build do.PlaybookBuilder) func(*cobra.Command, []string) error {
-	return doRunE(operation, params, func(args []string) error {
-		commands, err := build(args)
-		if err != nil {
-			return err
-		}
-		return do.RunPlaybooks(config.PigstyConfig, commands)
-	})
+func isDoRemoval(cmd *cobra.Command) bool {
+	return cmd == doPgsqlRmCmd || cmd == doRedisRmCmd || cmd == doNodeRmCmd || cmd == doPgmonRmCmd
 }
 
-func doUninstallParams(value *bool) doParams {
-	return func() map[string]interface{} {
-		return map[string]interface{}{"uninstall": *value}
+func doRemove(cmd *cobra.Command, args []string) error {
+	f := cmd.Flags()
+	plan, _ := f.GetBool("plan")
+	yes, _ := f.GetBool("yes")
+	if plan && yes {
+		return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.GenericParamError(output.MODULE_DO), "--plan and --yes are mutually exclusive")))
 	}
+	params := map[string]interface{}{"home": config.PigstyHome, "inventory": config.PigstyConfig}
+	uninstall := false
+	if f.Lookup("uninstall") != nil {
+		uninstall, _ = f.GetBool("uninstall")
+		params["uninstall"] = uninstall
+	}
+	r, err := do.PrepareRemoval(cmd.Name(), args, uninstall)
+	if err != nil {
+		return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.GenericParamError(output.MODULE_DO), err.Error())))
+	}
+	if plan {
+		return handlePlanOutput(r.Plan())
+	}
+	if !yes {
+		if utils.IsNonInteractive() || !utils.StdinIsTerminal() {
+			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeDoConfirmationRequired, r.Risk+" Review --plan and confirm with --yes.")))
+		}
+		warning, action := r.Confirmation()
+		if err := requireTextHighRiskConfirmation(false, warning, action); err != nil {
+			return &utils.ExitCodeError{Code: output.ExitCode(output.CodeDoConfirmationRequired), Err: err, Silent: true}
+		}
+	}
+	return runtimeCommandError(cmd, runLegacyStructuredContractWithPolicy(output.MODULE_DO, cmd.CommandPath(), "", args, params, nil, legacyStructuredPolicy{RedactCapturedOutput: true}, r.Execute))
 }
 
 // doCmd represents the pig do management command
@@ -85,24 +103,22 @@ var doPgsqlAddCmd = &cobra.Command{
 	  pig do pa        pg-test 10.10.10.12 10.10.10.13
 	  `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-add", nil, do.BuildPgsqlAddCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-add", do.BuildPgsqlAddCommands),
 }
 
 var doPgsqlRmCmd = &cobra.Command{
 	Use:         "pgsql-rm <cluster> [ip...]",
 	Short:       "remove instances from cluster",
-	Annotations: ancsAnn("pig do pgsql-rm", "action", "volatile", "unsafe", false, "high", "recommended", "root", 300000),
+	Annotations: ancsAnn("pig do pgsql-rm", "action", "volatile", "unsafe", false, "high", "required", "root", 300000),
 	Aliases:     []string{"pg-rm", "pr"},
 	Long:        `pig do pgsql-rm <cluster> [ip...]`,
 	Example: `
-	  pig do pgsql-rm pg-meta                  # remove pgsql cluster
+	  pig do pgsql-rm pg-meta --plan           # preview data and backup removal
 	  pig do pg-rm    pg-test 10.10.10.13      # remove one replica
 	  pig do pr       pg-test 10.10.10.12 10.10.10.13
 	  pig do pgsql-rm pg-test --uninstall      # also uninstall packages`,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-rm", doUninstallParams(&doPgsqlRmUninstall), func(args []string) ([][]string, error) {
-		return do.BuildPgsqlRmCommands(args, doPgsqlRmUninstall)
-	}),
+	RunE: doRemove,
 }
 
 var doPgsqlUserCmd = &cobra.Command{
@@ -118,7 +134,7 @@ var doPgsqlUserCmd = &cobra.Command{
   pig do pg-user    pg-meta dbuser_view
   pig do pu         pg-test test`,
 	Args: cobra.MinimumNArgs(2),
-	RunE: doPlaybooksRunE("pig do pgsql-user", nil, do.BuildPgsqlUserCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-user", do.BuildPgsqlUserCommands),
 }
 
 var doPgsqlDbCmd = &cobra.Command{
@@ -133,7 +149,7 @@ var doPgsqlDbCmd = &cobra.Command{
   pig do pgsql-db pg-meta meta
   pig do pg-db    pg-test test`,
 	Args: cobra.MinimumNArgs(2),
-	RunE: doPlaybooksRunE("pig do pgsql-db", nil, do.BuildPgsqlDBCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-db", do.BuildPgsqlDBCommands),
 }
 
 var doPgsqlExtCmd = &cobra.Command{
@@ -148,7 +164,7 @@ var doPgsqlExtCmd = &cobra.Command{
   pig do pe        pg-meta citus pgvector
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-ext", nil, do.BuildPgsqlExtCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-ext", do.BuildPgsqlExtCommands),
 }
 
 var doPgsqlHbaCmd = &cobra.Command{
@@ -163,7 +179,7 @@ var doPgsqlHbaCmd = &cobra.Command{
   pig do ph        pg-meta
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-hba", nil, do.BuildPgsqlHBACommands),
+	RunE: doPlaybooksRunE("pig do pgsql-hba", do.BuildPgsqlHBACommands),
 }
 
 var doPgsqlSvcCmd = &cobra.Command{
@@ -178,7 +194,7 @@ var doPgsqlSvcCmd = &cobra.Command{
   pig do ps        pg-meta
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doPlaybooksRunE("pig do pgsql-svc", nil, do.BuildPgsqlServiceCommands),
+	RunE: doPlaybooksRunE("pig do pgsql-svc", do.BuildPgsqlServiceCommands),
 }
 
 var doPgmonAddCmd = &cobra.Command{
@@ -193,13 +209,13 @@ var doPgmonAddCmd = &cobra.Command{
   pig do ma        pg-foobar
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doPlaybooksRunE("pig do pgmon-add", nil, do.BuildPgmonAddCommands),
+	RunE: doPlaybooksRunE("pig do pgmon-add", do.BuildPgmonAddCommands),
 }
 
 var doPgmonRmCmd = &cobra.Command{
 	Use:         "pgmon-rm <cls>",
 	Short:       "remove remote pg monitor target",
-	Annotations: ancsAnn("pig do pgmon-rm", "action", "volatile", "unsafe", false, "medium", "recommended", "root", 60000),
+	Annotations: ancsAnn("pig do pgmon-rm", "action", "volatile", "unsafe", false, "medium", "required", "root", 60000),
 	Aliases:     []string{"mon-rm", "mr"},
 	Long:        `pig do pgmon-rm <cls>`,
 	Example: `
@@ -208,9 +224,7 @@ var doPgmonRmCmd = &cobra.Command{
   pig do mr       pg-foobar
   `,
 	Args: cobra.ExactArgs(1),
-	RunE: doRunE("pig do pgmon-rm", nil, func(args []string) error {
-		return do.RemovePgmon(config.PigstyConfig, args)
-	}),
+	RunE: doRemove,
 }
 
 var doNodeAddCmd = &cobra.Command{
@@ -225,13 +239,13 @@ var doNodeAddCmd = &cobra.Command{
   pig do na       10.10.10.10,10.10.10.11 # add multiple nodes
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do node-add", nil, do.BuildNodeAddCommands),
+	RunE: doPlaybooksRunE("pig do node-add", do.BuildNodeAddCommands),
 }
 
 var doNodeRmCmd = &cobra.Command{
 	Use:         "node-rm <sel> [sel...]",
 	Short:       "remove node from pigsty",
-	Annotations: ancsAnn("pig do node-rm", "action", "volatile", "unsafe", false, "high", "recommended", "root", 300000),
+	Annotations: ancsAnn("pig do node-rm", "action", "volatile", "unsafe", false, "high", "required", "root", 300000),
 	Aliases:     []string{"node-r", "nrm"},
 	Long:        `pig do node-rm <sel> [sel...]`,
 	Example: `
@@ -240,7 +254,7 @@ var doNodeRmCmd = &cobra.Command{
   pig do nrm     10.10.10.10,10.10.10.11  # remove multiple nodes
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do node-rm", nil, do.BuildNodeRmCommands),
+	RunE: doRemove,
 }
 
 var doNodeRepoCmd = &cobra.Command{
@@ -257,7 +271,7 @@ var doNodeRepoCmd = &cobra.Command{
 	  modules: local,infra,pgsql,node,extra,mysql,mongo,redis,haproxy,grafana,kube,...
 	  `,
 	Args: cobra.MaximumNArgs(2),
-	RunE: doPlaybooksRunE("pig do node-repo", nil, do.BuildNodeRepoCommands),
+	RunE: doPlaybooksRunE("pig do node-repo", do.BuildNodeRepoCommands),
 }
 
 var doNodePkgCmd = &cobra.Command{
@@ -274,7 +288,7 @@ var doNodePkgCmd = &cobra.Command{
   PS: make sure required repo is available on target nodes
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do node-pkg", nil, do.BuildNodePackageCommands),
+	RunE: doPlaybooksRunE("pig do node-pkg", do.BuildNodePackageCommands),
 }
 
 var doRepoBuildCmd = &cobra.Command{
@@ -287,7 +301,7 @@ var doRepoBuildCmd = &cobra.Command{
   pig do repo-build   # rebuild infra repo
   `,
 	Args: cobra.NoArgs,
-	RunE: doPlaybooksRunE("pig do repo-build", nil, do.BuildRepoBuildCommands),
+	RunE: doPlaybooksRunE("pig do repo-build", do.BuildRepoBuildCommands),
 }
 
 var doRedisAddCmd = &cobra.Command{
@@ -303,13 +317,13 @@ var doRedisAddCmd = &cobra.Command{
   pig do ra        10.10.10.11 6379 6380      # init specific redis instances
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do redis-add", nil, do.BuildRedisAddCommands),
+	RunE: doPlaybooksRunE("pig do redis-add", do.BuildRedisAddCommands),
 }
 
 var doRedisRmCmd = &cobra.Command{
 	Use:         "redis-rm <sel> [port...]",
 	Short:       "remove redis from pigsty",
-	Annotations: ancsAnn("pig do redis-rm", "action", "volatile", "unsafe", false, "high", "recommended", "root", 300000),
+	Annotations: ancsAnn("pig do redis-rm", "action", "volatile", "unsafe", false, "high", "required", "root", 300000),
 	Aliases:     []string{"re-rm", "rr"},
 	Long:        `pig do redis-rm <sel> [port...]`,
 	Example: `
@@ -320,12 +334,16 @@ var doRedisRmCmd = &cobra.Command{
   pig do rr       10.10.10.11 6379 6380      # remove two specific redis instances
   `,
 	Args: cobra.MinimumNArgs(1),
-	RunE: doPlaybooksRunE("pig do redis-rm", doUninstallParams(&doRedisRmUninstall), func(args []string) ([][]string, error) {
-		return do.BuildRedisRmCommands(args, doRedisRmUninstall)
-	}),
+	RunE: doRemove,
 }
 
 func init() {
+	for _, cmd := range []*cobra.Command{doPgsqlRmCmd, doRedisRmCmd, doNodeRmCmd, doPgmonRmCmd} {
+		cmd.Flags().Bool("plan", false, "preview removal without running Ansible")
+		cmd.Flags().BoolP("yes", "y", false, "confirm removal without prompting")
+		cmd.Args = projectArgs(output.MODULE_DO, cmd.Args, "home", "inventory")
+		cmd.Long += "\n\nPreview with --plan. Removal requires confirmation. In automation use --yes."
+	}
 	doPgsqlRmCmd.Flags().BoolVarP(&doPgsqlRmUninstall, "uninstall", "u", false, "uninstall packages during removal")
 	doRedisRmCmd.Flags().BoolVarP(&doRedisRmUninstall, "uninstall", "u", false, "uninstall packages during node or cluster removal")
 

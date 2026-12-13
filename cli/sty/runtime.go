@@ -195,12 +195,14 @@ func ListVersionsWithOptions(opts ListOptions) error {
 }
 
 type DeployOptions struct {
-	PigstyHome   string
-	PigstyConfig string
-	Progress     string
-	Structured   bool
-	Verbosity    int
-	NoLog        bool
+	ExplicitHome, ExplicitInventory bool
+	Playbook                        string
+	PigstyHome                      string
+	PigstyConfig                    string
+	Progress                        string
+	Structured                      bool
+	Verbosity                       int
+	NoLog                           bool
 }
 
 func Deploy(opts DeployOptions) error {
@@ -210,42 +212,12 @@ func Deploy(opts DeployOptions) error {
 		return commandFailed(output.CodeStyDeployDependencyMissing, err)
 	}
 
-	if info, err := os.Stat(opts.PigstyHome); err != nil || !info.IsDir() {
-		logrus.Errorf("pigsty home %s not found: %v", opts.PigstyHome, err)
-		logrus.Infof("have you run: pig sty init to install pigsty?")
-		return commandFailedf(output.CodeStyDeployResourceMissing, "pigsty home not found: %s", opts.PigstyHome)
-	}
-
-	if info, err := os.Stat(opts.PigstyConfig); err != nil || !info.Mode().IsRegular() {
-		logrus.Errorf("pigsty inventory not found: %s", opts.PigstyConfig)
-		logrus.Infof("have you run: pig sty conf to generate pigsty.yml config?")
-		return commandFailedf(output.CodeStyDeployResourceMissing, "pigsty inventory not found: %s", opts.PigstyConfig)
-	}
-
-	playbookName, err := resolveDeployPlaybook(opts.PigstyHome)
+	playbookName, err := opts.inputs()
 	if err != nil {
-		return commandFailed(output.CodeStyDeployResourceMissing, err)
+		return err
 	}
-
 	if opts.Verbosity > -2 {
 		logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
 	}
 	return commandFailed(output.CodeStyDeployFailed, runDeployment(opts, playbookName))
-}
-
-func resolveDeployPlaybook(home string) (string, error) {
-	deployPath := filepath.Join(home, "deploy.yml")
-	installPath := filepath.Join(home, "install.yml")
-
-	if _, err := os.Stat(deployPath); err == nil {
-		logrus.Debugf("using deploy.yml playbook: %s", deployPath)
-		return "deploy.yml", nil
-	}
-	if _, err := os.Stat(installPath); err == nil {
-		logrus.Debugf("deploy.yml not found, falling back to install.yml for backward compatibility")
-		return "install.yml", nil
-	}
-
-	logrus.Errorf("pigsty playbook not found: neither deploy.yml nor install.yml exists in %s", home)
-	return "", fmt.Errorf("playbook not found")
 }

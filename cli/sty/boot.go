@@ -22,7 +22,8 @@ type NativeBootstrapOptions struct {
 	Region         string
 	PackagePath    string
 	Keep           bool
-	ControllerOnly bool // setup owns project installation and the follow-up commands
+	ProjectHome    string // Caller-selected project. Never initialize another Home.
+	ControllerOnly bool   // setup owns project installation and the follow-up commands
 	progress       func(string)
 }
 
@@ -181,7 +182,7 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 		return output.OK("Pigsty controller bootstrap complete", data)
 	}
 
-	pigsty, pigstyErr := bootEnsurePigsty(ctx, opts.Region)
+	pigsty, pigstyErr := opts.project(ctx)
 	data.PigstyHome = pigsty.Path
 	data.PigstyInit = pigsty.Status
 	if pigsty.Warning != "" {
@@ -199,15 +200,41 @@ func BootstrapNative(ctx context.Context, opts NativeBootstrapOptions) *output.R
 		writeBootStatus("pigsty", displayPigstyStatus(pigsty.Status))
 	}
 
-	data.next = []output.NextAction{
-		{Command: "pig sty conf -g", Reason: "generate config with random passwords"},
-		{Command: "pig inv edit", Reason: "edit the inventory, [OPTIONAL]"},
-		{Command: "pig sty deploy", Reason: "run the actual deployment"},
-	}
+	data.next = bootNextActions(data, opts.ProjectHome)
 	writeBootOK("bootstrap complete")
 	result := output.OK("Pigsty bootstrap complete", data)
 	result.WithNextActions(data.next...)
 	return result
+}
+
+func (opts NativeBootstrapOptions) project(ctx context.Context) (pigstyInitOutcome, error) {
+	if opts.ProjectHome == "" {
+		return bootEnsurePigsty(ctx, opts.Region)
+	}
+	result := pigstyInitOutcome{Path: opts.ProjectHome, Status: pigstyInitExisting}
+	info, err := os.Stat(opts.ProjectHome)
+	if os.IsNotExist(err) {
+		result.Status = pigstyInitUnavailable
+		result.Warning = "Selected project is missing. Controller setup did not create a project."
+		return result, nil
+	}
+	if err != nil || !info.IsDir() {
+		result.Status = pigstyInitFailed
+		return result, errors.New("selected project directory is unavailable")
+	}
+	return result, nil
+}
+
+func bootNextActions(data *BootData, selected string) []output.NextAction {
+	suffix := homeSelector(selected, true)
+	switch {
+	case data.PigstyInit == pigstyInitFailed || data.PigstyInit == pigstyInitUnavailable:
+		return []output.NextAction{{Command: "pig sty init" + suffix, Reason: "install the project before configuring it", Required: true}}
+	case data.PigstyInit == pigstyInitExisting && data.PigstyHome != "" && regularFileExists(filepath.Join(data.PigstyHome, "pigsty.yml")):
+		return []output.NextAction{{Command: "pig inv summary" + suffix, Reason: "review the inventory. For a stock sample, use pig sty conf -g" + suffix}}
+	default:
+		return []output.NextAction{{Command: "pig sty conf -g" + suffix, Reason: "generate config with random passwords"}}
+	}
 }
 
 func resolveBootstrapOfflineSource(requested string, data *BootData) (string, bool, *output.Result) {

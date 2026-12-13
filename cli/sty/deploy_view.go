@@ -419,6 +419,8 @@ func (v *deployView) finish(now time.Time, err error) {
 	status := v.paint("32", "✓ Ansible finished")
 	if v.interrupted && err != nil {
 		status = v.paint("33", "! Deployment interrupted")
+	} else if !v.incomplete && v.recap.Kind == "recap" && v.recap.Hosts == 0 {
+		status = v.paint("31", "✗ No hosts processed. Check the playbook and pig inv summary.")
 	} else if err != nil {
 		status = v.paint("31", "✗ Ansible failed")
 	} else if !v.success {

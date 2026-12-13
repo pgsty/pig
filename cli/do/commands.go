@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/sirupsen/logrus"
 )
 
 // PlaybookBuilder converts command arguments into one or more ansible-playbook
@@ -148,16 +146,15 @@ func BuildPgmonAddCommands(args []string) ([][]string, error) {
 	return singleCommand([]string{"pgsql-monitor.yml", "-e", extra}), nil
 }
 
-func RemovePgmon(inventory string, args []string) error {
+func buildPgmonRmCommands(args []string) ([][]string, error) {
 	if err := requireExactArgs(args, 1, "exactly one pgsql cluster is required"); err != nil {
-		return err
+		return nil, err
 	}
 	if !validClusterName(args[0]) {
-		return fmt.Errorf("invalid pgsql cluster name: %s", args[0])
+		return nil, fmt.Errorf("invalid pgsql cluster name: %s", args[0])
 	}
 	target := fmt.Sprintf("/infra/targets/pgrds/%s.yml", args[0])
-	logrus.Infof("removing pgsql monitor target %s", args[0])
-	return RunAnsible(inventory, []string{"infra", "-m", "file", "-b", "-a", fmt.Sprintf("path=%s state=absent", target)})
+	return singleCommand([]string{"infra", "-m", "file", "-b", "-a", fmt.Sprintf("path=%s state=absent", target)}), nil
 }
 
 func BuildNodeAddCommands(args []string) ([][]string, error) {

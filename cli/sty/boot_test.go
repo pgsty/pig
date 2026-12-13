@@ -227,10 +227,7 @@ func TestBootstrapNativeReadyOutputReportsResultsOnly(t *testing.T) {
 	}
 
 	text := result.Data.(*BootData).Text()
-	wantText := "proceed with:\n" +
-		"    pig sty conf -g   # generate config with random passwords\n" +
-		"    pig inv edit      # edit the inventory, [OPTIONAL]\n" +
-		"    pig sty deploy    # run the actual deployment"
+	wantText := "proceed with:\n    pig sty conf -g   # generate config with random passwords"
 	if text != wantText {
 		t.Fatalf("Bootstrap next steps:\nwant: %q\n got: %q", wantText, text)
 	}
@@ -798,7 +795,7 @@ func TestBootstrapNativeMissingPigstyWithoutNetworkWarns(t *testing.T) {
 	if !result.Success || data.PigstyInit != pigstyInitUnavailable || len(data.Warnings) != 1 {
 		t.Fatalf("unavailable auto-init result = %+v %+v", result, data)
 	}
-	want := []string{"pig sty conf -g", "pig inv edit", "pig sty deploy"}
+	want := []string{"pig sty init"}
 	if len(result.NextActions) != len(want) {
 		t.Fatalf("unavailable auto-init next actions = %+v", result.NextActions)
 	}
