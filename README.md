@@ -5,12 +5,12 @@
 [![Version: v1.13.0](https://img.shields.io/badge/version-v1.13.0-slategray?style=flat)](#pig-1130)
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
-[![Extensions: 632](https://img.shields.io/badge/extensions-632-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
+[![Extensions: 636](https://img.shields.io/badge/extensions-636-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/pgsty/pig)
 
 [**pig**](https://pig.pgsty.com/intro/) is an open-source PostgreSQL and extension package manager for [mainstream](https://pigsty.io/ext/os/) (EL/Debian/Ubuntu) Linux.
 
-Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's catalog lists [632 extensions](https://pigsty.io/ext/list).
+Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's catalog lists [636 extensions](https://pigsty.io/ext/list).
 
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
@@ -23,9 +23,9 @@ If you use a cached extension catalog, back up any local edits before running `p
 
 ## Current catalog snapshot
 
-The bundled extension catalog contains **632 entries**, including packaged SQL utilities. The entries map to **525** distinct package names when PostgreSQL contrib modules are included, and the package view used for availability reports covers **462** non-contrib package families.
+The extension catalog on `main` contains **636 entries**, including packaged SQL utilities. The entries map to **528** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **465** non-contrib package families.
 
-Use `pig ext avail` to check package availability for your platform and PostgreSQL major. Run `pig ext reload` to use a newer catalog in place of the bundled **632-entry** snapshot.
+Use `pig ext avail` to check package availability for your platform and PostgreSQL major. Run `pig ext reload` to use a newer catalog in place of the bundled snapshot.
 
 [![PostgreSQL Extension Ecosystem](https://pigsty.io/img/pigsty/ecosystem.jpg)](https://medium.com/@fengruohang/postgres-is-eating-the-database-world-157c204dcfc4)
 
@@ -54,7 +54,7 @@ $ pig install pg18              # install PostgreSQL 18 kernel packages
 $ pig ext add pg_duckdb -v 18   # install the pg_duckdb extension (for current pg18)
 ```
 
-These commands install host packages. Creating or configuring an extension inside a database is a separate PostgreSQL operation. Check the [advanced usage](#advanced-usage) for details and the [full list of 632 catalog entries](https://pigsty.io/ext/list/).
+These commands install host packages. Creating or configuring an extension inside a database is a separate PostgreSQL operation. Check the [advanced usage](#advanced-usage) for details and the [full extension catalog](https://pigsty.io/ext/list/).
 
 [![asciicast](https://asciinema.org/a/695902.svg)](https://asciinema.org/a/695902)
 
@@ -321,7 +321,7 @@ pig ext avail postgis pgvector  # compare packages across platforms and PostgreS
 pig ext avail                   # show the package matrix for the current host
 ```
 
-For example, on Debian 13 arm64 the bundled 1.13.0 catalog reports 455 available packages out of 462 non-contrib package families. Use the named form, such as `pig ext avail pgvector`, to see which version each platform provides.
+For example, on Debian 13 arm64 the current catalog lists packages for 458 of the 465 non-contrib package families. Use the named form, such as `pig ext avail pgvector`, to see which version each platform provides.
 
 **List repositories**
 
