@@ -55,7 +55,7 @@ func (opts DeployOptions) inputs() (string, error) {
 		return "", commandFailedf(output.CodeStyDeployResourceMissing, "Pigsty project unavailable. Check -H or run pig sty setup")
 	}
 	if !regularFileExists(opts.PigstyConfig) {
-		return "", commandFailedf(output.CodeStyDeployResourceMissing, "inventory unavailable. Check -i or run pig inv status")
+		return "", commandFailedf(output.CodeStyDeployResourceMissing, "inventory unavailable. Check -i or run pig inv info")
 	}
 	play, err := resolveDeployPlaybook(opts.PigstyHome, opts.Playbook)
 	return play, commandFailed(output.CodeStyDeployResourceMissing, err)

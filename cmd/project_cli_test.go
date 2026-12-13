@@ -112,7 +112,7 @@ func TestRemovalCLI(t *testing.T) {
 	}
 }
 
-func TestInventorySummaryCLI(t *testing.T) {
+func TestInventoryDescCLI(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "cluster/pigsty.yml", `all:
   children:
@@ -124,9 +124,9 @@ func TestInventorySummaryCLI(t *testing.T) {
       hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}, 10.10.10.21: {pg_seq: 2, pg_role: replica}}
 `, 0600)
 	for _, empty := range []string{"--inventory=", "--home="} {
-		projectCLI(t, dir, 2, "-o", "json", "inv", "summary", empty)
+		projectCLI(t, dir, 2, "-o", "json", "inv", "desc", empty)
 	}
-	out := projectCLI(t, dir, 0, "-o", "json", "inv", "summary", "-H", "cluster")
+	out := projectCLI(t, dir, 0, "-o", "json", "inv", "desc", "-H", "cluster")
 	var r struct {
 		Data struct {
 			HostCount int `json:"host_count"`
@@ -137,12 +137,12 @@ func TestInventorySummaryCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &r); err != nil || !r.Data.Draft || r.Data.HostCount != 2 || len(r.Data.Groups) != 4 || !strings.Contains(out, "primary") {
 		t.Fatal(out)
 	}
-	for _, s := range []string{out, projectCLI(t, dir, 0, "-o", "yaml", "inv", "summary", "-H", "cluster")} {
+	for _, s := range []string{out, projectCLI(t, dir, 0, "-o", "yaml", "inv", "desc", "-H", "cluster")} {
 		if !strings.Contains(s, "pg-main") || !strings.Contains(s, "replica") || !strings.Contains(s, "example_hosts") || strings.Contains(s, "pg-meta") {
 			t.Fatal(s)
 		}
 	}
-	plain := projectCLI(t, dir, 0, "inv", "summary", "-H", "cluster")
+	plain := projectCLI(t, dir, 0, "inv", "desc", "-H", "cluster")
 	table := strings.Join(strings.Fields(plain), " ")
 	if !strings.Contains(table, "│ NODE PGSQL INFRA ETCD MINIO │") ||
 		!strings.Contains(table, "│ 192.0.2.1 pg-meta-1 (primary) infra-1 etcd-2 minio-3 │") ||
@@ -157,17 +157,17 @@ func TestInventorySummaryCLI(t *testing.T) {
 		fmt.Fprintf(&large, "    group%d: {hosts: {192.0.2.%d: {}}}\n", i, i)
 	}
 	projectFile(t, dir, "large.yml", large.String(), 0600)
-	if out := projectCLI(t, dir, 0, "inv", "summary", "-i", "large.yml"); strings.Count(out, "192.0.2.") != 13 ||
+	if out := projectCLI(t, dir, 0, "inv", "desc", "-i", "large.yml"); strings.Count(out, "192.0.2.") != 13 ||
 		!strings.Contains(out, "192.0.2.13") || strings.Index(out, "192.0.2.9") > strings.Index(out, "192.0.2.10") {
 		t.Fatal(out)
 	}
-	if out := projectCLI(t, dir, 0, "-o", "json", "inv", "summary", "-i", "large.yml"); !strings.Contains(out, "group13") {
+	if out := projectCLI(t, dir, 0, "-o", "json", "inv", "desc", "-i", "large.yml"); !strings.Contains(out, "group13") {
 		t.Fatal(out)
 	}
 	projectFile(t, dir, "dynamic", "#/bin/sh\ntouch ran\n", 0700)
-	projectCLI(t, dir, 2, "-o", "json", "inv", "summary", "-i", filepath.Join(dir, "dynamic"))
+	projectCLI(t, dir, 2, "-o", "json", "inv", "desc", "-i", filepath.Join(dir, "dynamic"))
 	if _, err := os.Stat(filepath.Join(dir, ".pig")); !os.IsNotExist(err) {
-		t.Fatal("summary created config")
+		t.Fatal("desc created config")
 	}
 }
 
@@ -308,7 +308,7 @@ printf '%s\n' '{"kind":"recap","seq":1,"hosts":1}' >&3
 `, 0700)
 	args := []string{"-H", "my project", "-i", filepath.Join(dir, "my project/candidate.yml")}
 	out := projectCLI(t, dir, 0, append([]string{"-o", "json", "sty", "deploy", "--no-log"}, args...)...)
-	if !strings.Contains(out, "pig sty verify -H '") || !strings.Contains(out, " -i '") || !strings.Contains(out, "candidate.yml'") {
+	if !strings.Contains(out, "pig sty status -H '") || !strings.Contains(out, " -i '") || !strings.Contains(out, "candidate.yml'") {
 		t.Fatal(out)
 	}
 	for _, f := range []string{"json", "yaml", "text"} {
@@ -333,7 +333,7 @@ func TestProjectArgumentDiagnostics(t *testing.T) {
 		{"sty conf --skip --ip 192.0.2.10", "choose either --skip or --ip"},
 		{"sty boot -m -r china", "choose either --mirror or --region"},
 		{"sty deploy --home= --plan", "--home must not be empty"},
-		{"inv summary PRIVATE_SENTINEL/", "pig inventory summary"},
+		{"inv desc PRIVATE_SENTINEL/", "pig inventory desc"},
 		{"do node-rm --plan", "pig do node-rm"},
 	} {
 		dir := t.TempDir()

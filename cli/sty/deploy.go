@@ -85,7 +85,7 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 	}
 	err = waitDeployment(observeDeployment(cmd, events, view), log)
 	if err == nil && !view.incomplete && view.recap.Kind == "recap" && view.recap.Hosts == 0 {
-		err = commandFailedf(output.CodeStyDeployNoHosts, "Ansible processed no hosts. Check the playbook and pig inv summary")
+		err = commandFailedf(output.CodeStyDeployNoHosts, "Ansible processed no hosts. Check the playbook and pig inv desc")
 	}
 	if silent {
 		return err

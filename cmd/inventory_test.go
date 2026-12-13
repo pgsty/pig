@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func TestInventorySummaryModulesCLI(t *testing.T) {
+func TestInventoryDescModulesCLI(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "pigsty.yml", `all:
   vars:
@@ -43,14 +43,14 @@ func TestInventorySummaryModulesCLI(t *testing.T) {
         192.0.2.2: {mysql_cluster: my-data, mysql_seq: 3, node_cluster: storage}
         192.0.2.3: {juice_instances: {archive: {path: /archive, meta: PRIVATE_SENTINEL}}}
 `, 0600)
-	for _, pair := range [][2]string{{"st", "status"}, {"su", "summary"}, {"ls", "list"}} {
+	for _, pair := range [][2]string{{"i", "info"}, {"d", "desc"}, {"de", "desc"}, {"ls", "list"}} {
 		short := projectCLI(t, dir, 0, "inv", pair[0], "-i", "pigsty.yml")
 		long := projectCLI(t, dir, 0, "inventory", pair[1], "-i", "pigsty.yml")
 		if short != long {
 			t.Fatalf("alias %s differs from %s", pair[0], pair[1])
 		}
 	}
-	table := strings.Join(strings.Fields(projectCLI(t, dir, 0, "inv", "su", "-i", "pigsty.yml")), " ")
+	table := strings.Join(strings.Fields(projectCLI(t, dir, 0, "inv", "d", "-i", "pigsty.yml")), " ")
 	for _, row := range []string{
 		"│ NODE PGSQL INFRA ETCD MINIO VAULT REDIS KAFKA MYSQL JUICE │",
 		"│ 192.0.2.1 pg-sales-1 (primary) infra-1 - - vault-1 - kf_main-2 - home │",
@@ -73,20 +73,39 @@ func TestInventorySummaryModulesCLI(t *testing.T) {
 		{"mySQL", "1 cluster · 1 instance", "my-data-3"},
 		{"JUICE", "2 clusters · 3 instances", "path=/archive"},
 	} {
-		s := projectCLI(t, dir, 0, "inv", "su", tc.module, "-i", "pigsty.yml")
+		s := projectCLI(t, dir, 0, "inv", "d", tc.module, "-i", "pigsty.yml")
 		if !strings.Contains(s, tc.count) || !strings.Contains(s, tc.field) || strings.Contains(s, "\x1b") {
 			t.Errorf("module %s: %s", tc.module, s)
 		}
 	}
 	for _, args := range [][]string{{""}, {"PRIVATE_SENTINEL/"}, {"node", "invalid/name"}} {
-		out := projectCLI(t, dir, 2, append([]string{"-o", "json", "inv", "su", "-i", "missing.yml"}, args...)...)
-		if !strings.Contains(out, "summary [MODULE|CLUSTER]...") || len(args) > 1 && !strings.Contains(out, "argument 2") {
+		out := projectCLI(t, dir, 2, append([]string{"-o", "json", "inv", "d", "-i", "missing.yml"}, args...)...)
+		if !strings.Contains(out, "desc [MODULE|CLUSTER]...") || len(args) > 1 && !strings.Contains(out, "argument 2") {
 			t.Fatal(out)
 		}
 	}
 }
 
-func TestInventorySummarySelectorsCLI(t *testing.T) {
+func TestInventoryDescAndDiffAliases(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "current.yml", "all: {vars: {pg_version: 17}}\n", 0600)
+	projectFile(t, dir, "other.yml", "all: {vars: {pg_version: 18}}\n", 0600)
+	run := func(name string, exit int, args ...string) string {
+		return projectCLI(t, dir, exit, append([]string{"-o", "json", "-i", "current.yml", "inv", name}, args...)...)
+	}
+	diff := run("diff", 0, "other.yml")
+	if short := run("df", 0, "other.yml"); short != diff || !strings.Contains(short, "pig.inventory.diff/v1") || !strings.Contains(short, "/pg_version") {
+		t.Fatal(short)
+	}
+	for _, name := range []string{"d", "de"} {
+		// An existing filename must not change which command the alias selects.
+		if out := run(name, 2, "other.yml"); !strings.Contains(out, "pig inventory desc") {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestInventoryDescSelectorsCLI(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "db.yml", `all:
   vars:
@@ -109,7 +128,7 @@ func TestInventorySummarySelectorsCLI(t *testing.T) {
     cache: {vars: {redis_cluster: cache-db}, hosts: {192.0.2.5: {redis_node: 1}}}
 `, 0600)
 	run := func(selectors ...string) string {
-		return projectCLI(t, dir, 0, append([]string{"inv", "su", "-i", "db.yml"}, selectors...)...)
+		return projectCLI(t, dir, 0, append([]string{"inv", "d", "-i", "db.yml"}, selectors...)...)
 	}
 	one := run("pgsql")
 	for _, want := range []string{"pgsql · 2 instances", "pg_users=[writer, report@example.org]  pg_databases=[inherited]\n   pg_hba_rules=", "pg_users=[local_reader]"} {
@@ -146,14 +165,14 @@ func TestInventorySummarySelectorsCLI(t *testing.T) {
 		t.Fatal(cache)
 	}
 	for _, bad := range []string{"main", "PRIVATE_SENTINEL", "PG-SPARE", "no-such-cluster"} {
-		got := projectCLI(t, dir, 2, "-o", "json", "inv", "su", "pgsql", bad, "-i", "db.yml")
+		got := projectCLI(t, dir, 2, "-o", "json", "inv", "d", "pgsql", bad, "-i", "db.yml")
 		if !strings.Contains(got, "argument 2") || strings.Contains(got, bad) || strings.Contains(got, `"data"`) {
 			t.Fatal(got)
 		}
 	}
 }
 
-func TestInventorySummaryNamedModulesCLI(t *testing.T) {
+func TestInventoryDescNamedModulesCLI(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "db.yml", `all:
   vars:
@@ -211,7 +230,7 @@ func TestInventorySummaryNamedModulesCLI(t *testing.T) {
       hosts: {192.0.2.9: {mongo_seq: 1, mongo_cluster: docs, mongo_pgurl: PRIVATE_SENTINEL}}
 `, 0600)
 	run := func(args ...string) string {
-		return projectCLI(t, dir, 0, append([]string{"inv", "su", "-i", "db.yml"}, args...)...)
+		return projectCLI(t, dir, 0, append([]string{"inv", "d", "-i", "db.yml"}, args...)...)
 	}
 	for _, tc := range []struct{ module, fallback string }{
 		{"KAFKA", "kafka"}, {"JUICE", "juicefs"}, {"JUICE", "JUICEFS"}, {"MINIO", "MinIO"}, {"REDIS", "redis"},
@@ -263,20 +282,20 @@ func TestInventorySummaryNamedModulesCLI(t *testing.T) {
 	}
 }
 
-func TestInventorySummaryAmbiguousCluster(t *testing.T) {
+func TestInventoryDescAmbiguousCluster(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "db.yml", `all:
   hosts:
     192.0.2.1: {mysql_cluster: same-name, mysql_seq: 1, kafka_cluster: same-name, kafka_seq: 1}
 `, 0600)
-	out := projectCLI(t, dir, 2, "-o", "json", "inv", "su", "-i", "db.yml", "MYSQL", "same-name")
-	if !strings.Contains(out, "argument 2 matches multiple clusters") || !strings.Contains(out, "KAFKA, MYSQL") ||
+	out := projectCLI(t, dir, 2, "-o", "json", "inv", "d", "-i", "db.yml", "MYSQL", "same-name")
+	if !strings.Contains(out, "pig inventory desc argument 2 matches multiple clusters") || !strings.Contains(out, "KAFKA, MYSQL") ||
 		strings.Contains(out, "same-name") || strings.Contains(out, "192.0.2.1") {
 		t.Fatal(out)
 	}
 }
 
-func TestInventorySummarySelectionOutput(t *testing.T) {
+func TestInventoryDescSelectionOutput(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "db.yml", `all:
   children:
@@ -288,7 +307,7 @@ func TestInventorySummarySelectionOutput(t *testing.T) {
     other: {vars: {pg_cluster: pg-other}, hosts: {}}
 `, 0600)
 	for _, format := range []string{"json", "json-pretty", "yaml"} {
-		args := []string{"-o", format, "inventory", "summary", "-i", "db.yml", "pg-example"}
+		args := []string{"-o", format, "inventory", "desc", "-i", "db.yml", "pg-example"}
 		one := projectCLI(t, dir, 0, args...)
 		many := projectCLI(t, dir, 0, append(args, "PGSQL", "ETCD", "pg-example")...)
 		if !strings.Contains(one, "pig.inventory.cluster/v1") || strings.Contains(one, "other") ||
@@ -323,7 +342,7 @@ func TestInventorySummarySelectionOutput(t *testing.T) {
 	}
 }
 
-func TestInventorySummaryModuleOutput(t *testing.T) {
+func TestInventoryDescModuleOutput(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "db.yml", `all:
   children:
@@ -333,7 +352,7 @@ func TestInventorySummaryModuleOutput(t *testing.T) {
     empty: {vars: {pg_cluster: pg-unused}, hosts: {}}
 `, 0600)
 	for _, format := range []string{"json", "json-pretty", "yaml"} {
-		out := projectCLI(t, dir, 0, "-o", format, "inv", "su", "PGSQL", "-i", "db.yml")
+		out := projectCLI(t, dir, 0, "-o", format, "inv", "d", "PGSQL", "-i", "db.yml")
 		if !strings.Contains(out, "pig.inventory.module/v1") || !strings.Contains(out, "pg_weight") ||
 			strings.Contains(out, "pg-internal") || strings.Contains(out, "pg-unused") || strings.Contains(out, "pg_weight=") || strings.Contains(out, "\x1b") {
 			t.Fatal(out)
@@ -365,21 +384,25 @@ func TestInventoryRootCommandTree(t *testing.T) {
 	}{
 		{[]string{"inventory"}, inventoryCmd},
 		{[]string{"inv"}, inventoryCmd},
-		{[]string{"inventory", "status"}, inventoryStatusCmd},
-		{[]string{"inv", "st"}, inventoryStatusCmd},
-		{[]string{"inventory", "summary"}, inventorySummaryCmd},
-		{[]string{"inv", "su"}, inventorySummaryCmd},
+		{[]string{"inventory", "info"}, inventoryInfoCmd},
+		{[]string{"inv", "i"}, inventoryInfoCmd},
+		{[]string{"inventory", "desc"}, inventoryDescCmd},
+		{[]string{"inv", "d"}, inventoryDescCmd},
+		{[]string{"inv", "de"}, inventoryDescCmd},
 		{[]string{"inventory", "list"}, inventoryListCmd},
 		{[]string{"inv", "ls"}, inventoryListCmd},
 		{[]string{"inventory", "show"}, inventoryShowCmd},
+		{[]string{"inv", "s"}, inventoryShowCmd},
 		{[]string{"inventory", "edit"}, inventoryEditCmd},
 		{[]string{"inv", "e"}, inventoryEditCmd},
 		{[]string{"inventory", "validate"}, inventoryValidateCmd},
 		{[]string{"inv", "v"}, inventoryValidateCmd},
-		{[]string{"inventory", "check"}, inventoryCheckCmd},
-		{[]string{"inv", "ck"}, inventoryCheckCmd},
 		{[]string{"inventory", "diff"}, inventoryDiffCmd},
+		{[]string{"inv", "df"}, inventoryDiffCmd},
 		{[]string{"inventory", "cmdb"}, inventoryCMDBCmd},
+		{[]string{"inv", "c"}, inventoryCMDBCmd},
+		{[]string{"inv", "c", "check"}, inventoryCMDBCheckCmd},
+		{[]string{"inv", "c", "ck"}, inventoryCMDBCheckCmd},
 		{[]string{"inv", "cmdb", "check"}, inventoryCMDBCheckCmd},
 		{[]string{"inv", "cmdb", "init"}, inventoryCMDBInitCmd},
 		{[]string{"inv", "cmdb", "load"}, inventoryCMDBLoadCmd},
@@ -395,6 +418,12 @@ func TestInventoryRootCommandTree(t *testing.T) {
 	}
 	if inventoryCmd.GroupID != "pigsty" {
 		t.Fatalf("inventory GroupID = %q, want pigsty", inventoryCmd.GroupID)
+	}
+	if got := strings.Join(inventoryDescCmd.Aliases, ","); got != "d,de" {
+		t.Fatalf("desc aliases = %s, want d,de", got)
+	}
+	if got := strings.Join(inventoryDiffCmd.Aliases, ","); got != "df" {
+		t.Fatalf("diff aliases = %s, want df", got)
 	}
 	if inventoryCmd.Run != nil || inventoryCmd.RunE == nil {
 		t.Fatal("bare inventory must use the help-only handler")
@@ -412,45 +441,71 @@ func TestInventoryRootCommandTree(t *testing.T) {
 	}
 }
 
-func TestInventoryCheckFlagsAndOptionMapping(t *testing.T) {
-	for _, flag := range []string{"profile", "sudo", "port", "user"} {
-		if inventoryCheckCmd.Flags().Lookup(flag) == nil {
-			t.Fatalf("pig inventory check is missing --%s", flag)
+func TestInventoryInfoAndStyCheckCLI(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "project/ansible.cfg", "[defaults]\ninventory=pigsty.yml\n", 0600)
+	projectFile(t, dir, "project/deploy.yml", "[]\n", 0600)
+	projectFile(t, dir, "project/roles/.keep", "", 0600)
+	projectFile(t, dir, "project/pigsty.yml", `all:
+  vars: {admin_ip: 192.0.2.1, region: default}
+  children:
+    infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+`, 0600)
+	projectFile(t, dir, "ansible-playbook", "#!/bin/sh\necho 'ansible-playbook [core 2.18.0]'\n", 0700)
+	projectFile(t, dir, "ssh", "#!/bin/sh\n[ \"$*\" = -V ] || exit 1\necho OpenSSH_9.9\n", 0700)
+	run := func(path string, exit int, flags ...string) string {
+		args := append([]string{"-o", "json", "-H", "project"}, strings.Fields(path)...)
+		return projectCLI(t, dir, exit, append(args, flags...)...)
+	}
+	info := run("inv info", 0)
+	if !strings.Contains(info, `"kind":"pig.inventory.status/v1"`) || !strings.Contains(info, `"desc"`) || strings.Contains(info, `"check"`) {
+		t.Fatal(info)
+	}
+	for _, path := range []string{"inv i", "inventory status", "inv st"} {
+		if out := run(path, 0); out != info {
+			t.Fatalf("%s differs from inv info: %s", path, out)
 		}
 	}
-	if shorthand := inventoryCheckCmd.Flags().Lookup("profile").Shorthand; shorthand != "p" {
-		t.Fatalf("--profile shorthand = %q, want p", shorthand)
+	check := run("sty check", 0)
+	if !strings.Contains(check, `"kind":"pig.inventory.check/v1"`) || !strings.Contains(check, `"ready":true`) || !strings.Contains(check, `"profiles":["local"]`) {
+		t.Fatal(check)
 	}
-
-	originalExec := inventoryCheckExec
-	originalPath, originalHome := config.PigstyConfig, config.PigstyHome
-	originalFormat := config.OutputFormat
-	originalProfiles := append([]string(nil), inventoryCheckProfiles...)
-	originalSudo, originalPort, originalUser := inventoryCheckSudo, inventoryCheckPort, inventoryCheckUser
-	defer func() {
-		inventoryCheckExec = originalExec
-		config.PigstyConfig, config.PigstyHome = originalPath, originalHome
-		config.OutputFormat = originalFormat
-		inventoryCheckProfiles = originalProfiles
-		inventoryCheckSudo, inventoryCheckPort, inventoryCheckUser = originalSudo, originalPort, originalUser
-	}()
-
-	config.PigstyConfig, config.PigstyHome = "/tmp/active.yml", "/tmp/pigsty"
-	config.OutputFormat = config.OUTPUT_TEXT
-	inventoryCheckProfiles = []string{"ansible", "ssh"}
-	inventoryCheckSudo, inventoryCheckPort, inventoryCheckUser = true, 2222, "admin"
-	var got inventorycli.CheckOptions
-	inventoryCheckExec = func(opts inventorycli.CheckOptions) *output.Result {
-		got = opts
-		return output.OK("checked", &inventorycli.CheckData{Kind: inventorycli.CheckKind, Ready: true})
+	for _, path := range []string{"sty ck", "inventory check", "inv ck"} {
+		if out := run(path, 0); out != check {
+			t.Fatalf("%s differs from sty check: %s", path, out)
+		}
+		if out := run(path, 4, "-p", "ansible"); !strings.Contains(out, "CHECK_ANSIBLE_INVENTORY_MISSING") {
+			t.Fatal(out)
+		}
+		run(path, 2, "--sudo")
 	}
-	_ = captureStdout(t, func() {
-		if err := inventoryCheckCmd.RunE(inventoryCheckCmd, nil); err != nil {
+}
+
+func TestInventoryCompatibilityCommandsHidden(t *testing.T) {
+	for _, name := range []string{"status", "st", "check", "ck"} {
+		got, rest, err := rootCmd.Find([]string{"inv", name})
+		if err != nil || len(rest) != 0 || got == nil || !got.Hidden {
+			t.Fatalf("inv %s should resolve to a hidden command", name)
+		}
+	}
+	for _, tc := range []struct{ group, want string }{{"inv", "info"}, {"sty", "check"}} {
+		out := projectCLI(t, t.TempDir(), 0, "-o", "json", "help", tc.group)
+		var help struct {
+			Commands []struct{ Name string } `json:"sub_commands"`
+		}
+		if err := json.Unmarshal([]byte(out), &help); err != nil {
 			t.Fatal(err)
 		}
-	})
-	if got.Path != config.PigstyConfig || got.Home != config.PigstyHome || strings.Join(got.Profiles, ",") != "ansible,ssh" || !got.Sudo || got.Port != 2222 || got.User != "admin" {
-		t.Fatalf("Check options = %+v", got)
+		found := false
+		for _, cmd := range help.Commands {
+			found = found || cmd.Name == tc.want
+			if tc.group == "inv" && (cmd.Name == "status" || cmd.Name == "check") {
+				t.Errorf("legacy command %s visible in Inventory help", cmd.Name)
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing from %s help", tc.want, tc.group)
+		}
 	}
 }
 
@@ -734,7 +789,7 @@ func TestPinInventoryCMDBInitConfirmation(t *testing.T) {
 }
 
 func TestInventoryRootDelegatesToExistingUseCases(t *testing.T) {
-	originalStatus := inventoryStatusExec
+	originalInfo := inventoryInfoExec
 	originalDiff := inventoryDiffExec
 	originalList, originalShow := inventoryListExec, inventoryShowExec
 	originalEdit, originalValidate := inventoryEditExec, inventoryValidateExec
@@ -742,7 +797,7 @@ func TestInventoryRootDelegatesToExistingUseCases(t *testing.T) {
 	originalSource := config.PigstyInventorySource
 	originalStrict, originalAnsible := inventoryValidateStrict, inventoryValidateAnsible
 	defer func() {
-		inventoryStatusExec = originalStatus
+		inventoryInfoExec = originalInfo
 		inventoryDiffExec = originalDiff
 		inventoryListExec, inventoryShowExec = originalList, originalShow
 		inventoryEditExec, inventoryValidateExec = originalEdit, originalValidate
@@ -759,17 +814,17 @@ func TestInventoryRootDelegatesToExistingUseCases(t *testing.T) {
 	}
 
 	var inspected config.InventorySourceDescriptor
-	inventoryStatusExec = func(source config.InventorySourceDescriptor) *output.Result {
+	inventoryInfoExec = func(source config.InventorySourceDescriptor) *output.Result {
 		inspected = source
 		return output.OK("inspected", nil)
 	}
 	_ = captureStdout(t, func() {
-		if err := inventoryStatusCmd.RunE(inventoryStatusCmd, nil); err != nil {
+		if err := inventoryInfoCmd.RunE(inventoryInfoCmd, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
 	if inspected.Path != config.PigstyConfig || inspected.Type != config.InventorySourceStaticYAML {
-		t.Fatalf("status source = %+v", inspected)
+		t.Fatalf("info source = %+v", inspected)
 	}
 
 	var listed inventorycli.InventoryOptions
@@ -845,7 +900,7 @@ func TestInventoryRootDelegatesToExistingUseCases(t *testing.T) {
 	}
 }
 
-func TestInventorySummaryClusterSettingsCLI(t *testing.T) {
+func TestInventoryDescClusterSettingsCLI(t *testing.T) {
 	dir := t.TempDir()
 	projectFile(t, dir, "settings.yml", `all:
   vars:
@@ -874,7 +929,7 @@ func TestInventorySummaryClusterSettingsCLI(t *testing.T) {
       vars: {pg_cluster: pg-test, pg_conf: oltp.yml}
       hosts: {192.0.2.3: {pg_seq: 1, pg_role: primary}}
 `, 0600)
-	args := []string{"inv", "su", "pGsQl", "-i", "settings.yml"}
+	args := []string{"inv", "de", "pGsQl", "-i", "settings.yml"}
 	out := projectCLI(t, dir, 0, args...)
 	sales, test, ok := strings.Cut(out, "pg-test ·")
 	if !ok || !strings.Contains(sales, "pg-sales · 2 instances") || !strings.Contains(test, "1 instance") {

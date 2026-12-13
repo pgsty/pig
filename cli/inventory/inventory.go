@@ -71,7 +71,7 @@ func InventoryStatus(source config.InventorySourceDescriptor) *output.Result {
 		if !source.Readable {
 			result.Message = "inventory source is not readable"
 			result.WithNextActions(output.NextAction{
-				Command: "pig inventory status", Reason: "fix read permission and inspect the source again", Required: true,
+				Command: "pig inventory info", Reason: "fix read permission and inspect the source again", Required: true,
 			})
 		}
 	case config.InventorySourceManagedCMDB:
@@ -82,7 +82,7 @@ func InventoryStatus(source config.InventorySourceDescriptor) *output.Result {
 	default:
 		result.Message = "static inventory source is unavailable"
 		result.WithNextActions(output.NextAction{
-			Command: "pig --inventory <static-yaml> inventory status", Reason: "select one static YAML Inventory", Required: true,
+			Command: "pig --inventory <static-yaml> inventory info", Reason: "select one static YAML Inventory", Required: true,
 		})
 	}
 	return result

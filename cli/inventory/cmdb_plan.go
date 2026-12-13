@@ -539,7 +539,7 @@ func cmdbSourceGuardFailure(message string, err error, data *InventoryCMDBData, 
 		})
 	case cmdb.CodeInventoryDirectiveUnmanaged:
 		result.WithNextActions(output.NextAction{
-			Command: "pig inventory status", Reason: "inspect and manually reconcile the user-owned ansible.cfg Inventory directive", Required: true,
+			Command: "pig inventory info", Reason: "inspect and manually reconcile the user-owned ansible.cfg Inventory directive", Required: true,
 		})
 	}
 	return result

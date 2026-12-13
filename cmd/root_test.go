@@ -114,8 +114,8 @@ func TestRiskyCommandsRejectUndeclaredPositionals(t *testing.T) {
 
 func TestInventoryEnvironmentDetectionIsScopedToCMDBLoad(t *testing.T) {
 	for _, command := range []*cobra.Command{
-		inventoryStatusCmd, inventoryListCmd, inventoryShowCmd, inventoryEditCmd,
-		inventoryValidateCmd, inventoryCheckCmd, inventoryDiffCmd, inventoryCMDBCheckCmd,
+		inventoryInfoCmd, inventoryListCmd, inventoryShowCmd, inventoryEditCmd,
+		inventoryValidateCmd, inventoryDiffCmd, inventoryCMDBCheckCmd,
 		inventoryCMDBInitCmd, inventoryCMDBDumpCmd, inventoryCMDBEnableCmd, inventoryCMDBDisableCmd,
 	} {
 		if !commandSkipsEnvironment(command) {
@@ -135,7 +135,7 @@ func TestInventoryEnvironmentDetectionIsScopedToCMDBLoad(t *testing.T) {
 
 func TestStyInitializationIsSideEffectFreeAndProbeScoped(t *testing.T) {
 	for _, command := range []*cobra.Command{
-		styCmd, pigstyInitCmd, pigstyDeployCmd, pigstyGrafanaCmd,
+		styCmd, pigstyInitCmd, pigstyCheckCmd, pigstyDeployCmd, pigstyGrafanaCmd,
 		pigstyGrafanaListCmd, pigstyListcmd, pigstyGetcmd,
 	} {
 		options := commandInitOptions(command)

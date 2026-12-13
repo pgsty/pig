@@ -159,8 +159,11 @@ pig pg start                                 # start the local instance
 pig pt list pg-meta                          # native Patroni cluster command
 pig pb backup full                           # create a full pgBackRest backup
 pig pitr -d --plan                           # preview an orchestrated PITR workflow
-pig inventory status                         # inspect the active Pigsty Inventory
+pig inventory info                           # identify the active Inventory source
+pig inv d PGSQL                              # describe the declared PostgreSQL clusters
+pig inv de pg-meta                           # inspect one named cluster
 pig inventory validate                       # validate a static Inventory file
+pig inv df candidate.yml                     # compare with a candidate file
 pig do pgsql-ext <cls> [ext...]              # run a bounded Pigsty extension task
 pig pe get                                    # query pg_exporter metrics
 pig sty template --pg 18                     # find templates for PostgreSQL 18
@@ -339,10 +342,11 @@ Check `pig sty --help` for commands available in your build.
 ```bash
 pig sty template       # compare templates and address slots
 pig sty setup          # prepare a standard project and the controller
-pig inv summary        # review hosts and roles, edit drafts with pig inv edit
+pig inv desc           # review hosts and roles, edit drafts with pig inv edit
+pig sty check          # check deployment readiness on the controller
 pig sty deploy --plan  # preview the selected installation playbook
 pig sty deploy         # start deployment immediately
-pig sty verify         # check declared service endpoints
+pig sty status         # check declared service endpoints
 ```
 
 For custom projects, use `pig sty init`, `pig sty boot`, and `pig sty conf -g` in place of setup.

@@ -6,8 +6,10 @@ import (
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
+	inventorycli "pig/cli/inventory"
 	stycli "pig/cli/sty"
 	"pig/internal/config"
+	"pig/internal/output"
 	"pig/internal/pgver"
 	"strings"
 	"testing"
@@ -174,9 +176,49 @@ func TestStyConfOutputFileFlagKeepsGlobalOutputFlag(t *testing.T) {
 	}
 }
 
+func TestStyCheckAndStatusCommands(t *testing.T) {
+	for name, want := range map[string]*cobra.Command{
+		"check": pigstyCheckCmd, "ck": pigstyCheckCmd,
+		"status": pigstyStatusCmd, "st": pigstyStatusCmd, "verify": pigstyStatusCmd,
+	} {
+		got, rest, err := rootCmd.Find([]string{"sty", name})
+		if err != nil || len(rest) != 0 || got != want || got.Hidden {
+			t.Fatalf("sty %s: got %v, rest %v, error %v", name, got, rest, err)
+		}
+	}
+}
+
+func TestStyCheckFlagsAndOptionMapping(t *testing.T) {
+	originalExec := pigstyCheckExec
+	originalPath, originalHome, originalFormat := config.PigstyConfig, config.PigstyHome, config.OutputFormat
+	defer func() {
+		pigstyCheckExec = originalExec
+		config.PigstyConfig, config.PigstyHome, config.OutputFormat = originalPath, originalHome, originalFormat
+	}()
+
+	config.PigstyConfig, config.PigstyHome, config.OutputFormat = "/tmp/active.yml", "/tmp/pigsty", config.OUTPUT_TEXT
+	var got inventorycli.CheckOptions
+	pigstyCheckExec = func(opts inventorycli.CheckOptions) *output.Result {
+		got = opts
+		return output.OK("checked", nil)
+	}
+	cmd := newStyCheckCommand("pig sty check")
+	if err := cmd.ParseFlags([]string{"-p", "ansible,ssh", "--sudo", "--port", "2222", "--user", "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = captureStdout(t, func() {
+		if err := cmd.RunE(cmd, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got.Path != config.PigstyConfig || got.Home != config.PigstyHome || strings.Join(got.Profiles, ",") != "ansible,ssh" || !got.Sudo || got.Port != 2222 || got.User != "admin" {
+		t.Fatalf("check options = %+v", got)
+	}
+}
+
 func TestStyInventoryCommandsAreRemoved(t *testing.T) {
 	for _, args := range [][]string{
-		{"sty", "edit"}, {"sty", "e"}, {"sty", "check"}, {"sty", "ck"},
+		{"sty", "edit"}, {"sty", "e"},
 		{"sty", "inventory"}, {"sty", "inv"}, {"sty", "cmdb"},
 		{"sty", "validate"}, {"sty", "val"}, {"sty", "v"},
 	} {
@@ -184,7 +226,7 @@ func TestStyInventoryCommandsAreRemoved(t *testing.T) {
 			t.Fatalf("removed Sty Inventory command remains registered: %v -> %s", args, found.CommandPath())
 		}
 	}
-	for _, argument := range []string{"edit", "e", "check", "ck", "inventory", "inv", "cmdb", "validate", "val", "v"} {
+	for _, argument := range []string{"edit", "e", "inventory", "inv", "cmdb", "validate", "val", "v"} {
 		if err := styCmd.ValidateArgs([]string{argument}); err == nil {
 			t.Fatalf("removed sty command %q is still accepted as a positional argument", argument)
 		}

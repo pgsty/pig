@@ -80,11 +80,11 @@ func TestBootHonorsSelectedHome(t *testing.T) {
 		return pigstyInitOutcome{}, nil
 	}
 	home := filepath.Join(t.TempDir(), "custom home")
-	for _, next := range []string{"pig sty init", "pig sty conf -g", "pig inv summary"} {
+	for _, next := range []string{"pig sty init", "pig sty conf -g", "pig inv desc"} {
 		switch next {
 		case "pig sty conf -g":
 			setupFile(t, filepath.Join(home, "ansible.cfg"), "")
-		case "pig inv summary":
+		case "pig inv desc":
 			setupFile(t, filepath.Join(home, "pigsty.yml"), setupTemplate)
 		}
 		r := BootstrapNative(t.Context(), NativeBootstrapOptions{ProjectHome: home})

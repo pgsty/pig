@@ -6,6 +6,7 @@ import (
 	"os"
 	"pig/cli/ext"
 	grafanacli "pig/cli/grafana"
+	inventorycli "pig/cli/inventory"
 	stycli "pig/cli/sty"
 	"pig/internal/config"
 	"pig/internal/output"
@@ -78,8 +79,9 @@ and controller-side Grafana dashboards.
   pig sty init                         # install Pigsty (~/pigsty by default)
   pig sty boot                         # install Ansible and prepare offline pkg
   pig sty conf                         # generate pigsty.yml through Inventory APIs
+  pig sty check                        # check deployment readiness on the controller
   pig sty deploy [--plan]              # preview or run the installation playbook
-  pig sty verify                       # check declared service endpoints
+  pig sty status                       # recheck deployed services (st, verify)
   pig sty list [version]               # list available Pigsty releases
   pig sty get [version]                # download a Pigsty source tarball
   pig sty grafana [info|list|boot|init|load|dump|clean|lang|style]
@@ -87,10 +89,11 @@ and controller-side Grafana dashboards.
 	Example: `  Get Started: https://pigsty.io/docs/setup/install/
   pig sty template             # compare templates (optional)
   pig sty setup                # prepare the project and controller
-  pig inv summary              # review the declared hosts and roles
+  pig inv desc                 # review the declared hosts and roles
+  pig sty check                # validate the inventory and controller
   pig sty deploy --plan        # preview the playbook and targets
   pig sty deploy               # start deployment
-  pig sty verify               # check declared services
+  pig sty status               # recheck services without redeploying
 
   For custom projects, run init, boot and conf separately in place of setup:
   pig sty init -H /srv/pigsty
@@ -180,7 +183,7 @@ addresses after the template, separated by spaces or commas. Check the
 template's IP slots with pig sty template NAME. Extra addresses are rejected.
 
 Setup rejects -i/--inventory and preserves existing inventories even with
---force. Review the hosts with pig inv summary. Complete drafts with pig inv
+--force. Review the hosts with pig inv desc. Complete drafts with pig inv
 edit before deploying. Use sty init, boot and
 conf separately for custom sources, offline packages or output files.`,
 		Example: `  pig sty setup --plan
@@ -501,6 +504,7 @@ the current directory.`,
 
 var pigstyGrafanaListCmd = &cobra.Command{
 	Use:         "list",
+	Aliases:     []string{"ls"},
 	Short:       "List all dashboards in the active Grafana organization",
 	Annotations: ancsAnn("pig sty grafana list", "query", "volatile", "safe", true, "safe", "none", "current", 10000),
 	Args:        cobra.NoArgs,
@@ -511,6 +515,7 @@ var pigstyGrafanaListCmd = &cobra.Command{
 
 var pigstyGrafanaInfoCmd = &cobra.Command{
 	Use:         "info",
+	Aliases:     []string{"i"},
 	Short:       "Check Grafana health, authentication, and basic information",
 	Annotations: ancsAnn("pig sty grafana info", "query", "volatile", "safe", true, "safe", "none", "current", 10000),
 	Args:        cobra.NoArgs,
@@ -802,22 +807,73 @@ var (
 	pigstyGrafanaCleanExec = grafanacli.GrafanaClean
 	pigstyGrafanaLangExec  = grafanacli.GrafanaLang
 	pigstyGrafanaStyleExec = grafanacli.GrafanaStyle
+	pigstyCheckExec        = inventorycli.Check
 	pigstyDeployExec       = stycli.Deploy
 )
 
-var pigstyVerifyCmd = &cobra.Command{
-	Use:   "verify",
-	Short: "Check declared Pigsty services after deployment",
+const styCheckLong = `Check deployment readiness before running a Pigsty playbook.
+Use pig inv validate for the file alone and pig sty status for deployed services.
+
+By default, validate the static Inventory, check the Pigsty project layout
+and inspect required local tools. Add --profile ansible to parse with Ansible.
+Only --profile network and --profile ssh contact targets. Draft inventories
+require review and skip remote probes. SSH runs "true" on each target.
+With --sudo it also runs "sudo -n true".
+
+External command allowlist:
+  ansible-playbook --version
+  ssh -V
+  ansible-inventory -i <private-candidate> --list   (--profile ansible)
+  ssh <fixed noninteractive options> <target> true (--profile ssh)
+  ssh <fixed noninteractive options> <target> sudo -n true (--sudo)
+
+Remote probes may affect authentication logs, alerts and lockout counters.
+Each probe has its own timeout.`
+
+var pigstyCheckCmd = newStyCheckCommand("pig sty check")
+
+// Bind each spelling to its own flags so a profile never leaks between commands.
+func newStyCheckCommand(path string) *cobra.Command {
+	var opts inventorycli.CheckOptions
+	cmd := &cobra.Command{
+		Use:         "check",
+		Aliases:     []string{"ck"},
+		Short:       "Check deployment readiness locally, optionally including target hosts",
+		Annotations: ancsAnn(path, "query", "volatile", "safe", true, "low", "none", "current", 10000),
+		Args:        cobra.NoArgs,
+		Long:        styCheckLong,
+		Example: `  pig sty check
+  pig sty ck --profile ansible
+  pig sty ck --profile network
+  pig sty ck --profile ssh --user admin
+  pig sty ck --profile ssh --sudo`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.Path, opts.Home = config.PigstyConfig, config.PigstyHome
+			return silentRuntimeError(cmd, handleAuxResult(pigstyCheckExec(opts)))
+		},
+	}
+	cmd.Flags().StringSliceVarP(&opts.Profiles, "profile", "p", nil, "additional checks: ansible, network, or ssh")
+	cmd.Flags().BoolVar(&opts.Sudo, "sudo", false, "with --profile ssh, also run sudo -n true")
+	cmd.Flags().IntVar(&opts.Port, "port", 22, "target port for --profile network or ssh")
+	cmd.Flags().StringVar(&opts.User, "user", "", "login user for --profile ssh (default: controller user)")
+	return cmd
+}
+
+var pigstyStatusCmd = &cobra.Command{
+	Use:     "status",
+	Aliases: []string{"st", "verify"},
+	Short:   "Check declared Pigsty services from the controller",
 	Long: `Probe declared IPv4 hosts from one static inventory. PostgreSQL and
 PgBouncer answer a protocol handshake. Patroni, Grafana and VictoriaMetrics
 answer health requests. etcd is checked for TCP reachability only.
 
 No SSH, SQL, credentials or playbook execution. This does not verify backups,
 application logins or replication lag. Allow 3s per check and 30s overall.
-Use -o json to see individual checks, including disabled services.`,
-	Example:     "  pig sty verify\n  pig sty verify -H /srv/pigsty -i candidate.yml -o json",
+Use -o json to see individual checks, including disabled services.
+For deployment readiness, run pig sty check before the playbook.`,
+	Example:     "  pig sty status\n  pig sty status -H /srv/pigsty -i candidate.yml -o json",
 	Args:        projectArgs(output.MODULE_STY, cobra.NoArgs, "home", "inventory"),
-	Annotations: ancsAnn("pig sty verify", "query", "stable", "safe", true, "low", "none", "current", 30000),
+	Annotations: ancsAnn("pig sty status", "query", "stable", "safe", true, "low", "none", "current", 30000),
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return silentRuntimeError(cmd, handleAuxResult(stycli.Verify(cmd.Context(), config.PigstyHome, config.PigstyConfig)))
 	},
@@ -896,7 +952,7 @@ a transcript. The recap describes this run only.
 		}
 		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
 			args, nil, opts.VerifyAction, legacyStructuredPolicy{RedactCapturedOutput: true, FailureHints: map[int]string{
-				output.CodeStyDeployNoHosts:           "Ansible processed no hosts. Check the playbook and pig inv summary.",
+				output.CodeStyDeployNoHosts:           "Ansible processed no hosts. Check the playbook and pig inv desc.",
 				output.CodeStyDeployDependencyMissing: "Install ansible-playbook on the controller.",
 				output.CodeStyDeployResourceMissing:   "Check the project, inventory and playbook with pig sty deploy --plan.",
 			}}, func() error { return pigstyDeployExec(opts) })
@@ -956,5 +1012,5 @@ func init() {
 		pigstyGrafanaLoadCmd, pigstyGrafanaInitCmd, pigstyGrafanaDumpCmd, pigstyGrafanaCleanCmd,
 		pigstyGrafanaLangCmd, pigstyGrafanaStyleCmd,
 	)
-	styCmd.AddCommand(newStyTemplateCommand(), pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyDeployCmd, pigstyVerifyCmd, pigstyListcmd, pigstyGetcmd)
+	styCmd.AddCommand(newStyTemplateCommand(), pigstySetupCmd, newSetupBootWorker(), pigstyInitCmd, pigstyBootCmd, pigstyBootSSHWorkerCmd, pigstyConfCmd, pigstyGrafanaCmd, pigstyCheckCmd, pigstyDeployCmd, pigstyStatusCmd, pigstyListcmd, pigstyGetcmd)
 }

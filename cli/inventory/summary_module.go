@@ -102,14 +102,14 @@ func summaryTargets(doc *inventory.Document, selectors []string) ([]summaryTarge
 			if matches := index[arg]; len(matches) != 0 {
 				module := clusterOwner(matches)
 				if module == "" {
-					return nil, fmt.Errorf("pig inventory summary argument %d matches multiple clusters, select an uppercase module from %s", i+1, strings.ToUpper(strings.Join(matches, ", ")))
+					return nil, fmt.Errorf("pig inventory desc argument %d matches multiple clusters, select an uppercase module from %s", i+1, strings.ToUpper(strings.Join(matches, ", ")))
 				}
 				targets[i] = summaryTarget{module, arg}
 				continue
 			}
 		}
 		if !known {
-			return nil, fmt.Errorf("pig inventory summary argument %d matches no module or declared cluster", i+1)
+			return nil, fmt.Errorf("pig inventory desc argument %d matches no module or declared cluster", i+1)
 		}
 		if upper == "JUICEFS" {
 			upper = "JUICE"
@@ -144,7 +144,7 @@ func selectedSummary(path string, doc *inventory.Document, selectors []string) *
 		}
 		if cache[target] == nil {
 			return output.Fail(output.CodeInventorySummaryInvalidArgs,
-				fmt.Sprintf("pig inventory summary argument %d has no matching cluster", i+1))
+				fmt.Sprintf("pig inventory desc argument %d has no matching cluster", i+1))
 		}
 		data.Results = append(data.Results, cache[target])
 	}

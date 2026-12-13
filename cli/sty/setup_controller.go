@@ -315,7 +315,7 @@ func (s *Setup) verifyAndPublish(dir string) error {
 }
 
 // Run the same complete static validation, controller tools and Ansible
-// inventory parse as inv check -p ansible. Its findings can contain inventory
+// inventory parse as sty check -p ansible. Its findings can contain inventory
 // paths, so only allowlisted tool names and fixed advice cross the boundary.
 func verifySetupInventory(dir, path string, draft bool) error {
 	before, err := os.Lstat(path)

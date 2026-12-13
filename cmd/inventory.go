@@ -20,10 +20,6 @@ var (
 	inventoryValidateTimeout time.Duration
 	inventoryListDepth       int
 	inventoryEditFrom        string
-	inventoryCheckProfiles   []string
-	inventoryCheckSudo       bool
-	inventoryCheckPort       int
-	inventoryCheckUser       string
 	inventoryCMDBDatabase    string
 	inventoryCMDBInitYes     bool
 	inventoryCMDBInitPlan    bool
@@ -36,31 +32,44 @@ var (
 )
 
 var inventoryCmd = &cobra.Command{
-	Use:         "inventory",
-	Aliases:     []string{"inv"},
-	Short:       "Inspect, edit, validate, check, and exchange Pigsty Inventory",
+	Use:     "inventory",
+	Aliases: []string{"inv"},
+	Short:   "Inspect, edit, validate, and compare Pigsty Inventory files",
+	Example: `  pig inv i              # identify the active source
+  pig inv desc           # see declared instances on each node
+  pig inv d PGSQL        # inspect PostgreSQL clusters
+  pig inv de pg-meta     # describe a named cluster
+  pig inv ls pg-meta     # list YAML paths and value types
+  pig inv s pg-meta      # print raw YAML, including any passwords
+  pig inv v              # validate the file
+  pig inv df other.yml   # compare with another Inventory
+  pig sty ck             # check deployment readiness on the controller`,
 	Annotations: ancsAnn("pig inventory", "query", "stable", "safe", true, "safe", "none", "current", 100),
 	GroupID:     "pigsty",
 	Args:        cobra.NoArgs,
 	RunE:        showCommandHelp,
 }
 
-var inventoryStatusCmd = &cobra.Command{
-	Use:         "status",
-	Aliases:     []string{"st"},
-	Short:       "Inspect the active Inventory source without executing it",
-	Annotations: ancsAnn("pig inventory status", "query", "stable", "safe", true, "safe", "none", "current", 100),
+var inventoryInfoCmd = &cobra.Command{
+	Use:     "info",
+	Aliases: []string{"i"},
+	Short:   "Show the active Inventory source, path and readability",
+	Long: `Show how PIG selected the active Inventory, its type, path and readability.
+This reports missing sources too. It never runs a dynamic Inventory.
+Use pig inv desc for declared instances or pig inv validate for file checks.`,
+	Example:     "  pig inv i\n  pig inv info -H /srv/pigsty -o json",
+	Annotations: ancsAnn("pig inventory info", "query", "stable", "safe", true, "safe", "none", "current", 100),
 	Args:        cobra.NoArgs,
 	RunE: func(_ *cobra.Command, _ []string) error {
-		return handleAuxResult(inventoryStatusExec(config.PigstyInventorySource))
+		return handleAuxResult(inventoryInfoExec(config.PigstyInventorySource))
 	},
 }
 
-var inventorySummaryCmd = &cobra.Command{
-	Use:       "summary [MODULE|CLUSTER]...",
-	Aliases:   []string{"su"},
+var inventoryDescCmd = &cobra.Command{
+	Use:       "desc [MODULE|CLUSTER]...",
+	Aliases:   []string{"d", "de"},
 	ValidArgs: inventorycli.SummaryModuleNames(),
-	Short:     "Show instances by node or inspect modules and named clusters",
+	Short:     "Describe declared instances by node, module or cluster",
 	Long: `Read a static Inventory without running Ansible or contacting hosts.
 The node table always shows PGSQL, INFRA, ETCD and MINIO. Other modules
 appear when declared. PostgreSQL primaries are orange and replicas green.
@@ -81,14 +90,14 @@ Supported modules
   ` + strings.Join(inventorycli.SummaryModuleNames(), ", ") + `
 
 Redis uses node names in the table and expands declared ports in detail.
-JSON and YAML omit variable values. Use pig inv check for readiness.`,
-	Example: `  pig inv su
-  pig inv su PGSQL
-  pig inv su pg-meta pg-test ETCD
-  pig inv su INFRA MINIO
-  pig inv su infra etcd minio
-  pig inventory summary kf-main redis-ms jfs -i candidate.yml`,
-	Annotations: ancsAnn("pig inventory summary", "query", "stable", "safe", true, "safe", "none", "current", 500),
+JSON and YAML omit variable values. Use pig sty check for deployment readiness.`,
+	Example: `  pig inv desc
+  pig inv d PGSQL
+  pig inv de pg-meta pg-test ETCD
+  pig inv d INFRA MINIO
+  pig inv d infra etcd minio
+  pig inventory desc kf-main redis-ms jfs -i candidate.yml`,
+	Annotations: ancsAnn("pig inventory desc", "query", "stable", "safe", true, "safe", "none", "current", 500),
 	Args: cobra.MatchAll(projectArgs(output.MODULE_INVENTORY, nil, "home", "inventory"),
 		func(cmd *cobra.Command, args []string) error {
 			for i, arg := range args {
@@ -106,7 +115,7 @@ JSON and YAML omit variable values. Use pig inv check for readiness.`,
 var inventoryListCmd = &cobra.Command{
 	Use:         "list [selector]",
 	Aliases:     []string{"ls"},
-	Short:       "List ordered Inventory topology and value kinds",
+	Short:       "List YAML paths and types without displaying values",
 	Annotations: ancsAnn("pig inventory list", "query", "stable", "safe", true, "safe", "none", "current", 500),
 	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -123,6 +132,7 @@ var inventoryListCmd = &cobra.Command{
 
 var inventoryShowCmd = &cobra.Command{
 	Use:         "show [selector]",
+	Aliases:     []string{"s"},
 	Short:       "Show verbatim Inventory YAML (may contain secrets)",
 	Annotations: ancsAnn("pig inventory show", "query", "stable", "safe", true, "low", "none", "current", 500),
 	Args:        cobra.MaximumNArgs(1),
@@ -162,45 +172,6 @@ var inventoryEditCmd = &cobra.Command{
 			Path: config.PigstyConfig, Selector: firstArg(args),
 			From: inventoryEditFrom, FromSet: cmd.Flags().Changed("from"), Stdin: cmd.InOrStdin(),
 		}))
-	},
-}
-
-const inventoryCheckLong = `Check whether the active Inventory and controller appear ready.
-
-The default is deterministic and local: it validates the Inventory, checks the
-Pigsty project layout, and inspects required local tools. Remote observations
-are explicit with --profile network or --profile ssh. Draft inventories
-require review and skip remote probes. SSH runs only the exact
-remote command "true"; --sudo separately permits only "sudo -n true".
-
-External command allowlist:
-  ansible-playbook --version
-  ssh -V
-  ansible-inventory -i <private-candidate> --list   (--profile ansible)
-  ssh <fixed noninteractive options> <target> true (--profile ssh)
-  ssh <fixed noninteractive options> <target> sudo -n true (--sudo)
-
-Remote probes are observational rather than side-effect-free: authentication
-logs, alerts, and lockout counters may change. Every probe has its own timeout.`
-
-var inventoryCheckCmd = &cobra.Command{
-	Use:         "check",
-	Aliases:     []string{"ck"},
-	Short:       "Check Inventory, controller, and opt-in target readiness",
-	Annotations: ancsAnn("pig inventory check", "query", "stable", "safe", true, "low", "none", "current", 10000),
-	Args:        cobra.NoArgs,
-	Long:        inventoryCheckLong,
-	Example: `  pig inventory check
-  pig inv ck --profile ansible
-  pig inv ck --profile network
-  pig inv ck --profile ssh --user admin
-  pig inv ck --profile ssh --sudo`,
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		return silentRuntimeError(cmd, handleAuxResult(inventoryCheckExec(inventorycli.CheckOptions{
-			Path: config.PigstyConfig, Home: config.PigstyHome,
-			Profiles: inventoryCheckProfiles, Sudo: inventoryCheckSudo,
-			Port: inventoryCheckPort, User: inventoryCheckUser,
-		})))
 	},
 }
 
@@ -244,7 +215,9 @@ var inventoryValidateCmd = &cobra.Command{
 
 var inventoryDiffCmd = &cobra.Command{
 	Use:         "diff <other-file>",
+	Aliases:     []string{"df"},
 	Short:       "Compare declarations without emitting Inventory values",
+	Example:     "  pig inv diff other.yml\n  pig inv df -i current.yml candidate.yml -o json",
 	Annotations: ancsAnn("pig inventory diff", "query", "stable", "safe", true, "safe", "none", "current", 1000),
 	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -258,6 +231,7 @@ func inventoryCMDBAnnotations(name, typ, volatility, parallel string, idempotent
 
 var inventoryCMDBCmd = &cobra.Command{
 	Use:         "cmdb",
+	Aliases:     []string{"c"},
 	Args:        commandGroupArgs,
 	RunE:        showCommandHelp,
 	Short:       "Exchange Inventory with Pigsty's existing PostgreSQL CMDB (experimental)",
@@ -274,6 +248,7 @@ replace the existing pigsty and pglog schemas, and does not take a backup first.
 
 var inventoryCMDBCheckCmd = &cobra.Command{
 	Use:         "check [file]",
+	Aliases:     []string{"ck"},
 	Short:       "Verify CMDB projections and optional Inventory equivalence",
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb check", "query", "stable", "restricted", true, "low", "none", 10000),
 	Args:        cobra.MaximumNArgs(1),
@@ -420,10 +395,6 @@ func addCMDBDatabaseFlags(target *string, commands ...*cobra.Command) {
 func init() {
 	inventoryListCmd.Flags().IntVar(&inventoryListDepth, "depth", 0, "limit traversal depth from the selected node (non-negative)")
 	inventoryEditCmd.Flags().StringVar(&inventoryEditFrom, "from", "", "replace the selected fragment from a regular file or stdin (-)")
-	inventoryCheckCmd.Flags().StringSliceVarP(&inventoryCheckProfiles, "profile", "p", nil, "additional profile: ansible, network, or ssh")
-	inventoryCheckCmd.Flags().BoolVar(&inventoryCheckSudo, "sudo", false, "with the ssh profile, also observe sudo -n true")
-	inventoryCheckCmd.Flags().IntVar(&inventoryCheckPort, "port", 22, "TCP/SSH target port (no Inventory effective-var inference)")
-	inventoryCheckCmd.Flags().StringVar(&inventoryCheckUser, "user", "", "explicit SSH user (defaults to the controller user)")
 	inventoryValidateCmd.Flags().BoolVar(&inventoryValidateStrict, "strict", false, "treat warnings as validation failures")
 	inventoryValidateCmd.Flags().BoolVar(&inventoryValidateAnsible, "ansible", false, "also parse with a bounded ansible-inventory adapter")
 	inventoryValidateCmd.Flags().DurationVar(&inventoryValidateTimeout, "timeout", 10*time.Second, "timeout for --ansible compatibility validation")
@@ -439,17 +410,29 @@ func init() {
 	inventoryCMDBEnableCmd.Flags().BoolVar(&inventoryCMDBEnablePlan, "plan", false, "inspect the guarded source switch without writing files")
 	inventoryCMDBDisableCmd.Flags().BoolVar(&inventoryCMDBDisablePlan, "plan", false, "inspect the guarded source switch without writing files")
 	inventoryCMDBCmd.AddCommand(inventoryCMDBCheckCmd, inventoryCMDBInitCmd, inventoryCMDBLoadCmd, inventoryCMDBDumpCmd, inventoryCMDBEnableCmd, inventoryCMDBDisableCmd)
-	inventoryCmd.AddCommand(inventoryStatusCmd, inventorySummaryCmd, inventoryListCmd, inventoryShowCmd, inventoryEditCmd, inventoryValidateCmd, inventoryCheckCmd, inventoryDiffCmd, inventoryCMDBCmd)
+	inventoryCmd.AddCommand(inventoryInfoCmd, inventoryDescCmd, inventoryListCmd, inventoryShowCmd, inventoryEditCmd, inventoryValidateCmd, inventoryDiffCmd, inventoryCMDBCmd)
+
+	// Keep the original paths callable without advertising them in either help tree.
+	legacyCheck := newStyCheckCommand("pig inventory check")
+	legacyCheck.Hidden = true
+	inventoryCmd.AddCommand(legacyCheck, &cobra.Command{
+		Use:         "status",
+		Aliases:     []string{"st"},
+		Hidden:      true,
+		Short:       "Compatibility name for pig inventory info",
+		Annotations: ancsAnn("pig inventory status", "query", "stable", "safe", true, "safe", "none", "current", 100),
+		Args:        inventoryInfoCmd.Args,
+		RunE:        inventoryInfoCmd.RunE,
+	})
 }
 
 var (
-	inventoryStatusExec      = inventorycli.InventoryStatus
+	inventoryInfoExec        = inventorycli.InventoryStatus
 	inventoryListExec        = inventorycli.ListInventory
 	inventoryShowExec        = inventorycli.ShowInventory
 	inventoryEditExec        = inventorycli.Edit
 	inventoryDiffExec        = inventorycli.DiffInventory
 	inventoryValidateExec    = inventorycli.ValidateInventory
-	inventoryCheckExec       = inventorycli.Check
 	inventoryCMDBCheckExec   = inventorycli.InventoryCMDBCheck
 	inventoryCMDBInitExec    = inventorycli.InventoryCMDBInit
 	inventoryCMDBLoadExec    = inventorycli.InventoryCMDBLoad

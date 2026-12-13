@@ -137,7 +137,7 @@ func (s *Setup) checkSource() error {
 	src := config.InventorySourceForHome(s.data.Home)
 	if src.Path != s.data.Inventory || src.Symlink || src.Executable ||
 		(src.Type != config.InventorySourceMissing && src.Type != config.InventorySourceStaticYAML) {
-		return setupConflict("setup requires a static <Home>/pigsty.yml. Check the active source with pig inv status -H <Home>")
+		return setupConflict("setup requires a static <Home>/pigsty.yml. Check the active source with pig inv info -H <Home>")
 	}
 	return nil
 }
@@ -232,7 +232,7 @@ func (s *Setup) loadProject(dir string) error {
 	directive, err := config.ReadAnsibleInventoryDirective(filepath.Join(dir, "ansible.cfg"))
 	if err == nil {
 		if directive.Path != s.data.Inventory && (filepath.IsAbs(directive.Value) || directive.Path != filepath.Join(dir, "pigsty.yml")) {
-			return setupConflict("ansible.cfg points to a different inventory. Review with pig inv status -H <Home>")
+			return setupConflict("ansible.cfg points to a different inventory. Review with pig inv info -H <Home>")
 		}
 	} else if !errors.Is(err, config.ErrAnsibleInventoryDirectiveMissing) {
 		return setupConflict("cannot determine the inventory in ansible.cfg")

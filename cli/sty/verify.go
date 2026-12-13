@@ -91,9 +91,9 @@ func Verify(ctx context.Context, home, path string) *output.Result {
 	doc, err := inventory.Load(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return output.Fail(output.CodeInventoryNotFound, "inventory unavailable. Check -i or run pig inv status")
+		return output.Fail(output.CodeInventoryNotFound, "inventory unavailable. Check -i or run pig inv info")
 	case errors.Is(err, inventory.ErrExecutableSource), errors.Is(err, inventory.ErrNotRegularFile):
-		return output.Fail(output.CodeStyVerifyInvalidArgs, "verify requires a static YAML inventory. Check pig inv status")
+		return output.Fail(output.CodeStyVerifyInvalidArgs, "service checks require a static YAML inventory. Check pig inv info")
 	case err != nil || inventory.HasErrors(doc.ValidateComplete()):
 		return output.Fail(output.CodeStyInventoryInvalid, "check the static inventory with pig inv validate before verifying services")
 	}
@@ -180,7 +180,7 @@ func (d *VerifyData) result() *output.Result {
 	case d.Failed > 0:
 		return output.Fail(output.CodeStyVerifyFailed, fmt.Sprintf("Service checks · %d failed · %d unknown", d.Failed, d.Unknown)).WithData(d)
 	case d.Unknown > 0 || d.Passed == 0:
-		return output.Fail(output.CodeStyVerifyIncomplete, "No complete verification. Review service declarations with pig inv summary").WithData(d)
+		return output.Fail(output.CodeStyVerifyIncomplete, "No complete verification. Review service declarations with pig inv desc").WithData(d)
 	}
 	return output.OK(fmt.Sprintf("Service checks · %d passed", d.Passed), d)
 }
@@ -196,5 +196,5 @@ func (opts DeployOptions) VerifyAction() []output.NextAction {
 	if opts.ExplicitInventory {
 		suffix += " -i " + utils.ShellQuoteArg(opts.PigstyConfig)
 	}
-	return []output.NextAction{{Command: "pig sty verify" + suffix, Reason: "check the services declared in the inventory"}}
+	return []output.NextAction{{Command: "pig sty status" + suffix, Reason: "check the services declared in the inventory"}}
 }

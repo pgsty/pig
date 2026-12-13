@@ -223,7 +223,7 @@ func checkWithRuntime(opts CheckOptions, runtime checkRuntime) *output.Result {
 	data.Findings = deduplicateCheckFindings(data.Findings)
 	selected := selectCheckFailure(data.Findings)
 	if selected == nil && draft != "" {
-		return output.Fail(output.CodeInventoryDraft, "draft inventory, review with pig inv summary").WithData(data)
+		return output.Fail(output.CodeInventoryDraft, "draft inventory, review with pig inv desc").WithData(data)
 	}
 	data.Ready = selected == nil
 	if selected == nil {
