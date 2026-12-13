@@ -54,6 +54,9 @@ func ValidateWithAnsible(ctx context.Context, executable string, doc *Document) 
 
 	stderr := utils.NewLimitedBuffer(maxAnsibleStderr)
 	cmd := exec.CommandContext(ctx, executable, "-i", name, "--list")
+	// Otherwise Ansible can fall back to an implicit localhost and exit 0
+	// even when no inventory plugin could read the candidate.
+	cmd.Env = append(cmd.Environ(), "ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=true")
 	cmd.Stdout = io.Discard
 	cmd.Stderr = stderr
 	err = cmd.Run()

@@ -65,6 +65,13 @@
       "rationale": "native validation checks declarations where written without resolving effective vars"
     },
     {
+      "rule_id": "DIV_PG_PARAMETERS",
+      "fixture": "pg-parameters.yml",
+      "legacy_result": "does not check pg_parameters",
+      "native_result": "checks the mapping, parameter names and scalar values at each declaration",
+      "rationale": "the pg_param template cannot render collections or file inclusion directives as PostgreSQL settings"
+    },
+    {
       "rule_id": "DIV_OPAQUE_VALUES",
       "fixture": "opaque.yml",
       "legacy_result": "safe_load rejects unknown or vault tags before semantic validation",

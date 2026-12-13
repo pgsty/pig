@@ -64,6 +64,13 @@
       "divergences": ["DIV_DECLARATION_SCOPE"]
     },
     {
+      "fixture": "pg-parameters.yml",
+      "legacy_success": true,
+      "native_success": false,
+      "native_codes": ["PIG_PG_PARAMETERS_KEY", "PIG_PG_PARAMETERS_TYPE", "PIG_PG_PARAMETERS_VALUE"],
+      "divergences": ["DIV_PG_PARAMETERS"]
+    },
+    {
       "fixture": "opaque.yml",
       "legacy_success": false,
       "native_success": true,

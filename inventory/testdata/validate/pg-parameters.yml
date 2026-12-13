@@ -1,0 +1,18 @@
+all:
+  vars:
+    version: v4.7.0
+    admin_ip: 10.0.0.1
+    region: default
+    pg_parameters: [work_mem]
+  children:
+    infra:
+      hosts: {10.0.0.1: {infra_seq: 1}}
+    etcd:
+      hosts: {10.0.0.1: {etcd_seq: 1}}
+      vars: {etcd_cluster: etcd}
+    pg-test:
+      hosts:
+        10.0.0.1: {pg_seq: 1, pg_role: primary, pg_parameters: {work_mem: [64MB]}}
+      vars:
+        pg_cluster: pg-test
+        pg_parameters: {include_dir: conf.d}

@@ -49,7 +49,7 @@ var (
 	YAMLRules RuleSet = ruleSet{name: "yaml", fn: validateYAML}
 	// AnsibleRules validates the declaration shape of one static YAML inventory.
 	AnsibleRules RuleSet = ruleSet{name: "ansible-inventory", fn: validateAnsible}
-	// PigstyRules validates only critical, explicitly declared Pigsty identities.
+	// PigstyRules validates explicitly declared Pigsty identities and settings.
 	PigstyRules RuleSet = ruleSet{name: "pigsty", fn: validatePigsty}
 	// CompleteInventoryRules validates requirements that apply to a complete
 	// inventory file but not to partial documents used by lossless mutations.
@@ -84,12 +84,17 @@ func (d *Document) ValidateComplete() []Diagnostic {
 }
 
 func uniqueDiagnostics(diagnostics []Diagnostic) []Diagnostic {
-	seen := make(map[string]struct{}, len(diagnostics))
+	// Distinct invalid keys may share a redacted path and message.
+	type diagnosticKey struct {
+		code, path, message string
+		offset              int
+	}
+	seen := make(map[diagnosticKey]struct{}, len(diagnostics))
 	result := diagnostics[:0]
 	for _, diagnostic := range diagnostics {
-		key := diagnostic.Code + "\x00" + diagnostic.Path.String()
+		key := diagnosticKey{code: diagnostic.Code, path: diagnostic.Path.String(), offset: diagnostic.Range.Start.Offset}
 		if diagnostic.Code != "UNVERIFIABLE" {
-			key += "\x00" + diagnostic.Message
+			key.message = diagnostic.Message
 		}
 		if _, exists := seen[key]; exists {
 			continue

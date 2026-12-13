@@ -2,25 +2,44 @@ package inventory
 
 import (
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 )
 
+// roles/pgsql/tasks/user.yml checks business users before either action.
+const (
+	pgUserNamePattern = `^[a-z_][a-z0-9_@.-]{0,62}$`
+	pgUserNameType    = "a username matching " + pgUserNamePattern
+	pgStrategyType    = "FILE_COPY or WAL_LOG"
+)
+
 var (
-	userFields = map[string]string{
-		"name": "string", "password": "string", "login": "bool", "superuser": "bool",
+	pgUserName        = regexp.MustCompile(pgUserNamePattern)
+	defaultRoleFields = map[string]string{
+		"name": "nonempty_string", "password": "string", "login": "bool", "superuser": "bool",
 		"createdb": "bool", "createrole": "bool", "inherit": "bool", "replication": "bool",
 		"bypassrls": "bool", "pgbouncer": "bool", "connlimit": "integer", "expire_in": "integer",
 		"expire_at": "date", "comment": "string", "roles": "user_role[]", "parameters": "mapping",
 		"pool_mode": "enum:transaction,session,statement", "pool_connlimit": "integer",
 	}
+	userFields = func() map[string]string {
+		fields := maps.Clone(defaultRoleFields)
+		fields["name"] = pgUserNameType
+		fields["state"] = "enum:create,absent"
+		return fields
+	}()
 	userRoleFields = map[string]string{
 		"name": "nonblank_string", "state": "enum:grant,revoke,absent",
 		"admin": "nullable_bool", "set": "nullable_bool", "inherit": "nullable_bool",
 	}
 	databaseFields = map[string]string{
-		"name": "string", "baseline": "string", "pgbouncer": "bool", "schemas": "schema[]",
-		"extensions": "sequence", "comment": "string", "owner": "string", "template": "string",
+		"name": "nonempty_string", "baseline": "string", "pgbouncer": "bool", "schemas": "schema[]",
+		"extensions": "extension[]", "comment": "string", "owner": "string", "template": "string",
 		"encoding": "string", "locale": "string", "lc_collate": "string", "lc_ctype": "string",
+		"locale_provider": "enum:libc,icu,builtin", "icu_locale": "string", "icu_rules": "string", "builtin_locale": "string",
+		"state": "enum:create,absent,recreate", "is_template": "bool", "strategy": pgStrategyType,
 		"tablespace": "string", "allowconn": "bool", "revokeconn": "bool",
 		"register_datasource": "bool", "connlimit": "integer", "pool_auth_user": "string",
 		"pool_mode": "enum:transaction,session,statement", "pool_size": "integer",
@@ -29,6 +48,9 @@ var (
 	}
 	databaseSchemaFields = map[string]string{
 		"name": "nonempty_string", "owner": "nonempty_string", "state": "enum:create,absent",
+	}
+	databaseExtensionFields = map[string]string{
+		"name": "nonempty_string", "schema": "nonempty_string", "version": "nonempty_string", "state": "enum:create,absent",
 	}
 	serviceFields = map[string]string{
 		"name": "string", "port": "integer", "ip": "string", "selector": "string",
@@ -51,9 +73,33 @@ var (
 	}
 )
 
-func (v *pigstyValidator) validateDeclaredObjects(vars map[string]*Value) {
-	if value, exists := vars["pg_users"]; exists {
-		v.validateUsers(value)
+// Object declarations can also appear in all.hosts or a top-level Ansible
+// group outside all.children. Only descend through Inventory structure.
+func (v *pigstyValidator) validateObjectScopes(group *Group) {
+	node := v.doc.values[pathKey(group.Path)]
+	if isOpaqueValue(node) {
+		return
+	}
+	v.validateDeclaredObjects(mappingValues(group.Vars), false)
+	if hosts, _ := node.LookupKey("hosts"); !isOpaqueValue(hosts) {
+		for _, host := range group.Hosts {
+			v.validateDeclaredObjects(mappingValues(&host.Vars), true)
+		}
+	}
+	if children, _ := node.LookupKey("children"); !isOpaqueValue(children) {
+		for _, child := range group.Children {
+			v.validateObjectScopes(child)
+		}
+	}
+}
+
+func (v *pigstyValidator) validateDeclaredObjects(vars map[string]*Value, host bool) {
+	v.validatePGParameters(vars["pg_parameters"], "pg_parameters", "PIG_PG_PARAMETERS_TYPE")
+	v.validatePGOptions(vars, host)
+	for _, name := range []string{"pg_users", "pg_default_roles"} {
+		if value, exists := vars[name]; exists {
+			v.validateUsers(name, value)
+		}
 	}
 	if value, exists := vars["pg_databases"]; exists {
 		v.validateDatabases(value)
@@ -68,29 +114,44 @@ func (v *pigstyValidator) validateDeclaredObjects(vars map[string]*Value) {
 	}
 }
 
-func (v *pigstyValidator) validateUsers(value *Value) {
-	items, ok := v.declarationSequence("PIG_USERS_LIST", "pg_users", value)
+func (v *pigstyValidator) validateUsers(name string, value *Value) {
+	items, ok := v.declarationSequence("PIG_USERS_LIST", name, value)
 	if !ok {
 		return
 	}
+	known := userFields
+	if name == "pg_default_roles" {
+		known = defaultRoleFields
+	}
 	for index := range items {
 		item := &items[index]
-		if v.unverifiable(item, "pg_users item") {
+		if v.unverifiable(item, name+" item") {
 			continue
 		}
 		if item.Kind != MappingValue {
-			v.add("PIG_USER_ITEM", SeverityError, item.Path, item, SourceRange{}, "pg_users items must be mappings")
+			v.add("PIG_USER_ITEM", SeverityError, item.Path, item, SourceRange{}, name+" items must be mappings")
 			continue
 		}
 		fields := mappingValues(item)
 		if _, exists := fields["name"]; !exists {
-			v.add("PIG_USER_NAME_REQUIRED", SeverityError, item.Path.ChildKey("name"), nil, item.Range, "pg_users item requires name")
+			v.add("PIG_USER_NAME_REQUIRED", SeverityError, item.Path.ChildKey("name"), nil, item.Range, name+" item requires name")
 		}
-		if _, exists := fields["password"]; !exists {
+		if name == "pg_users" && fields["password"] == nil && createsLogin(fields) {
 			v.add("PIG_USER_PASSWORD_MISSING", SeverityWarning, item.Path.ChildKey("password"), nil, item.Range, "pg_users item does not declare password")
 		}
-		v.validateFields("PIG_USER", item, userFields, nil)
+		v.validateFields("PIG_USER", item, known, nil)
 	}
+}
+
+func createsLogin(fields map[string]*Value) bool {
+	if state := fields["state"]; state != nil {
+		action, _ := stringValue(state)
+		if isOpaqueValue(state) || action != "create" {
+			return false
+		}
+	}
+	login := fields["login"]
+	return login == nil || !isOpaqueValue(login) && isScalarKind(login, BoolScalar) && login.Scalar.Value == true
 }
 
 func (v *pigstyValidator) validateDatabases(value *Value) {
@@ -137,10 +198,10 @@ func (v *pigstyValidator) validateServices(value *Value) {
 		port, exists := fields["port"]
 		if !exists {
 			v.add("PIG_SERVICE_PORT_REQUIRED", SeverityError, item.Path.ChildKey("port"), nil, item.Range, "pg_services item requires port")
-		} else if !v.unverifiable(port, "pg_services port") {
+		} else if !v.unverifiablePGField(port, "pg_services port") {
 			number, integer := nonNegativeInteger(port)
-			if !integer || number > 65535 {
-				v.add("PIG_SERVICE_PORT", SeverityError, port.Path, port, SourceRange{}, "pg_services port must be an integer between 0 and 65535")
+			if !integer || number == 0 || number > 65535 {
+				v.add("PIG_SERVICE_PORT", SeverityError, port.Path, port, SourceRange{}, "pg_services port must be an integer between 1 and 65535")
 			} else {
 				if _, duplicate := ports[number]; duplicate {
 					v.add("PIG_SERVICE_PORT_DUPLICATE", SeverityError, port.Path, port, SourceRange{}, "pg_services port is duplicated")
@@ -157,7 +218,7 @@ func (v *pigstyValidator) validateServices(value *Value) {
 }
 
 func (v *pigstyValidator) declarationSequence(code, subject string, value *Value) ([]Value, bool) {
-	if v.unverifiable(value, subject) {
+	if v.unverifiablePGField(value, subject) {
 		return nil, false
 	}
 	if value == nil || value.Kind != SequenceValue {
@@ -183,7 +244,11 @@ func (v *pigstyValidator) validateFields(prefix string, item *Value, known map[s
 		if _, skipped := skip[name]; skipped {
 			continue
 		}
-		if v.unverifiable(&entry.Value, name) {
+		if name == "parameters" {
+			v.validatePGParameters(&entry.Value, name, prefix+"_FIELD_TYPE")
+			continue
+		}
+		if v.unverifiablePGField(&entry.Value, name) {
 			continue
 		}
 		if !v.valueMatchesType(&entry.Value, expected) {
@@ -196,17 +261,30 @@ func isScalarKind(value *Value, kind ScalarKind) bool {
 	return value != nil && value.Kind == ScalarValue && value.Scalar != nil && value.Scalar.Kind == kind
 }
 
-func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
+func stringMatchesType(text, expected string) bool {
 	switch expected {
+	case pgUserNameType:
+		return pgUserName.MatchString(text)
+	case pgStrategyType:
+		return strings.EqualFold(text, "FILE_COPY") || strings.EqualFold(text, "WAL_LOG")
 	case "string":
-		_, ok := stringValue(value)
-		return ok
+		return true
 	case "nonempty_string":
-		text, ok := stringValue(value)
-		return ok && text != ""
+		return text != ""
 	case "nonblank_string":
-		text, ok := stringValue(value)
-		return ok && strings.TrimSpace(text) != ""
+		return strings.TrimSpace(text) != ""
+	case "date":
+		return pigstyDate.MatchString(text)
+	}
+	choices, ok := strings.CutPrefix(expected, "enum:")
+	return ok && slices.Contains(strings.Split(choices, ","), text)
+}
+
+func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
+	if text, ok := stringValue(value); ok {
+		return stringMatchesType(text, expected)
+	}
+	switch expected {
 	case "integer":
 		return isScalarKind(value, IntegerScalar)
 	case "float":
@@ -219,9 +297,6 @@ func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
 		return value != nil && value.Kind == SequenceValue
 	case "mapping":
 		return value != nil && value.Kind == MappingValue
-	case "date":
-		text, ok := stringValue(value)
-		return ok && pigstyDate.MatchString(text)
 	case "string[]":
 		return v.sequenceMatchesType(value, "string")
 	case "mapping[]":
@@ -230,21 +305,20 @@ func (v *pigstyValidator) valueMatchesType(value *Value, expected string) bool {
 		return v.namedItemsMatchType(value, userRoleFields)
 	case "schema[]":
 		return v.namedItemsMatchType(value, databaseSchemaFields)
-	}
-	if strings.HasPrefix(expected, "enum:") {
-		return valueMatchesEnum(value, strings.TrimPrefix(expected, "enum:"))
+	case "extension[]":
+		return v.namedItemsMatchType(value, databaseExtensionFields)
 	}
 	return false
 }
 
-// Role memberships and database schemas accept either a name or a mapping with a name field.
+// Memberships, schemas and extensions accept a name or a mapping with a name field.
 func (v *pigstyValidator) namedItemsMatchType(value *Value, fields map[string]string) bool {
 	if value == nil || value.Kind != SequenceValue {
 		return false
 	}
 	for index := range value.Sequence {
 		item := &value.Sequence[index]
-		if v.unverifiable(item, "sequence item") {
+		if v.unverifiablePGField(item, "sequence item") {
 			continue
 		}
 		if v.valueMatchesType(item, fields["name"]) {
@@ -272,7 +346,7 @@ func (v *pigstyValidator) namedMappingMatchesType(item *Value, fields map[string
 		if field == "name" {
 			hasName = true
 		}
-		if v.unverifiable(&entry.Value, field) {
+		if v.unverifiablePGField(&entry.Value, field) {
 			continue
 		}
 		if !v.valueMatchesType(&entry.Value, expected) {
@@ -300,19 +374,6 @@ func (v *pigstyValidator) sequenceMatchesType(value *Value, expected string) boo
 		}
 	}
 	return valid
-}
-
-func valueMatchesEnum(value *Value, allowedValues string) bool {
-	text, ok := stringValue(value)
-	if !ok {
-		return false
-	}
-	for _, allowed := range strings.Split(allowedValues, ",") {
-		if text == allowed {
-			return true
-		}
-	}
-	return false
 }
 
 func (v *pigstyValidator) validateHBA(name string, value *Value) {

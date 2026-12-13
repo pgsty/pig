@@ -45,6 +45,29 @@ func TestValidateWithAnsibleDiscardsAndRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestValidateWithAnsibleRejectsUnparsedSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture is Unix-only")
+	}
+	t.Setenv("ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED", "false")
+	doc, err := Parse("candidate.yml", []byte("all: {vars: {setting: !unknown value}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "ansible-inventory")
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+echo 'No inventory was parsed' >&2
+if [ "$ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED" = true ]; then exit 1; fi
+exit 0
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	got := ValidateWithAnsible(context.Background(), script, doc)
+	if len(got) != 1 || got[0].Code != "ANSIBLE_INVENTORY_REJECTED" || !HasErrors(got) {
+		t.Fatalf("unparsed inventory diagnostics = %+v", got)
+	}
+}
+
 func TestValidateWithAnsibleMissingAndTimeout(t *testing.T) {
 	doc, err := Parse("candidate.yml", []byte("all: {}\n"))
 	if err != nil {

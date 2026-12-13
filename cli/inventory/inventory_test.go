@@ -114,6 +114,13 @@ func TestEditInvalidCandidateAndCASNeverOverwrite(t *testing.T) {
 			code: output.CodeInventoryInvalid,
 		},
 		{
+			name: "invalid-parameters",
+			edit: func(_ string, fragment string) error {
+				return os.WriteFile(fragment, []byte("admin_ip: 10.10.10.10\npg_parameters: {work_mem: [64MB]}\n"), 0600)
+			},
+			code: output.CodeInventoryInvalid,
+		},
+		{
 			name: "cas",
 			edit: func(target string, fragment string) error {
 				if err := os.WriteFile(target, []byte(strings.Replace(validEditInventory, "region: default", "region: europe", 1)), 0644); err != nil {
@@ -156,7 +163,7 @@ func TestEditInvalidCandidateAndCASNeverOverwrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test.name == "invalid" && string(got) != validEditInventory {
+			if test.code == output.CodeInventoryInvalid && string(got) != validEditInventory {
 				t.Fatal("invalid fragment overwrote inventory")
 			}
 			if test.name == "cas" && !bytes.Contains(got, []byte("region: europe")) {
@@ -483,6 +490,45 @@ func TestValidateInventoryDiagnosticsAndStrictWarnings(t *testing.T) {
 		if diagnostic.Code == "INV_GROUP_NAME" && diagnostic.Severity != inventory.SeverityWarning {
 			t.Fatalf("strict rewrote warning severity: %+v", diagnostic)
 		}
+	}
+}
+
+func TestValidateSlimInventoryInStrictMode(t *testing.T) {
+	const source = `all:
+  vars: {admin_ip: 10.0.0.1, region: default, version: v4.6.0}
+  children:
+    db:
+      hosts: {10.0.0.1: {pg_seq: 1, pg_role: primary}}
+      vars: {pg_cluster: db}
+`
+	const etcd = `    etcd:
+      hosts: {10.0.0.1: {etcd_seq: 1}}
+      vars: {etcd_cluster: etcd}
+`
+	for _, tc := range []struct {
+		name, extra string
+		want        inventory.Severity
+	}{
+		{"pgsql and etcd", etcd, inventory.SeverityInfo},
+		{"pgsql only", "", inventory.SeverityWarning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "custom.yml")
+			if err := os.WriteFile(path, []byte(source+tc.extra), 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := ValidateInventory(ValidateOptions{Path: path, Strict: true})
+			diagnostics := result.Data.(*ValidateData).Diagnostics
+			if result.Success != (tc.want == inventory.SeverityInfo) {
+				t.Fatalf("unexpected strict result: %+v", diagnostics)
+			}
+			for _, d := range diagnostics {
+				if d.Code == "PIG_INFRA_GROUP_MISSING" && d.Severity == tc.want {
+					return
+				}
+			}
+			t.Fatalf("missing infra diagnostic of severity %s: %+v", tc.want, diagnostics)
+		})
 	}
 }
 

@@ -51,6 +51,12 @@ func validatePigsty(doc *Document) []Diagnostic {
 		return v.diagnostics
 	}
 	v.validateGlobal(doc.inventory.All)
+	v.validateObjectScopes(doc.inventory.All)
+	for _, group := range doc.inventory.Groups {
+		if len(group.Path) == 1 {
+			v.validateObjectScopes(group)
+		}
+	}
 	v.visitGroup(doc.inventory.All, pgHostDefaults{})
 	v.validateScopedModuleIdentities(doc.inventory.All)
 	return v.diagnostics
@@ -127,7 +133,6 @@ func (v *pigstyValidator) validateGlobal(all *Group) {
 			v.add("PIG_REGION", SeverityWarning, region.Path, region, SourceRange{}, "region should be default, china, or europe")
 		}
 	}
-	v.validateDeclaredObjects(vars)
 	v.validateVIP(vars, true)
 }
 
@@ -204,7 +209,14 @@ func hasAnyValue(values map[string]*Value, keys ...string) bool {
 
 func (v *pigstyValidator) validateRequiredModules(all *Group) {
 	if !v.modulePresent["infra"] {
-		v.add("PIG_INFRA_GROUP_MISSING", SeverityWarning, Keys("all", "children", "infra"), nil, all.Range, "infra group is not declared")
+		severity, message := SeverityWarning, "infra group is not declared"
+		// The slim playbook supports PostgreSQL and etcd without infra.
+		// Inventory alone does not select a deployment playbook.
+		if v.modulePresent["pgsql"] && v.modulePresent["etcd"] {
+			severity = SeverityInfo
+			message += ". For a PostgreSQL deployment without infrastructure, use slim.yml"
+		}
+		v.add("PIG_INFRA_GROUP_MISSING", severity, Keys("all", "children", "infra"), nil, all.Range, message)
 	}
 	if v.modulePresent["pgsql"] && !v.modulePresent["etcd"] {
 		v.add("PIG_ETCD_GROUP_MISSING", SeverityWarning, Keys("all", "children", "etcd"), nil, all.Range, "etcd group is not declared for PostgreSQL")
@@ -236,11 +248,15 @@ func (v *pigstyValidator) unverifiablePGField(value *Value, field string) bool {
 		return true
 	}
 	text, _ := stringValue(value)
-	if strings.Contains(text, "{{") || strings.Contains(text, "{%") || strings.Contains(text, "{#") {
+	if hasJinjaExpression(text) {
 		v.add("UNVERIFIABLE", SeverityInfo, value.Path, value, SourceRange{}, "cannot statically evaluate "+field)
 		return true
 	}
 	return false
+}
+
+func hasJinjaExpression(text string) bool {
+	return strings.Contains(text, "{{") || strings.Contains(text, "{%") || strings.Contains(text, "{#")
 }
 
 // The primary invariant applies to a complete file, never a mutation fragment.
@@ -254,7 +270,7 @@ type pgPrimaryCount struct {
 
 func (v *pigstyValidator) primaryCountFor(cluster *Value) *pgPrimaryCount {
 	name, ok := stringValue(cluster)
-	if !ok || !pigstyClusterName.MatchString(name) || isOpaqueValue(cluster) {
+	if !ok || name == "root" || !pigstyClusterName.MatchString(name) || isOpaqueValue(cluster) {
 		return nil
 	}
 	if v.pgPrimaries[name] == nil {
@@ -334,9 +350,9 @@ func (v *pigstyValidator) pgVars(scope *Value) map[string]*Value {
 }
 
 type pgHostDefaults struct {
-	cluster  *Value
-	sequence *Value
-	role     *Value
+	cluster, sequence, role *Value
+	sslGroups, parameters   *Value
+	version, mode           *Value
 }
 
 func (d pgHostDefaults) inherit(scope *Value, vars map[string]*Value) pgHostDefaults {
@@ -346,6 +362,10 @@ func (d pgHostDefaults) inherit(scope *Value, vars map[string]*Value) pgHostDefa
 	}
 	d.sequence = inheritedPGField(scope, vars["pg_seq"], d.sequence)
 	d.role = inheritedPGField(scope, vars["pg_role"], d.role)
+	d.sslGroups = inheritedPGField(scope, vars["pg_ssl_groups"], d.sslGroups)
+	d.parameters = inheritedPGField(scope, vars["pg_parameters"], d.parameters)
+	d.version = inheritedPGField(scope, vars["pg_version"], d.version)
+	d.mode = inheritedPGField(scope, vars["pg_mode"], d.mode)
 	return d
 }
 
@@ -362,9 +382,6 @@ func (v *pigstyValidator) visitGroup(group *Group, defaults pgHostDefaults) {
 
 	varsReadable := !v.unverifiable(group.Vars, "group vars")
 	groupVars := v.pgVars(group.Vars)
-	if varsReadable && group.Name != "all" {
-		v.validateDeclaredObjects(groupVars)
-	}
 	defaults = defaults.inherit(group.Vars, groupVars)
 	if group.Name != "all" {
 		state := v.prepareGroupValidation(group, groupVars, varsReadable, defaults)
@@ -427,7 +444,6 @@ func (v *pigstyValidator) visitGroupHost(group *Group, host *Host, state *groupV
 	hostReadable := !v.unverifiable(&host.Vars, "host vars")
 	hostVars := v.pgVars(&host.Vars)
 	if hostReadable {
-		v.validateDeclaredObjects(hostVars)
 		v.validateVIP(hostVars, true)
 	}
 	if state.vipNeedsAddress && hostReadable {
@@ -455,9 +471,6 @@ func (v *pigstyValidator) validatePGMembership(group *Group, host *Host, hostVar
 	if hostDeclared {
 		identity = v.validateCluster(hostCluster, group.Name, false)
 		identityDeclared = true
-	}
-	if identity == "" {
-		identity = group.Name
 	}
 	if !identityDeclared {
 		v.add("PIG_IDENTITY_MISSING", SeverityError, host.Path, nil, host.Range, fmt.Sprintf("host %q has no pg_cluster identity", host.Name))
@@ -524,19 +537,19 @@ func (v *pigstyValidator) validateGroupHostsShape(group *Group) {
 
 func (v *pigstyValidator) validateCluster(value *Value, groupName string, compareGroup bool) string {
 	if v.unverifiablePGField(value, "pg_cluster") {
-		return groupName
+		return ""
 	}
 	name, ok := stringValue(value)
 	if !ok {
 		v.add("PIG_PG_CLUSTER_TYPE", SeverityError, value.Path, value, SourceRange{}, "pg_cluster must be a string")
-		return groupName
+		return ""
+	}
+	if name == "root" || !pigstyClusterName.MatchString(name) {
+		v.add("PIG_PG_CLUSTER", SeverityError, value.Path, value, SourceRange{}, "pg_cluster must contain only letters, digits, and hyphens and cannot be root")
+		return ""
 	}
 	if compareGroup && name != groupName {
 		v.add("PIG_PG_CLUSTER_GROUP", SeverityWarning, value.Path, value, SourceRange{}, "pg_cluster differs from its declaring group name")
-	}
-	if !pigstyClusterName.MatchString(name) {
-		v.add("PIG_PG_CLUSTER", SeverityError, value.Path, value, SourceRange{}, "pg_cluster must contain only letters, digits, and hyphens")
-		return groupName
 	}
 	return name
 }
@@ -554,12 +567,14 @@ func (v *pigstyValidator) validateModuleIdentity(value *Value, field, fallback s
 }
 
 func (v *pigstyValidator) validatePGHost(host *Host, vars map[string]*Value, identity string, defaults pgHostDefaults) {
-	if seq := cmp.Or(vars["pg_seq"], defaults.sequence); seq == nil {
+	fields := defaults.inherit(&host.Vars, vars)
+	v.validateHostSSLGroups(fields)
+	if seq := fields.sequence; seq == nil {
 		v.add("PIG_PG_SEQ_REQUIRED", SeverityError, host.Path.ChildKey("pg_seq"), nil, host.Range, fmt.Sprintf("host %q requires pg_seq", host.Name))
 	} else {
 		v.validateSequence(host, seq, "pg_seq", identity)
 	}
-	if role := cmp.Or(vars["pg_role"], defaults.role); role == nil {
+	if role := fields.role; role == nil {
 		v.add("PIG_PG_ROLE_REQUIRED", SeverityError, host.Path.ChildKey("pg_role"), nil, host.Range, fmt.Sprintf("host %q requires pg_role", host.Name))
 	} else if !v.unverifiablePGField(role, "pg_role") {
 		name, ok := stringValue(role)
@@ -567,7 +582,7 @@ func (v *pigstyValidator) validatePGHost(host *Host, vars map[string]*Value, ide
 			v.add("PIG_PG_ROLE", SeverityError, role.Path, role, SourceRange{}, fmt.Sprintf("pg_role for host %q must be primary, replica, standby, offline, or delayed", host.Name))
 		}
 	}
-	if upstream, exists := vars["pg_upstream"]; exists && !v.unverifiable(upstream, "pg_upstream") {
+	if upstream, exists := vars["pg_upstream"]; exists && !v.unverifiablePGField(upstream, "pg_upstream") {
 		address, ok := stringValue(upstream)
 		if !ok || !validIPv4(address) {
 			v.add("PIG_PG_UPSTREAM", SeverityError, upstream.Path, upstream, SourceRange{}, "pg_upstream must be a valid IPv4 address")
@@ -588,7 +603,7 @@ func (v *pigstyValidator) registerMember(module string, group *Group, host *Host
 }
 
 func (v *pigstyValidator) validateSequence(host *Host, value *Value, name, identity string) {
-	if v.unverifiable(value, name) {
+	if v.unverifiablePGField(value, name) {
 		return
 	}
 	sequence, ok := nonNegativeInteger(value)
@@ -596,12 +611,16 @@ func (v *pigstyValidator) validateSequence(host *Host, value *Value, name, ident
 		v.add("PIG_SEQ_TYPE", SeverityError, value.Path, value, SourceRange{}, fmt.Sprintf("%s for host %q must be a non-negative integer", name, host.Name))
 		return
 	}
+	if identity == "" {
+		// A templated pg_cluster may place two members in different clusters.
+		return
+	}
 	scope := name + "\x00" + identity
 	if v.seenSeq[scope] == nil {
 		v.seenSeq[scope] = make(map[uint64]string)
 	}
 	if previous, exists := v.seenSeq[scope][sequence]; exists {
-		v.add("PIG_SEQ_DUPLICATE", SeverityError, value.Path, value, SourceRange{}, fmt.Sprintf("%s %d is duplicated by hosts %q and %q for identity %q", name, sequence, previous, host.Name, identity))
+		v.add("PIG_SEQ_DUPLICATE", SeverityError, value.Path, value, SourceRange{}, fmt.Sprintf("%s is duplicated by hosts %q and %q in the same cluster", name, previous, host.Name))
 		return
 	}
 	v.seenSeq[scope][sequence] = host.Name
