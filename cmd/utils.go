@@ -839,7 +839,7 @@ func opsGroup(module, short string) *cobra.Command {
 		if status {
 			help = "Observe live " + module + " state and report drift and unknowns"
 		}
-		cmd := opsLeaf(c, action+" [SEL]", help, "-l all", false)
+		cmd := opsLeaf(c, action+" SEL", help, "-l all", false)
 		if status {
 			cmd.Flags().Duration("timeout", 10*time.Second, "maximum observation time per target")
 		} else {
@@ -861,7 +861,7 @@ func opsGroup(module, short string) *cobra.Command {
 
 func opsLeaf(parent *cobra.Command, use, short, example string, change bool) *cobra.Command {
 	mod := parent.Name()
-	action, _, _ := strings.Cut(use, " ")
+	action, operand, _ := strings.Cut(use, " ")
 	path := "pig " + mod + " " + action
 	ann := ancsAnn(path, "query", "stable", "safe", true, "safe", "none", "current", 100)
 	if change {
@@ -869,18 +869,29 @@ func opsLeaf(parent *cobra.Command, use, short, example string, change bool) *co
 		example += " --plan"
 	}
 	scope := "Provide a selector either as the argument or with -l. SEL accepts group=, ip=, globs, ~regex, union (,), intersection (,&) and exclusion (,!)."
-	switch {
-	case strings.HasSuffix(action, "-user") || strings.HasSuffix(action, "-db"):
-		scope = "Provide NAME -l CLS. Select one PostgreSQL cluster by exact name."
-	case action == "add-pkg":
+	syntax := "[" + operand + "]"
+	limitRequired := false
+	switch operand {
+	case "USER", "DB":
+		scope = "Provide " + operand + " -l CLS. Select one PostgreSQL cluster by exact name."
+		syntax, limitRequired = "<"+operand+">", true
+	case "PKG...":
 		scope = "Provide [PACKAGE ...] -l SEL. Omit package names to use declared node_packages."
-	case strings.HasSuffix(use, " CLS"):
-		scope = "Provide one exact cluster name either as the argument or with -l."
+		limitRequired = true
+	default:
+		if operand != "SEL" {
+			scope = "Provide one exact " + operand + " either as the argument or with -l."
+		}
+		if change {
+			ann["args."+operand+".required_unless"] = "--limit"
+		}
 	}
-	c := &cobra.Command{Use: use, Short: short, Example: "  " + path + " " + example + " -i lab.yml", Annotations: ann,
-		Long: short + ".\n" + scope}
-	c.Args = opsOperands
+	c := &cobra.Command{Use: action + " " + syntax, Short: short, Example: "  " + path + " " + example + " -i lab.yml", Annotations: ann,
+		Long: short + ".\n" + scope, Args: opsOperands}
 	c.Flags().StringArrayP("limit", "l", nil, "one logical scope in the selected inventory")
+	if limitRequired {
+		_ = c.MarkFlagRequired("limit")
+	}
 	c.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error {
 		return silentRuntimeError(cmd, handleAuxResult(ops.Request{Module: mod}.Invalid("invalid option or value, see "+path+" --help")))
 	})
@@ -938,27 +949,14 @@ func opsRequest(cmd *cobra.Command, args []string) (ops.Request, *output.Result)
 		return r, problem
 	}
 	f := cmd.Flags()
-	if f.ArgsLenAtDash() >= 0 {
-		return r, r.Invalid("native argument forwarding is not supported")
-	}
+	// Cobra has validated the operands, including add-user's sanitized flags.
 	switch {
 	case strings.HasSuffix(r.Action, "-user") || strings.HasSuffix(r.Action, "-db"):
-		if len(args) != 1 || args[0] == "" || r.Selector == "" {
-			return r, r.Invalid("expected NAME -l CLS")
-		}
 		r.Name = args[0]
 	case r.Action == "add-pkg":
 		r.Packages = args
-	default:
-		if len(args) > 1 || len(args) == 1 && (r.Selector != "" || strings.TrimSpace(args[0]) == "") {
-			return r, r.Invalid("choose one target, positional or -l")
-		}
-		if len(args) == 1 {
-			r.Selector = args[0]
-		}
-	}
-	if r.Action != "list" && r.Action != "status" && r.Selector == "" {
-		return r, r.Invalid("an explicit target is required")
+	case len(args) == 1:
+		r.Selector = args[0]
 	}
 	r.Explain, _ = f.GetBool("explain")
 	r.As, _ = f.GetString("as")
@@ -993,7 +991,7 @@ one line per phase, or add -v to see individual events.
   -vvvv             Include timestamps, pending hosts and working directory
 Raw output, credentials and task bodies stay private at every level.`
 	c.Example += "\n  pig " + c.CommandPath() + " " + example + " -i lab.yml --plan -vv"
-	if strings.HasPrefix(c.Name(), "del") {
+	if ops.RequiresConfirmation(group.Name(), c.Name()) {
 		c.Annotations["confirm"] = "required"
 	}
 	c.RunE = runOpsChange
@@ -1110,7 +1108,7 @@ func opsOperands(cmd *cobra.Command, args []string) error {
 	case action != "list" && action != "status":
 		valid = valid && (scope || n == 1)
 	}
-	if valid && f.ArgsLenAtDash() < 0 {
+	if valid && f.ArgsLenAtDash() < 0 && (n == 0 || strings.TrimSpace(args[0]) != "") {
 		return nil
 	}
 	return silentRuntimeError(cmd, handleAuxResult(ops.Request{Module: cmd.Parent().Name()}.Invalid("expected "+cmd.UseLine()+", use one explicit scope")))

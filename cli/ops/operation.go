@@ -197,15 +197,26 @@ func (r Request) validateCluster(x *index, expr string) *failure {
 
 func isIP(s string) bool { a, e := netip.ParseAddr(s); return e == nil && a.Is4() }
 
-func (r Request) build(x *index) (*operation, *failure) {
-	if r.Plan && r.Yes || r.Verbosity < -3 || r.Verbosity > 4 || r.Forks < 0 || r.Offline && r.Forks != 0 {
-		return nil, param("incompatible confirmation, verbosity or forks options")
+// RequiresConfirmation describes the unconditional gate used by help,
+// plans and execution. Declarations and live checks may add further gates.
+func RequiresConfirmation(module, action string) bool {
+	if strings.HasPrefix(action, "del") {
+		return true
 	}
+	switch module + " " + action {
+	case "etcd set-conf", "etcd set-cert", "node set-ntp", "node set-repo",
+		"node set-tune", "redis set-conf", "redis set-sentinel":
+		return true
+	}
+	return false
+}
+
+func (r Request) build(x *index) (*operation, *failure) {
 	ts, f := r.resolve(x)
 	if f != nil {
 		return nil, f
 	}
-	o := &operation{Request: r, x: x, selected: ts, confirm: strings.HasPrefix(r.Action, "del"), identities: map[string]string{}}
+	o := &operation{Request: r, x: x, selected: ts, confirm: RequiresConfirmation(r.Module, r.Action), identities: map[string]string{}}
 	if r.business() {
 		f = o.businessSteps()
 	} else {
@@ -359,6 +370,9 @@ type backend interface {
 func (r Request) Run(ctx context.Context) (*output.Plan, *output.Result) { return r.run(ctx, live{}) }
 
 func (r Request) run(ctx context.Context, b backend) (*output.Plan, *output.Result) {
+	if r.Plan && r.Yes || r.Verbosity < -3 || r.Verbosity > 4 || r.Forks < 0 || r.Offline && r.Forks != 0 {
+		return nil, r.Invalid("incompatible confirmation, verbosity or forks options")
+	}
 	x, f := readIndex(r.File)
 	if f != nil {
 		return nil, r.error(f)

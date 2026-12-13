@@ -294,6 +294,7 @@ func TestValidationBeforeProbes(t *testing.T) {
 		{"pg restart --mode bogus --plan", output.GenericParamError(output.MODULE_PG)},
 		{"pg tune --cpu -1", output.GenericParamError(output.MODULE_PG)},
 		{"pt log -n 0", output.CodeSystemInvalidArgs},
+		{"pgsql add-user alice -l pg-test --plan --yes -i missing", output.MODULE_PGSQL + output.CAT_PARAM + 1},
 	} {
 		for _, format := range resultFormats {
 			t.Run(tc.args+"/"+format, func(t *testing.T) {

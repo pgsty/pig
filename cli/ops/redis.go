@@ -43,7 +43,6 @@ func (o *operation) redisConfig(ts targets) *failure {
 		if o.Forks > 1 {
 			return param("Redis restart is serial")
 		}
-		o.confirm = true
 		o.risks = append(o.risks, "Restart one selected Redis process at a time. Check replication and availability before each restart")
 		for _, t := range ts {
 			s := o.add("redis", "redis_config,redis_launch", targets{t}, "verify process, role and mode readiness")
@@ -58,7 +57,6 @@ func (o *operation) redisConfig(ts targets) *failure {
 				return badConfig("select a complete Sentinel cluster with monitor declarations")
 			}
 		}
-		o.confirm = true
 		o.add("redis", "redis-ha", ts, "verify actual monitored masters and Sentinel quorum")
 		return nil
 	}

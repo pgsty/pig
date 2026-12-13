@@ -49,7 +49,6 @@ func (o *operation) etcdSteps() *failure {
 		o.infra(s)
 		o.retention(ts[0], "etcd data", ts[0].machine.enabled("etcd_rm_data", true))
 	case "set-conf", "set-cert":
-		o.confirm = true
 		o.risks = append(o.risks, "Restart one member at a time and wait for quorum recovery")
 		for _, t := range ts {
 			tag := "etcd_conf"

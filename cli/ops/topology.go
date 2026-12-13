@@ -322,8 +322,7 @@ func (o *operation) machineSteps() *failure {
 	if o.Action == "set-cert" {
 		s.delegate("localhost")
 	}
-	if o.Action == "set-tune" || o.Action == "set-ntp" || o.Action == "set-repo" && node {
-		o.confirm = true
+	if node && o.confirm && strings.HasPrefix(o.Action, "set-") {
 		o.risks = append(o.risks, "May replace active system configuration or restart services")
 	}
 	return nil

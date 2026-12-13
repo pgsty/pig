@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"pig/internal/ancs"
 	"slices"
 	"strings"
 	"testing"
@@ -170,6 +171,7 @@ func TestOpsSurface(t *testing.T) {
 			if (cmd.Flag("password") != nil) != (act == "add-user") || (cmd.Flag("no-apply") != nil) != slices.Contains([]string{"add-db", "add-user", "del-db", "del-user"}, act) || (cmd.Flag("plan") != nil) != (act != "list" && act != "status") {
 				t.Fatal("flags", mod, act)
 			}
+			checkOpsHelp(t, mod, act, ancs.FromCommand(cmd))
 			for _, flag := range []string{"progress", "quiet", "verbose"} {
 				if (cmd.Flags().Lookup(flag) != nil) != (act != "list" && act != "status") {
 					t.Fatal("progress flag", mod, act, flag)
@@ -188,6 +190,33 @@ func TestOpsSurface(t *testing.T) {
 		}
 	}
 }
+func checkOpsHelp(t *testing.T, module, action string, help *ancs.CommandSchema) {
+	t.Helper()
+	if len(help.Args) != 1 {
+		t.Fatalf("%s: operands %+v", help.Name, help.Args)
+	}
+	arg := help.Args[0]
+	object := strings.HasSuffix(action, "-user") || strings.HasSuffix(action, "-db")
+	packages := action == "add-pkg"
+	unless := ""
+	if !object && !packages && action != "list" && action != "status" {
+		unless = "--limit"
+	}
+	if arg.Required != object || arg.Variadic != packages || arg.RequiredUnless != unless {
+		t.Fatalf("%s: operand %+v", help.Name, arg)
+	}
+	i := slices.IndexFunc(help.Flags, func(f ancs.Flag) bool { return f.Name == "limit" })
+	if i < 0 || help.Flags[i].Required != (object || packages) {
+		t.Errorf("%s: incorrect --limit requirement", help.Name)
+	}
+	required := strings.HasPrefix(action, "del") || slices.Contains([]string{
+		"etcd set-conf", "etcd set-cert", "node set-ntp", "node set-repo", "node set-tune", "redis set-conf", "redis set-sentinel",
+	}, module+" "+action)
+	if (help.Schema.Confirm == ancs.CONFIRM_REQUIRED) != required {
+		t.Errorf("%s: unexpected confirmation %s", help.Name, help.Schema.Confirm)
+	}
+}
+
 func TestOpsPlans(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "inv.yml")
@@ -211,6 +240,12 @@ func TestOpsPlans(t *testing.T) {
 				var data map[string]any
 				if code != 0 || json.Unmarshal([]byte(out), &data) != nil || change && (data["command"] != "pig "+mod+" "+act || data["actions"] == nil) {
 					t.Fatalf("exit %d %s %s", code, out, diag)
+				}
+				if change {
+					leaf, _, _ := rootCmd.Find([]string{mod, act})
+					if leaf.Annotations["confirm"] == "required" && data["confirmation"] == nil {
+						t.Fatal("required confirmation missing from plan")
+					}
 				}
 				for _, args := range [][]string{{"--invalid-option"}, {"extra", "positions", "here"}} {
 					code, out, _ := runOps(t, dir, "", append(prefix, args...)...)
