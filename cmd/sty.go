@@ -864,12 +864,13 @@ var pigstyStatusCmd = &cobra.Command{
 	Aliases: []string{"st", "verify"},
 	Short:   "Check declared Pigsty services from the controller",
 	Long: `Probe declared IPv4 hosts from one static inventory. PostgreSQL and
-PgBouncer answer a protocol handshake. Patroni, Grafana and VictoriaMetrics
-answer health requests. etcd is checked for TCP reachability only.
+PgBouncer answer a protocol handshake. Patroni, Grafana, VictoriaMetrics, Vault
+and MinIO/Silo answer health requests. etcd is checked for TCP reachability only.
 
 No SSH, SQL, credentials or playbook execution. This does not verify backups,
 application logins or replication lag. Allow 3s per check and 30s overall.
 Use -o json to see individual checks, including disabled services.
+Lab inventories using sample addresses or credentials work without extra flags.
 For deployment readiness, run pig sty check before the playbook.`,
 	Example:     "  pig sty status\n  pig sty status -H /srv/pigsty -i candidate.yml -o json",
 	Args:        projectArgs(output.MODULE_STY, cobra.NoArgs, "home", "inventory"),

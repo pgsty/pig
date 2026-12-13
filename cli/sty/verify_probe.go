@@ -1,6 +1,7 @@
 package sty
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -125,8 +126,20 @@ func (c *ServiceCheck) probeHTTP(ctx context.Context, address string, roots *x50
 	if err != nil {
 		return probeError(err)
 	}
+	// Pigsty serves Grafana below /ui/. Try that fixed local path on a
+	// subpath redirect without ever following a response-supplied URL.
+	if c.Service == "grafana" && (res.StatusCode == http.StatusMovedPermanently || res.StatusCode == http.StatusFound) {
+		res.Body.Close()
+		req = req.Clone(ctx)
+		req.URL.Path = "/ui/api/health"
+		res, err = transport.RoundTrip(req)
+		if err != nil {
+			return probeError(err)
+		}
+		c.Method = req.URL.Path
+	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != http.StatusOK && !(c.Service == "vault" && res.StatusCode == http.StatusTooManyRequests) {
 		return "HTTP " + strconv.Itoa(res.StatusCode)
 	}
 	const limit = 64 << 10
@@ -139,6 +152,15 @@ func (c *ServiceCheck) probeHTTP(ctx context.Context, address string, roots *x50
 
 func (c *ServiceCheck) health(body []byte) string {
 	switch c.Service {
+	case "vault":
+		var state struct{ Initialized, Sealed *bool }
+		if json.Unmarshal(body, &state) == nil && state.Initialized != nil && *state.Initialized && state.Sealed != nil && !*state.Sealed {
+			return ""
+		}
+	case "minio":
+		if len(bytes.TrimSpace(body)) == 0 {
+			return ""
+		}
 	case "grafana":
 		var status struct{ Database string }
 		if json.Unmarshal(body, &status) == nil && status.Database == "ok" {
@@ -150,7 +172,14 @@ func (c *ServiceCheck) health(body []byte) string {
 		}
 	case "patroni":
 		var status struct{ State, Role string }
-		if json.Unmarshal(body, &status) != nil || status.State != "running" {
+		if json.Unmarshal(body, &status) != nil {
+			return "invalid Patroni response"
+		}
+		switch status.State {
+		case "running":
+		case "starting", "stopping", "restarting", "stopped", "start failed", "stop failed", "restart failed", "creating replica":
+			return "Patroni reports " + status.State
+		default:
 			return "Patroni did not report running"
 		}
 		switch status.Role {

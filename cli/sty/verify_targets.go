@@ -10,7 +10,7 @@ import (
 )
 
 // Resolution is deliberately narrower than Ansible. Only literal settings
-// used by the six probes participate. A conflicting declaration at the same
+// used by the probes participate. A conflicting declaration at the same
 // level is unknown, never an invitation to try several ports.
 type probeSetting struct {
 	rank    int
@@ -19,14 +19,16 @@ type probeSetting struct {
 }
 
 type probeHost struct {
-	address     string
-	infra, etcd bool
-	opaque      bool
-	settings    map[string]probeSetting
+	address            string
+	infra, etcd, vault bool
+	opaque             bool
+	settings           map[string]probeSetting
 }
 
 var probeKeys = []string{
-	"ansible_host", "pg_cluster", "pg_role", "pg_port", "patroni_enabled", "patroni_mode", "patroni_port", "patroni_ssl_enabled",
+	"minio_cluster", "minio_https", "minio_port", "vault_port",
+	"ansible_host", "ansible_ssh_host",
+	"pg_cluster", "pg_role", "pg_port", "patroni_enabled", "patroni_mode", "patroni_port", "patroni_ssl_enabled",
 	"pgbouncer_enabled", "pgbouncer_port", "grafana_enabled", "grafana_port", "vmetrics_enabled", "vmetrics_port", "etcd_port",
 }
 
@@ -94,7 +96,7 @@ func (h *probeHost) boolean(key string, fallback bool) (bool, bool) {
 	return false, false
 }
 
-func probeTargets(doc *inventory.Document, t inventory.Topology) []ServiceCheck {
+func declaredHosts(doc *inventory.Document, t inventory.Topology) map[string]*probeHost {
 	hosts := make(map[string]*probeHost, len(t.Hosts))
 	for _, ip := range t.Hosts {
 		hosts[ip] = &probeHost{address: ip, settings: map[string]probeSetting{}}
@@ -110,6 +112,7 @@ func probeTargets(doc *inventory.Document, t inventory.Topology) []ServiceCheck 
 			for depth, scope := range scopes {
 				h.infra = h.infra || scope.Name == "infra"
 				h.etcd = h.etcd || scope.Name == "etcd"
+				h.vault = h.vault || scope.Name == "vault"
 				h.collect(scope.Vars, depth)
 			}
 			h.collect(&host.Vars, 1<<30)
@@ -118,7 +121,14 @@ func probeTargets(doc *inventory.Document, t inventory.Topology) []ServiceCheck 
 			visit(child, scopes)
 		}
 	}
-	visit(doc.Inventory().All, nil)
+	if len(hosts) > 0 {
+		visit(doc.Inventory().All, nil)
+	}
+	return hosts
+}
+
+func probeTargets(doc *inventory.Document, t inventory.Topology) []ServiceCheck {
+	hosts := declaredHosts(doc, t)
 	var checks []ServiceCheck
 	for _, ip := range t.Hosts {
 		checks = append(checks, hosts[ip].checks()...)
@@ -128,10 +138,18 @@ func probeTargets(doc *inventory.Document, t inventory.Topology) []ServiceCheck 
 
 // Only inventory keys are targets. Never follow ansible_host redirects, DNS,
 // proxy settings, connection strings, callback URLs or arbitrary service paths.
-func (h *probeHost) checks() []ServiceCheck {
-	addr, ok := h.get("ansible_host", h.address)
+func (h *probeHost) direct() bool {
+	for _, key := range []string{"ansible_host", "ansible_ssh_host"} {
+		if addr, ok := h.get(key, h.address); !ok || addr != h.address {
+			return false
+		}
+	}
 	ip, err := netip.ParseAddr(h.address)
-	if h.opaque || !ok || addr != h.address || err != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLoopback() {
+	return !h.opaque && err == nil && ip.Is4() && (ip.IsGlobalUnicast() || ip.IsLoopback())
+}
+
+func (h *probeHost) checks() []ServiceCheck {
+	if !h.direct() {
 		return []ServiceCheck{{Host: h.address, Service: "inventory", Method: "scope", Status: "unknown", Detail: "unresolved address or variables"}}
 	}
 	checks := make([]ServiceCheck, 0, 6)
@@ -147,13 +165,20 @@ func (h *probeHost) checks() []ServiceCheck {
 	if h.etcd {
 		checks = append(checks, h.service("etcd", "etcd", "TCP", 2379))
 	}
+	if h.vault {
+		checks = append(checks, h.service("vault", "vault", "/v1/sys/health", 8200))
+	}
+	if _, exists := h.settings["minio_cluster"]; exists {
+		checks = append(checks, h.service("minio", "minio", "/minio/health/cluster", 9000))
+	}
 	return checks
 }
 
 func (h *probeHost) service(name, key, method string, port int) ServiceCheck {
 	check := ServiceCheck{Host: h.address, Service: name, Method: method}
 	enabled, known := true, true
-	if name != "postgres" && name != "etcd" {
+	switch name {
+	case "patroni", "pgbouncer", "grafana", "vmetrics":
 		enabled, known = h.boolean(key+"_enabled", true)
 	}
 	if known && !enabled {
@@ -164,6 +189,12 @@ func (h *probeHost) service(name, key, method string, port int) ServiceCheck {
 	switch name {
 	case "postgres", "patroni", "pgbouncer":
 		known = known && identified && cluster != ""
+	case "minio":
+		name, resolved := h.get("minio_cluster", "")
+		check.tls, known = h.boolean("minio_https", true)
+		known = known && resolved && name != ""
+	case "vault":
+		check.tls = true
 	}
 	if name == "patroni" {
 		mode, ok := h.get("patroni_mode", "default")

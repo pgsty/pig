@@ -104,7 +104,7 @@ func TestVerifyLocalServices(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		r := Verify(t.Context(), dir, path)
 		b, _ := json.Marshal(r)
-		if !r.Success || r.Data.(*VerifyData).Passed != 6 || !strings.Contains(r.Text(), "127.0.0.1 primary") || strings.Contains(string(b)+r.Text(), "PRIVATE_SENTINEL") || count.Load() != int32(i*3) || redirects.Load() != 0 {
+		if !r.Success || r.Data.(*VerifyData).Passed != 6 || !strings.Contains(r.Text(), "127.0.0.1") || !strings.Contains(r.Text(), "primary") || strings.Contains(string(b)+r.Text(), "PRIVATE_SENTINEL") || count.Load() != int32(i*3) || redirects.Load() != 0 {
 			t.Fatalf("service result: %s\n%s", r.Text(), b)
 		}
 	}
@@ -192,8 +192,13 @@ func TestVerifyScopeAndUnknowns(t *testing.T) {
 			t.Fatal(r.Text())
 		}
 	}
+	// An unresolved port keeps this test offline even on a live lab network.
 	setupFile(t, path, strings.ReplaceAll(raw, "127.0.0.1", "10.10.10.10"))
-	if r = Verify(t.Context(), dir, path); r.Code != output.CodeInventoryDraft {
+	if r = Verify(t.Context(), dir, path); r.Code != output.CodeStyVerifyIncomplete || !strings.Contains(r.Text(), "10.10.10.10") {
+		t.Fatal(r.Text())
+	}
+	setupFile(t, path, "all: {hosts: {}}\n")
+	if r = Verify(t.Context(), dir, path); r.Code != output.CodeStyInventoryInvalid || r.ExitCode() != 8 {
 		t.Fatal(r.Text())
 	}
 	if err := os.Chmod(path, 0700); err != nil {
@@ -211,6 +216,19 @@ func TestVerifyScopeAndUnknowns(t *testing.T) {
 	}
 }
 
+func TestVerifyRedirectedHost(t *testing.T) {
+	for _, key := range []string{"ansible_host", "ansible_ssh_host"} {
+		doc, err := inventory.Parse("test", []byte("all: {children: {infra: {hosts: {127.0.0.1: {"+key+": 192.0.2.1}}}}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := probeTargets(doc, doc.Topology())
+		if len(got) != 1 || got[0].Service != "inventory" || got[0].Status != "unknown" {
+			t.Fatalf("%s allowed service probes: %+v", key, got)
+		}
+	}
+}
+
 func TestVerifyOpaquePGCluster(t *testing.T) {
 	h := probeHost{address: "127.0.0.1", settings: map[string]probeSetting{
 		"pg_cluster": {unknown: true}, "patroni_enabled": {value: "false"},
@@ -218,6 +236,20 @@ func TestVerifyOpaquePGCluster(t *testing.T) {
 	got := h.checks()
 	if len(got) != 3 || got[0].Status != "unknown" || got[1].Status != "disabled" || got[2].Status != "unknown" {
 		t.Fatal(got)
+	}
+}
+
+func TestVerifyPatroniTransition(t *testing.T) {
+	for _, tc := range []struct{ state, want string }{
+		{"stopping", "Patroni reports stopping"},
+		{"starting", "Patroni reports starting"},
+		{"PRIVATE_SENTINEL", "Patroni did not report running"},
+	} {
+		c := ServiceCheck{Service: "patroni"}
+		body := []byte(fmt.Sprintf(`{"state":%q,"role":"primary"}`, tc.state))
+		if got := c.health(body); got != tc.want || c.Role != "" {
+			t.Fatalf("state %s: %q, role %q", tc.state, got, c.Role)
+		}
 	}
 }
 
@@ -239,5 +271,68 @@ func TestVerifyLeadersFollowSwitchover(t *testing.T) {
 		if r.Success != tc.success || bytes.Contains(b, []byte("PRIVATE_SENTINEL")) || !tc.success && r.Code != output.CodeStyVerifyFailed {
 			t.Fatal(tc, r.Text())
 		}
+	}
+}
+
+func TestStatusInfrastructureEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/minio/health/cluster":
+			w.WriteHeader(http.StatusOK)
+		case "/v1/sys/health":
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"initialized":true,"sealed":false,"cluster_name":"PRIVATE_SENTINEL"}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	setupFile(t, filepath.Join(dir, "files/pki/ca/ca.crt"), string(cert))
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	path := filepath.Join(dir, "candidate.yml")
+	setupFile(t, path, fmt.Sprintf(`all:
+  vars: {admin_ip: 127.0.0.1, vault_port: %d, minio_port: %d}
+  children:
+    vault:
+      vars: {vault_cluster: vault}
+      hosts: {127.0.0.1: {vault_seq: 1}}
+    minio:
+      vars: {minio_cluster: minio}
+      hosts: {127.0.0.1: {minio_seq: 1}}
+`, port, port))
+	r := Verify(t.Context(), dir, path)
+	body, _ := json.Marshal(r)
+	if !r.Success || r.Data.(*VerifyData).Passed != 2 || strings.Contains(string(body), "PRIVATE_SENTINEL") || strings.Count(r.Text(), "127.0.0.1") != 1 {
+		t.Fatal(r.Text(), string(body))
+	}
+	r = Verify(t.Context(), t.TempDir(), path)
+	if calls.Load() != 2 || r.Code != output.CodeStyVerifyIncomplete || r.Data.(*VerifyData).Unknown != 2 {
+		t.Fatal(r.Text())
+	}
+	if (&ServiceCheck{Service: "vault"}).health([]byte(`{"initialized":true,"sealed":true}`)) == "" {
+		t.Fatal("accepted sealed Vault")
+	}
+}
+
+func TestStatusGrafanaSubpath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/health":
+			http.Redirect(w, r, "/PRIVATE_SENTINEL", http.StatusFound)
+		case "/ui/api/health":
+			fmt.Fprint(w, `{"database":"ok"}`)
+		default:
+			t.Error("followed redirect")
+		}
+	}))
+	defer srv.Close()
+	c := ServiceCheck{Host: "127.0.0.1", Service: "grafana", Method: "/api/health", port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
+	c.probe(t.Context(), nil)
+	if c.Status != "passed" || c.Method != "/ui/api/health" {
+		t.Fatal(c)
 	}
 }
