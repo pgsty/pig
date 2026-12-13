@@ -15,14 +15,19 @@ var (
 	versionNumber = regexp.MustCompile(`^[0-9]{1,2}$`)
 	instanceKey   = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
 	mountPath     = regexp.MustCompile(`^/[a-zA-Z0-9_./-]{0,95}$`)
+	mountMode     = regexp.MustCompile(`^0?[0-7]{3}$`)
+	mountUnit     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$`)
+	minioLayout   = regexp.MustCompile(`^/[a-zA-Z0-9_./-]{1,80}\{[0-9]{1,4}\.\.\.[0-9]{1,4}\}[a-zA-Z0-9_./-]{0,32}$`)
+	serviceName   = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_. -]{0,95}$`)
 )
 
 // Include the instance's own declarations, not an expansion of all.vars or
 // the entire group. Identity defaults are added separately by the caller.
-func (m *Instance) addSettings(vars *Value, module string) {
+func (m *Instance) addSettings(vars *Value, view instanceView) {
 	if vars == nil || isOpaqueValue(vars) {
 		return
 	}
+	module := view.module
 	for i := range vars.Mapping {
 		entry := &vars.Mapping[i]
 		key := declarationKey(entry)
@@ -35,14 +40,39 @@ func (m *Instance) addSettings(vars *Value, module string) {
 		if module != "" && module != "node" && otherModuleKey(key, module) {
 			continue
 		}
-		if module == "juice" && key == "path" && !isOpaqueValue(&entry.Value) {
-			if path, ok := stringValue(&entry.Value); ok && mountPath.MatchString(path) {
-				m.addSetting(key, path)
+		if module == "juice" {
+			if text := mountSetting(key, &entry.Value, view.byName); text != "" {
+				m.addSetting(key, text)
 				continue
 			}
 		}
-		m.addField(key, &entry.Value)
+		m.addSetting(key, settingText(key, &entry.Value, view.byName && parameterModule(key) == module))
 	}
+}
+
+func mountSetting(key string, value *Value, byName bool) string {
+	text, ok := stringValue(value)
+	if !ok || isOpaqueValue(value) {
+		return ""
+	}
+	if key == "path" && mountPath.MatchString(text) {
+		return text
+	}
+	if byName {
+		switch key {
+		case "owner", "group":
+			return identifier(value)
+		case "unit":
+			if mountUnit.MatchString(text) {
+				return text
+			}
+		case "mode":
+			if mountMode.MatchString(text) {
+				return text
+			}
+		}
+	}
+	return ""
 }
 
 func otherModuleKey(key, module string) bool {
@@ -63,7 +93,7 @@ func otherModuleKey(key, module string) bool {
 
 func (m *Instance) addField(key string, v *Value) {
 	if v != nil {
-		m.addSetting(key, settingText(key, v))
+		m.addSetting(key, settingText(key, v, false))
 	}
 }
 
@@ -77,6 +107,9 @@ func (m *Instance) addSetting(key, value string) {
 // MergeSettings combines duplicate declarations of the same instance. Mark
 // conflicts instead of choosing a role or setting based on group order.
 func (m *Instance) MergeSettings(other Instance) {
+	if m.EtcdRole != other.EtcdRole {
+		m.EtcdRole = "?"
+	}
 	for i, key := range other.Keys {
 		j := slices.Index(m.Keys, key)
 		if j < 0 {
@@ -96,19 +129,116 @@ func (m *Instance) MergeSettings(other Instance) {
 
 // Only show values with a known shape. Custom keys may carry secrets even
 // when their names look innocuous. Never copy a raw YAML fragment or URL.
-func settingText(key string, v *Value) string {
+func settingText(key string, v *Value, expand bool) string {
 	if isOpaqueValue(v) {
 		return "<hidden>"
 	}
 	switch v.Kind {
 	case MappingValue:
+		if expand && key == "infra_portal" {
+			return portalNames(v)
+		}
 		return "{" + settingCount(len(v.Mapping), "key") + "}"
 	case SequenceValue:
+		if expand && namedObjects(key) {
+			names := make([]string, len(v.Sequence))
+			for i := range v.Sequence {
+				names[i] = objectLabel(key, &v.Sequence[i])
+			}
+			return "[" + strings.Join(names, ", ") + "]"
+		}
 		return "[" + settingCount(len(v.Sequence), "item") + "]"
 	case NullValue:
 		return "null"
 	}
+	if expand && key == "minio_data" {
+		if layout, ok := stringValue(v); ok && minioLayout.MatchString(layout) {
+			return layout
+		}
+	}
 	return scalarSetting(key, v)
+}
+
+func namedObjects(key string) bool {
+	switch key {
+	case "pg_users", "pg_databases", "mysql_users", "mysql_databases",
+		"infra_services", "infra_extra_services", "haproxy_services",
+		"minio_buckets", "minio_users", "kafka_topics", "kafka_users", "redis_sentinel_monitor":
+		return true
+	}
+	return false
+}
+
+// Read a single literal field, ignoring aliases and custom YAML tags on
+// either the object or the field. Never serialize an arbitrary object.
+func objectField(item *Value, key string) *Value {
+	if !isOpaqueValue(item) {
+		for i := range item.Mapping {
+			e := &item.Mapping[i]
+			if declarationKey(e) == key && !isCustomYAMLTag(e.Key.Tag) && !isOpaqueValue(&e.Value) {
+				return &e.Value
+			}
+		}
+	}
+	return nil
+}
+
+func objectLabel(key string, item *Value) string {
+	if key == "minio_users" {
+		// MinIO uses an access key as the account identifier. Show only its policy.
+		if policy := identifier(objectField(item, "policy")); policy != "" {
+			return "policy=" + policy
+		}
+		return "<hidden>"
+	}
+	name, _ := stringValue(objectField(item, "name"))
+	switch key {
+	case "pg_users":
+		if pgUserName.MatchString(name) {
+			return name
+		}
+	case "infra_services", "infra_extra_services", "haproxy_services":
+		if serviceName.MatchString(name) {
+			return strings.TrimSpace(name)
+		}
+	default:
+		if groupLabel.MatchString(name) {
+			if key == "kafka_topics" {
+				return name + topicSize(item)
+			}
+			return name
+		}
+	}
+	return "<hidden>"
+}
+
+func topicSize(item *Value) string {
+	var fields []string
+	for _, key := range []string{"partitions", "replication_factor"} {
+		if n, ok := nonNegativeInteger(objectField(item, key)); ok && n > 0 {
+			fields = append(fields, key+"="+strconv.FormatUint(n, 10))
+		}
+	}
+	if len(fields) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(fields, " ") + ")"
+}
+
+// Portal keys identify services. Never copy their endpoints or proxy options.
+func portalNames(v *Value) string {
+	names := make([]string, len(v.Mapping))
+	for i := range v.Mapping {
+		e := &v.Mapping[i]
+		name := declarationKey(e)
+		if isCustomYAMLTag(e.Key.Tag) || !groupLabel.MatchString(name) {
+			name = "<hidden>"
+		} else if domain := identifier(objectField(&e.Value, "domain")); domain != "" {
+			name += " (" + domain + ")"
+		}
+		names[i] = name
+	}
+	return "[" + strings.Join(names, ", ") + "]"
 }
 
 func settingCount(n int, unit string) string {

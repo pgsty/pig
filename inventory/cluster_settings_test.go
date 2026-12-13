@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"maps"
+	"slices"
 	"testing"
 )
 
@@ -87,6 +88,48 @@ func TestClusterSettingsLayers(t *testing.T) {
 		default:
 			t.Fatalf("unexpected cluster %q", m.Cluster)
 		}
+	}
+}
+
+func TestClusterSettingsPGObjectNames(t *testing.T) {
+	doc, err := Parse("test", []byte(`all:
+  vars:
+    pg_users: [{name: replaced}]
+    pg_databases: [{name: Sales-1, owner: secret}, {name: 'postgres://secret'}, {name: events}]
+  children:
+    parent:
+      vars:
+        pg_users:
+          - &role {name: reader, password: secret, comment: secret}
+          - *role
+          - {name: !vault secret}
+          - !vault {name: secret}
+          - {name: "{{ secret }}"}
+          - {password: secret}
+          - secret
+          - {name: writer}
+      children:
+        db:
+          vars: {pg_cluster: pg-sales}
+          hosts: {192.0.2.1: {pg_seq: 1, pg_databases: [{name: archive}], pg_users: !vault secret}}
+        spare:
+          vars: {pg_cluster: pg-spare, pg_databases: [], pg_users: null}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := doc.ClusterInstances("pgsql")
+	if len(members) != 2 {
+		t.Fatal(len(members))
+	}
+	sales, spare := members[0], members[1]
+	if sales.ClusterSettings["pg_users"].Text != "[reader, <hidden>, <hidden>, <hidden>, <hidden>, <hidden>, <hidden>, writer]" ||
+		sales.ClusterSettings["pg_databases"].Text != "[Sales-1, <hidden>, events]" ||
+		!slices.Equal(sales.Settings, []string{"pg_seq=1", "pg_databases=[archive]", "pg_users=<hidden>"}) {
+		t.Fatal(sales)
+	}
+	if spare.ClusterSettings["pg_databases"].Text != "[]" || spare.ClusterSettings["pg_users"].Text != "null" {
+		t.Fatal(spare)
 	}
 }
 

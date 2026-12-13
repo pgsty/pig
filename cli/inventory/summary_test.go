@@ -69,7 +69,7 @@ func TestSummaryTableNarrowAndConflicting(t *testing.T) {
 		!strings.Contains(full, "│ 192.0.2.2 ? - - - grafana,loki │") {
 		t.Fatal(full)
 	}
-	details := moduleSummary("test", "pgsql", doc.Instances("pgsql")["pgsql"]).Data.(*moduleData)
+	details := moduleSummary("pgsql", doc.Instances("pgsql")["pgsql"])
 	if details.InstanceCount != 3 || details.Clusters[0].Instances[0].PGRole != "" ||
 		!strings.Contains(details.detail(false, 80), "pg_role=?") {
 		t.Fatal(details.detail(false, 80))
@@ -101,7 +101,7 @@ func TestSummaryModuleEmptyClusters(t *testing.T) {
 		t.Fatal(table)
 	}
 	for module, cluster := range map[string]string{"node": "storage", "mysql": "my-db", "juice": "logs"} {
-		md := moduleSummary("test", module, doc.Instances(module)[module]).Data.(*moduleData)
+		md := moduleSummary(module, doc.Instances(module)[module])
 		if md.ClusterCount != 1 || md.InstanceCount != 0 || !strings.Contains(md.detail(false, 80), cluster+" · 0 instances") {
 			t.Fatal(md.detail(false, 80))
 		}
@@ -132,9 +132,89 @@ func TestSummaryModuleWrap(t *testing.T) {
 	}
 }
 
-func TestSummaryClusterSections(t *testing.T) {
+func TestSummaryRaftMembership(t *testing.T) {
 	doc, err := inventory.Parse("test", []byte(`all:
-  vars: {pg_version: 16, pg_conf: tiny.yml, pg_admin_password: SECRET}
+  children:
+    a:
+      vars: {etcd_cluster: dcs, etcd_learner: true}
+      hosts:
+        192.0.2.1: {etcd_seq: 1, etcd_learner: false}
+        192.0.2.2: {etcd_seq: 2}
+    b:
+      vars: {etcd_cluster: opaque}
+      hosts: {192.0.2.3: {etcd_seq: 1, etcd_learner: !vault secret}}
+    c:
+      vars: {vault_cluster: duplicate}
+      hosts: {192.0.2.4: {vault_seq: 1}, 192.0.2.5: {vault_seq: 1}}
+    d:
+      vars: {etcd_cluster: missing}
+      hosts: {192.0.2.6: {etcd_seq: 1}, 192.0.2.7: {}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ module, name, quorum string }{
+		{"etcd", "dcs", "quorum 1/1 · 1 learner"},
+		{"etcd", "opaque", "quorum ?"},
+		{"vault", "duplicate", "quorum ?"},
+		{"etcd", "missing", "quorum ?"},
+	} {
+		cache := map[summaryTarget]*moduleData{}
+		moduleSummary(tc.module, doc.ClusterInstances(tc.module)).indexClusters(cache)
+		c := cache[summaryTarget{tc.module, tc.name}].Clusters[0]
+		var out strings.Builder
+		c.writeDetail(&out, false, 42, strings.ToUpper(tc.module)+" · ")
+		if !strings.Contains(out.String(), tc.quorum) || strings.Contains(out.String(), "secret") {
+			t.Fatal(out.String())
+		}
+		for _, line := range strings.Split(out.String(), "\n") {
+			if utf8.RuneCountInString(line) > 42 {
+				t.Fatal(line)
+			}
+		}
+	}
+}
+
+func TestSummaryPGClusterLists(t *testing.T) {
+	doc, err := inventory.Parse("test", []byte(`all:
+  vars:
+    pg_cluster: pg-app
+    pg_databases: [{name: sales_data}, {name: events}, {name: reports}, {name: analytics}]
+  children:
+    east:
+      vars: {pg_users: [{name: east_user}]}
+      hosts:
+        192.0.2.1: {pg_seq: 1, pg_users: [{name: reporting}, {name: readonly}, {name: analytics_admin}]}
+    west:
+      vars: {pg_users: [{name: west_user}]}
+      hosts: {192.0.2.2: {pg_seq: 2}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := selectedSummary("test", doc, []string{"pg-app"}).Data.(*moduleData)
+	ansi := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	for _, width := range []int{30, 40, 80} {
+		text := d.detail(false, width)
+		if !strings.Contains(text, "pg_users=?") || strings.Contains(text, "_user]") || ansi.ReplaceAllString(d.detail(true, width), "") != text {
+			t.Fatal(text)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if utf8.RuneCountInString(line) > width || strings.HasSuffix(line, " ") {
+				t.Fatalf("width %d: %q\n%s", width, line, text)
+			}
+		}
+		for _, name := range []string{"reporting", "readonly", "analytics_admin", "sales_data", "events", "reports", "analytics]"} {
+			if !strings.Contains(text, name) {
+				t.Fatalf("missing or split %q:\n%s", name, text)
+			}
+		}
+	}
+}
+
+func TestSummaryInstancesBeforeGroupedSettings(t *testing.T) {
+	doc, err := inventory.Parse("test", []byte(`all:
+  vars: {pg_version: 16, pg_port: 5432, pg_conf: tiny.yml, pg_admin_password: SECRET, pgbackrest_method: local}
   children:
     a:
       vars:
@@ -149,33 +229,35 @@ func TestSummaryClusterSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := moduleSummary("test", "pgsql", doc.Instances("pgsql")["pgsql"]).Data.(*moduleData)
-	w := d.detail(true, 90)
-	if !strings.Contains(w, utils.ColorCyan+"INSTALL"+utils.ColorReset) || strings.Contains(w, "SECRET") {
-		t.Fatal(w)
-	}
+	d := moduleSummary("pgsql", doc.Instances("pgsql")["pgsql"])
+	d.Inventory = "test"
+	ansi := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	const first = `test
+
+pg-app · 2 instances
+├─ pg-app-1  192.0.2.1  pg_seq=1
+╰─ pg-app-2  192.0.2.2  pg_seq=2
+   pg_cluster=pg-app
+   pg_admin_password=<hidden>
+   pg_version=?
+   pg_port=5432  pg_conf=tiny.yml
+   pg_libs=`
+	const last = `
+   pgbackrest_method=local
+   pgbouncer_enabled=false`
 	for _, width := range []int{40, 60, 80, 100} {
 		text := d.detail(false, width)
-		if strings.Count(text, "pg_version=?") != 1 || !strings.Contains(text, "pgbouncer_enabled=false") ||
-			strings.Contains(text, "SECRET") || strings.Contains(text, "\x1b") {
-			t.Fatal(text)
-		}
-		if width >= 60 {
-			last := -1
-			for _, label := range []string{"ID ", "BUSINESS", "INSTALL", "BOOTSTRAP", "ACCESS", "pg-app-1"} {
-				n := strings.Index(text, label)
-				if n <= last {
-					t.Fatalf("section %s out of order:\n%s", label, text)
-				}
-				last = n
-			}
+		if !strings.HasPrefix(text, first) || !strings.HasSuffix(text, last) ||
+			ansi.ReplaceAllString(d.detail(true, width), "") != text {
+			t.Fatalf("width %d:\n%s", width, text)
 		}
 		for _, line := range strings.Split(text, "\n") {
 			if utf8.RuneCountInString(line) > width || strings.HasSuffix(line, " ") {
 				t.Fatalf("width %d: %q\n%s", width, line, text)
 			}
 		}
-		if !strings.Contains(regexp.MustCompile("\n│ +").ReplaceAllString(text, ""), "pg_libs=pg_stat_statements,auto_explain,pg_cron,pg_net,pgaudit,timescaledb,plpgsql_check") {
+		libs := strings.TrimSuffix(strings.TrimPrefix(text, first), last)
+		if strings.ReplaceAll(libs, "\n   ", "") != "pg_stat_statements,auto_explain,pg_cron,pg_net,pgaudit,timescaledb,plpgsql_check" {
 			t.Fatal(text)
 		}
 	}

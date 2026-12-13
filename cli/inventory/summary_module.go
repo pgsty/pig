@@ -6,16 +6,26 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
+	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pigstyparam"
 	"pig/internal/utils"
 	"pig/inventory"
 )
 
+const clusterKind = "pig.inventory.cluster/v1"
+
+type selectionData struct {
+	Kind      string        `json:"kind" yaml:"kind"`
+	Inventory string        `json:"inventory" yaml:"inventory"`
+	Results   []*moduleData `json:"results" yaml:"results"`
+}
+
 type moduleData struct {
 	Kind          string          `json:"kind" yaml:"kind"`
-	Inventory     string          `json:"inventory" yaml:"inventory"`
+	Inventory     string          `json:"inventory,omitempty" yaml:"inventory,omitempty"`
 	Module        string          `json:"module" yaml:"module"`
 	ClusterCount  int             `json:"cluster_count" yaml:"cluster_count"`
 	InstanceCount int             `json:"instance_count" yaml:"instance_count"`
@@ -23,15 +33,141 @@ type moduleData struct {
 }
 
 type moduleCluster struct {
-	settings      inventory.ClusterSettings
-	name          string
-	Groups        []string             `json:"groups,omitempty" yaml:"groups,omitempty"`
-	InstanceCount int                  `json:"instance_count" yaml:"instance_count"`
-	Instances     []inventory.Instance `json:"instances" yaml:"instances"`
+	settings       inventory.ClusterSettings
+	name           string
+	selectedModule string
+	incomplete     bool
+	Groups         []string             `json:"groups,omitempty" yaml:"groups,omitempty"`
+	InstanceCount  int                  `json:"instance_count" yaml:"instance_count"`
+	Instances      []inventory.Instance `json:"instances" yaml:"instances"`
 }
 
-func moduleSummary(path, module string, members []inventory.Instance) *output.Result {
-	d := &moduleData{Kind: "pig.inventory.module/v1", Inventory: path, Module: module, Clusters: []moduleCluster{}}
+// SummaryModuleNames supplies the unambiguous spellings for help and completion.
+func SummaryModuleNames() []string {
+	names := inventory.SummaryModules()
+	for i := range names {
+		names[i] = strings.ToUpper(names[i])
+	}
+	return append(names, "JUICEFS")
+}
+
+// Use the same lightweight membership projection as the node table. This
+// includes empty clusters and implicit names such as infra and etcd.
+func clusterModules(doc *inventory.Document) map[string][]string {
+	members := doc.Instances("")
+	index := make(map[string][]string)
+	for _, module := range inventory.SummaryModules() {
+		for _, m := range members[module] {
+			if m.Cluster != "" && !slices.Contains(index[m.Cluster], module) {
+				index[m.Cluster] = append(index[m.Cluster], module)
+			}
+		}
+	}
+	return index
+}
+
+// Keep existing PostgreSQL lookups stable. A node group often shares its
+// name with the service it hosts (for example, Vault and MySQL).
+func clusterOwner(modules []string) string {
+	if slices.Contains(modules, "pgsql") {
+		return "pgsql"
+	}
+	if len(modules) == 1 {
+		return modules[0]
+	}
+	if len(modules) == 2 && slices.Contains(modules, "node") {
+		if modules[0] == "node" {
+			return modules[1]
+		}
+		return modules[0]
+	}
+	return ""
+}
+
+type summaryTarget struct {
+	module, cluster string
+}
+
+func summaryTargets(doc *inventory.Document, selectors []string) ([]summaryTarget, error) {
+	modules := SummaryModuleNames()
+	var index map[string][]string
+	targets := make([]summaryTarget, len(selectors))
+	for i, arg := range selectors {
+		upper := strings.ToUpper(arg)
+		known := slices.Contains(modules, upper)
+		if !known || arg != upper {
+			if index == nil {
+				index = clusterModules(doc)
+			}
+			if matches := index[arg]; len(matches) != 0 {
+				module := clusterOwner(matches)
+				if module == "" {
+					return nil, fmt.Errorf("pig inventory summary argument %d matches multiple clusters, select an uppercase module from %s", i+1, strings.ToUpper(strings.Join(matches, ", ")))
+				}
+				targets[i] = summaryTarget{module, arg}
+				continue
+			}
+		}
+		if !known {
+			return nil, fmt.Errorf("pig inventory summary argument %d matches no module or declared cluster", i+1)
+		}
+		if upper == "JUICEFS" {
+			upper = "JUICE"
+		}
+		targets[i].module = strings.ToLower(upper)
+	}
+	return targets, nil
+}
+
+// Resolve all selectors first. Cache each module projection separately so
+// a detailed cluster query never expands lists in a module overview.
+func selectedSummary(path string, doc *inventory.Document, selectors []string) *output.Result {
+	targets, err := summaryTargets(doc, selectors)
+	if err != nil {
+		return output.Fail(output.CodeInventorySummaryInvalidArgs, err.Error())
+	}
+	data := &selectionData{Kind: "pig.inventory.selection/v1", Inventory: path}
+	cache := make(map[summaryTarget]*moduleData)
+	structured := config.IsStructuredOutput()
+	for i, target := range targets {
+		module := target.module
+		whole := summaryTarget{module: module}
+		if cache[whole] == nil && (target.cluster == "" || structured) {
+			cache[whole] = moduleSummary(module, doc.Instances(module)[module])
+		}
+		if target.cluster != "" && cache[target] == nil {
+			d := cache[whole]
+			if !structured {
+				d = moduleSummary(module, doc.ClusterInstances(module))
+			}
+			d.indexClusters(cache)
+		}
+		if cache[target] == nil {
+			return output.Fail(output.CodeInventorySummaryInvalidArgs,
+				fmt.Sprintf("pig inventory summary argument %d has no matching cluster", i+1))
+		}
+		data.Results = append(data.Results, cache[target])
+	}
+	if len(data.Results) == 1 {
+		d := data.Results[0]
+		d.Inventory = path
+		return output.OK(d.headline(), d)
+	}
+	return output.OK("Inventory · "+summaryCount(len(data.Results), "selection"), data)
+}
+
+func (d *moduleData) indexClusters(cache map[summaryTarget]*moduleData) {
+	for _, c := range d.Clusters {
+		c.selectedModule = d.Module
+		cache[summaryTarget{d.Module, c.name}] = &moduleData{
+			Kind: clusterKind, Module: d.Module, ClusterCount: 1,
+			InstanceCount: c.InstanceCount, Clusters: []moduleCluster{c},
+		}
+	}
+}
+
+func moduleSummary(module string, members []inventory.Instance) *moduleData {
+	d := &moduleData{Kind: "pig.inventory.module/v1", Module: module, Clusters: []moduleCluster{}}
 	index := make(map[string]int)
 	seen := make(map[[3]string]int)
 	for _, m := range members {
@@ -53,6 +189,9 @@ func moduleSummary(path, module string, members []inventory.Instance) *output.Re
 			cluster.Groups = append(cluster.Groups, m.Group)
 		}
 		if m.Name == "" || m.Host == "" {
+			if m.Host != "" {
+				cluster.incomplete = true
+			}
 			continue
 		}
 		key := [3]string{m.Cluster, m.Host, m.Name}
@@ -66,8 +205,11 @@ func moduleSummary(path, module string, members []inventory.Instance) *output.Re
 		d.InstanceCount++
 	}
 	d.ClusterCount = len(d.Clusters)
-	msg := strings.ToUpper(module) + " · " + summaryCount(d.ClusterCount, "cluster") + " · " + summaryCount(d.InstanceCount, "instance")
-	return output.OK(msg, d)
+	return d
+}
+
+func (d *moduleData) headline() string {
+	return strings.ToUpper(d.Module) + " · " + summaryCount(d.ClusterCount, "cluster") + " · " + summaryCount(d.InstanceCount, "instance")
 }
 
 func summaryCount(n int, what string) string {
@@ -75,6 +217,25 @@ func summaryCount(n int, what string) string {
 		what += "s"
 	}
 	return fmt.Sprintf("%d %s", n, what)
+}
+
+func (d *selectionData) Text() string {
+	color, width := output.IsColorEnabled(), cmp.Or(summaryWidth(), 80)
+	var out strings.Builder
+	out.WriteString(d.Inventory)
+	for _, result := range d.Results {
+		out.WriteString("\n\n")
+		if result.Kind == clusterKind {
+			result.Clusters[0].writeDetail(&out, color, width, strings.ToUpper(result.Module)+" · ")
+			continue
+		}
+		out.WriteString(summaryPaint(color, utils.ColorCyan, result.headline()))
+		for _, c := range result.Clusters {
+			out.WriteString("\n")
+			c.writeDetail(&out, color, width, "")
+		}
+	}
+	return out.String()
 }
 
 func (d *moduleData) Text() string {
@@ -85,41 +246,93 @@ func (d *moduleData) detail(color bool, width int) string {
 	var out strings.Builder
 	out.WriteString(d.Inventory)
 	for _, c := range d.Clusters {
-		title := summaryPaint(color, utils.ColorBold, c.name)
-		out.WriteString("\n\n" + title + " · " + summaryCount(c.InstanceCount, "instance"))
-		c.writeSettings(&out, color, width)
-		nameWidth, ipWidth := 0, 0
-		for _, m := range c.Instances {
-			if m.Name != m.Host {
-				nameWidth = max(nameWidth, len(m.Name))
-			}
-			ipWidth = max(ipWidth, len(m.Host))
+		out.WriteString("\n\n")
+		c.writeDetail(&out, color, width, "")
+	}
+	return out.String()
+}
+
+func (c moduleCluster) writeDetail(out *strings.Builder, color bool, width int, prefix string) {
+	title := summaryPaint(color, utils.ColorBold, c.name)
+	count := " · " + summaryCount(c.InstanceCount, "instance")
+	if prefix != "" {
+		out.WriteString(summaryPaint(color, utils.ColorCyan, prefix))
+	}
+	out.WriteString(title + count)
+	if detail := c.raftSummary(); detail != "" {
+		sep := " · "
+		if utf8.RuneCountInString(prefix+c.name+count+sep+detail) > width {
+			sep = "\n" + clusterIndent
 		}
-		indent := 3 + ipWidth + 2
+		out.WriteString(sep + detail)
+	}
+	nameWidth, ipWidth := 0, 0
+	for _, m := range c.Instances {
+		if m.Name != m.Host {
+			nameWidth = max(nameWidth, len(m.Name))
+		}
+		ipWidth = max(ipWidth, len(m.Host))
+	}
+	indent := 3 + ipWidth + 2
+	if nameWidth > 0 {
+		indent += nameWidth + 2
+	}
+	for i, m := range c.Instances {
+		branch := "├─ "
+		if i == c.InstanceCount-1 {
+			branch = "╰─ "
+		}
+		out.WriteString("\n" + summaryPaint(color, summaryDim, branch))
 		if nameWidth > 0 {
-			indent += nameWidth + 2
+			name := m.Name
+			if name == m.Host {
+				name = "-"
+			}
+			out.WriteString(summaryPaint(color, pgRoleColor(m.PGRole), name))
+			out.WriteString(strings.Repeat(" ", nameWidth-len(name)+2))
 		}
-		for i, m := range c.Instances {
-			branch := "├─ "
-			if i == c.InstanceCount-1 {
-				branch = "╰─ "
-			}
-			out.WriteString("\n" + summaryPaint(color, summaryDim, branch))
-			if nameWidth > 0 {
-				name := m.Name
-				if name == m.Host {
-					name = "-"
-				}
-				out.WriteString(summaryPaint(color, pgRoleColor(m.PGRole), name))
-				out.WriteString(strings.Repeat(" ", nameWidth-len(name)+2))
-			}
-			out.WriteString(m.Host)
-			if len(m.Settings) > 0 {
-				writeInstanceSettings(&out, m.Settings, indent, ipWidth-len(m.Host)+2, width, color)
+		out.WriteString(m.Host)
+		if len(m.Settings) > 0 {
+			writeInstanceSettings(out, m.Settings, indent, ipWidth-len(m.Host)+2, width, color)
+		}
+	}
+	c.writeSettings(out, color, width)
+}
+
+// This is the majority implied by the declared topology. It says nothing
+// about which members are online, or which one has been elected leader.
+func (c moduleCluster) raftSummary() string {
+	if c.InstanceCount == 0 || c.selectedModule != "etcd" && c.selectedModule != "vault" {
+		return ""
+	}
+	if c.incomplete {
+		return "quorum ?"
+	}
+	voters := c.InstanceCount
+	hosts, names := make(map[string]bool), make(map[string]bool)
+	for _, m := range c.Instances {
+		if hosts[m.Host] || names[m.Name] {
+			return "quorum ?"
+		}
+		hosts[m.Host], names[m.Name] = true, true
+		if c.selectedModule == "etcd" {
+			switch m.EtcdRole {
+			case "learner":
+				voters--
+			case "voter":
+			default:
+				return "quorum ?"
 			}
 		}
 	}
-	return out.String()
+	if voters == 0 {
+		return "quorum ?"
+	}
+	text := fmt.Sprintf("quorum %d/%d", voters/2+1, voters)
+	if voters < c.InstanceCount {
+		text += " · " + summaryCount(c.InstanceCount-voters, "learner")
+	}
+	return text
 }
 
 func writeInstanceSettings(out *strings.Builder, settings []string, indent, gap, width int, color bool) {
@@ -133,8 +346,9 @@ func writeInstanceSettings(out *strings.Builder, settings []string, indent, gap,
 			col, gap = 0, indent
 		}
 		out.WriteString(strings.Repeat(" ", gap))
-		out.WriteString(paintSetting(color, setting))
-		col, gap = col+gap+len(setting), 2
+		col += gap
+		col += writeSetting(out, setting, width-col, indent, color)
+		gap = 2
 	}
 }
 
@@ -149,66 +363,47 @@ func paintSetting(color bool, setting string) string {
 	return summaryPaint(color, summaryDim, key+"=") + value
 }
 
-// Use the same section order as pigsty.default_var. Drop a redundant prefix
-// in the module view, e.g. PG_BOOTSTRAP becomes BOOTSTRAP.
-func settingSection(key string) string {
-	p := pigstyparam.Lookup(key)
-	prefix := strings.ToUpper(p.Module)
-	if prefix == "PGSQL" {
-		prefix = "PG"
-	}
-	return strings.TrimPrefix(p.Section, prefix+"_")
-}
+const clusterIndent = "   "
 
+// Use CMDB sections as line breaks and align settings with instance names.
 func (c moduleCluster) writeSettings(out *strings.Builder, color bool, width int) {
-	if len(c.settings) == 0 {
-		return
-	}
 	keys := slices.SortedFunc(maps.Keys(c.settings), func(a, b string) int {
 		return cmp.Or(cmp.Compare(pigstyparam.Lookup(a).ID, pigstyparam.Lookup(b).ID), strings.Compare(a, b))
 	})
-	labelWidth := 0
-	if width >= 60 && settingSection(keys[0]) != settingSection(keys[len(keys)-1]) {
-		for _, key := range keys {
-			labelWidth = max(labelWidth, len(settingSection(key))+2)
-		}
-	}
-	indent := 3 + labelWidth
+	available := width - len(clusterIndent)
 	col, section := 0, ""
 	for _, key := range keys {
-		next := settingSection(key)
+		next := pigstyparam.Lookup(key).Section
+		// Keep expanded objects together, separate from credentials and tuning.
+		if c.settings[key].Expanded {
+			next = "objects"
+		}
 		field := key + "=" + c.settings[key].Text
-		if col == 0 || (labelWidth > 0 && next != section) || col+2+len(field) > width {
-			out.WriteString("\n" + summaryPaint(color, summaryDim, "│  "))
-			label := ""
-			if labelWidth > 0 && next != section {
-				label = next
-			}
-			if label != "" {
-				out.WriteString(summaryPaint(color, utils.ColorCyan, label))
-			}
-			out.WriteString(strings.Repeat(" ", labelWidth-len(label)))
-			col, section = indent, next
+		if col == 0 || next != section || col+2+len(field) > available {
+			out.WriteString("\n" + clusterIndent)
+			col, section = 0, next
 		} else {
 			out.WriteString("  ")
 			col += 2
 		}
-		col += writeClusterField(out, field, indent, width, color)
+		col += writeSetting(out, field, available, len(clusterIndent), color)
 	}
 }
 
-// Long lists such as pg_libs wrap after a comma when possible. Fields
-// longer than one line always start at the section indent.
-func writeClusterField(out *strings.Builder, field string, indent, width int, color bool) int {
-	available := width - indent
+// Both host and cluster fields start on a fresh line if they need wrapping.
+// Keep list entries intact when possible and return the final line's width.
+func writeSetting(out *strings.Builder, field string, available, indent int, color bool) int {
 	for available > 0 && len(field) > available {
 		n := strings.LastIndexByte(field[:available], ',') + 1
+		if n == 0 {
+			n = strings.IndexByte(field[:available], '[') + 1
+		}
 		if n == 0 {
 			n = available
 		}
 		out.WriteString(paintSetting(color, field[:n]))
-		out.WriteString("\n" + summaryPaint(color, summaryDim, "│") + strings.Repeat(" ", indent-1))
-		field = field[n:]
+		out.WriteString("\n" + strings.Repeat(" ", indent))
+		field = strings.TrimPrefix(field[n:], " ")
 	}
 	out.WriteString(paintSetting(color, field))
 	return len(field)

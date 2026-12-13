@@ -333,7 +333,7 @@ func TestProjectArgumentDiagnostics(t *testing.T) {
 		{"sty conf --skip --ip 192.0.2.10", "choose either --skip or --ip"},
 		{"sty boot -m -r china", "choose either --mirror or --region"},
 		{"sty deploy --home= --plan", "--home must not be empty"},
-		{"inv summary PRIVATE_SENTINEL", "pig inventory summary"},
+		{"inv summary PRIVATE_SENTINEL/", "pig inventory summary"},
 		{"do node-rm --plan", "pig do node-rm"},
 	} {
 		dir := t.TempDir()

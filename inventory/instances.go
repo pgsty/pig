@@ -46,8 +46,14 @@ type Instance struct {
 	Keys            []string        `json:"keys,omitempty" yaml:"keys,omitempty"`
 	Cluster         string          `json:"-" yaml:"-"`
 	Name            string          `json:"-" yaml:"-"`
+	EtcdRole        string          `json:"-" yaml:"-"`
 	Settings        []string        `json:"-" yaml:"-"`
 	ClusterSettings ClusterSettings `json:"-" yaml:"-"`
+}
+
+type instanceView struct {
+	module string // empty for the node table
+	byName bool   // expand only the selected module's known objects
 }
 
 type instanceSource struct {
@@ -84,7 +90,7 @@ func (s instanceSource) lookup(key string) (*Value, int) {
 
 // Keep the host declarations separate. A sequence in one group must not
 // complete an unrelated group's cluster declaration.
-func (d *Document) instanceSources(module string) (map[netip.Addr][]instanceSource, []instanceSource) {
+func (d *Document) instanceSources(view instanceView) (map[netip.Addr][]instanceSource, []instanceSource) {
 	sources := make(map[netip.Addr][]instanceSource)
 	var empty []instanceSource
 	var visit func(*Group, []map[string]*Value)
@@ -97,7 +103,7 @@ func (d *Document) instanceSources(module string) (map[netip.Addr][]instanceSour
 			name = "<group>"
 		}
 		scope := append(parents, instanceFields(group.Vars))
-		settings := groupSettings(module, scope)
+		settings := groupSettings(view, scope)
 		if len(group.Hosts) == 0 && len(group.Children) == 0 {
 			empty = append(empty, instanceSource{group: name, scopes: slices.Clone(scope), settings: settings})
 		}
@@ -122,8 +128,19 @@ func (d *Document) instanceSources(module string) (map[netip.Addr][]instanceSour
 // Instances returns display labels for the node table, or the detailed
 // declarations of a single module. Never expand templates or read live state.
 func (d *Document) Instances(module string) map[string][]Instance {
+	return d.instances(instanceView{module: module})
+}
+
+// ClusterInstances expands safe object names before merging declarations so
+// that two different lists of the same length still produce a conflict.
+func (d *Document) ClusterInstances(module string) []Instance {
+	return d.instances(instanceView{module: module, byName: true})[module]
+}
+
+func (d *Document) instances(view instanceView) map[string][]Instance {
+	module := view.module
 	result := make(map[string][]Instance)
-	sources, empty := d.instanceSources(module)
+	sources, empty := d.instanceSources(view)
 	ips := slices.SortedFunc(maps.Keys(sources), netip.Addr.Compare)
 	for _, ip := range ips {
 		host, declarations := ip.String(), sources[ip]
@@ -134,11 +151,11 @@ func (d *Document) Instances(module string) map[string][]Instance {
 			var members []Instance
 			switch spec.module {
 			case "node":
-				members = []Instance{nodeInstance(host, declarations, module != "")}
+				members = []Instance{nodeInstance(host, declarations, view)}
 			case "juice", "app":
-				members = namedInstances(host, declarations, spec.module, module != "")
+				members = namedInstances(host, declarations, spec.module, view)
 			default:
-				members = numberedInstances(host, declarations, spec, module != "")
+				members = numberedInstances(host, declarations, spec, view)
 			}
 			if len(members) > 0 {
 				result[spec.module] = append(result[spec.module], members...)
@@ -151,20 +168,20 @@ func (d *Document) Instances(module string) map[string][]Instance {
 			continue
 		}
 		for _, s := range empty {
-			result[spec.module] = append(result[spec.module], s.emptyClusters(spec)...)
+			result[spec.module] = append(result[spec.module], s.emptyClusters(spec, view)...)
 		}
 	}
 	return result
 }
 
-func (s instanceSource) emptyClusters(spec moduleSpec) []Instance {
+func (s instanceSource) emptyClusters(spec moduleSpec, view instanceView) []Instance {
 	switch spec.module {
 	case "node":
 		if name := identifier(s.field(spec.cluster)); name != "" {
 			return []Instance{{Group: s.group, Cluster: name, ClusterSettings: s.settings}}
 		}
 	case "juice", "app":
-		return namedInstances("", []instanceSource{s}, spec.module, s.settings != nil)
+		return namedInstances("", []instanceSource{s}, spec.module, view)
 	default:
 		if m, ok := s.numbered("", spec); ok && m.Cluster != "" {
 			return []Instance{m}
@@ -179,6 +196,12 @@ func identifier(v *Value) string {
 		return ""
 	}
 	return name
+}
+
+// ValidSummarySelector accepts the same literal labels that the summary can
+// display. Module-specific restrictions apply when reading the declarations.
+func ValidSummarySelector(name string) bool {
+	return groupLabel.MatchString(name)
 }
 
 func clusterLabel(key string, v *Value) string {
@@ -222,27 +245,46 @@ func (s instanceSource) numbered(host string, spec moduleSpec) (Instance, bool) 
 	return m, true
 }
 
-func numberedInstances(host string, declarations []instanceSource, spec moduleSpec, detail bool) []Instance {
+func numberedInstances(host string, declarations []instanceSource, spec moduleSpec, view instanceView) []Instance {
 	var members []Instance
 	for _, s := range declarations {
 		m, ok := s.numbered(host, spec)
 		if !ok {
 			continue
 		}
-		if detail {
+		if view.module != "" {
 			m.addField(spec.seq, s.field(spec.seq))
 			if spec.module == "pgsql" {
 				m.addField("pg_role", s.field("pg_role"))
 			}
+			if spec.module == "etcd" && view.byName {
+				m.EtcdRole = s.etcdRole()
+			}
 			if spec.module == "redis" {
-				members = append(members, s.redisInstances(m)...)
+				members = append(members, s.redisInstances(m, view)...)
 				continue
 			}
-			m.addSettings(s.host, spec.module)
+			m.addSettings(s.host, view)
 		}
 		members = append(members, m)
 	}
 	return members
+}
+
+// Pigsty adds a voting member unless etcd_learner is true. An unresolved
+// declaration must not silently count towards a projected majority.
+func (s instanceSource) etcdRole() string {
+	v := s.field("etcd_learner")
+	if v == nil {
+		return "voter"
+	}
+	if !isOpaqueValue(v) && isScalarKind(v, BoolScalar) {
+		if v.Scalar.Value == true {
+			return "learner"
+		}
+		return "voter"
+	}
+	return "?"
 }
 
 // Named maps and node identity apply to the host as a whole. Prefer an
@@ -266,27 +308,26 @@ func hostField(sources []instanceSource, key string) (*Value, string) {
 	return chosen, group
 }
 
-func nodeInstance(host string, sources []instanceSource, detail bool) Instance {
-	m := Instance{Host: host}
-	if !detail {
+func nodeInstance(host string, sources []instanceSource, view instanceView) Instance {
+	cluster, group := hostField(sources, "node_cluster")
+	m := Instance{Host: host, Cluster: cmp.Or(identifier(cluster), "nodes")}
+	if view.module == "" {
 		return m
 	}
-	cluster, group := hostField(sources, "node_cluster")
 	name, _ := hostField(sources, "nodename")
 	m.Group = group
-	m.Cluster = cmp.Or(identifier(cluster), "nodes")
 	m.Name = cmp.Or(identifier(name), host)
 	m.ClusterSettings = make(ClusterSettings)
 	for _, s := range sources {
 		m.ClusterSettings.Merge(s.settings)
 		var declaration Instance
-		declaration.addSettings(s.host, "node")
+		declaration.addSettings(s.host, view)
 		m.MergeSettings(declaration)
 	}
 	return m
 }
 
-func namedInstances(host string, sources []instanceSource, module string, detail bool) []Instance {
+func namedInstances(host string, sources []instanceSource, module string, view instanceView) []Instance {
 	key := "juice_instances"
 	if module == "app" {
 		key = "apps"
@@ -301,8 +342,11 @@ func namedInstances(host string, sources []instanceSource, module string, detail
 				continue
 			}
 			m := Instance{Host: host, Group: group, Name: name, Cluster: name}
-			if detail {
-				m.addSettings(&entry.Value, module)
+			if view.module != "" {
+				m.addSettings(&entry.Value, view)
+				if view.byName && module == "juice" {
+					m.Name = mountName(name, &entry.Value)
+				}
 			}
 			members = append(members, m)
 		}
@@ -313,7 +357,7 @@ func namedInstances(host string, sources []instanceSource, module string, detail
 			members = append(members, Instance{Host: host, Group: source, Name: name, Cluster: name})
 		}
 	}
-	if detail && len(members) > 0 {
+	if view.module != "" && len(members) > 0 {
 		settings := make(ClusterSettings)
 		for _, s := range sources {
 			settings.Merge(s.settings)
@@ -325,10 +369,21 @@ func namedInstances(host string, sources []instanceSource, module string, detail
 	return members
 }
 
-func (s instanceSource) redisInstances(node Instance) []Instance {
+// The heading already identifies the filesystem. Show Pigsty's unit name
+// unless an explicit unit override appears on the instance row.
+func mountName(name string, value *Value) string {
+	if value.Kind == MappingValue && !isOpaqueValue(value) {
+		if _, declared := value.LookupKey("unit"); !declared {
+			return "juicefs-" + name
+		}
+	}
+	return name
+}
+
+func (s instanceSource) redisInstances(node Instance, view instanceView) []Instance {
 	ports := s.field("redis_instances")
 	if ports == nil {
-		node.addSettings(s.host, "redis")
+		node.addSettings(s.host, view)
 		return []Instance{node}
 	}
 	// Preserve the cluster without inventing a process for an empty or
@@ -351,8 +406,8 @@ func (s instanceSource) redisInstances(node Instance) []Instance {
 			m.Name += "-" + strconv.FormatUint(port, 10)
 		}
 		m.addSetting("port", strconv.FormatUint(port, 10))
-		m.addSettings(&entry.Value, "")
-		m.addSettings(s.host, "redis")
+		m.addSettings(&entry.Value, instanceView{})
+		m.addSettings(s.host, view)
 		members = append(members, m)
 	}
 	if len(members) == 0 {

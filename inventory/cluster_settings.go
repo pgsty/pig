@@ -7,8 +7,9 @@ import "pig/internal/pigstyparam"
 type ClusterSettings map[string]clusterSetting
 
 type clusterSetting struct {
-	depth int
-	Text  string
+	depth    int
+	Text     string
+	Expanded bool
 }
 
 // The CMDB does not enumerate the APP and MONGO declarations supported by
@@ -25,8 +26,8 @@ func parameterModule(key string) string {
 
 // Each key replaces the complete earlier value, including lists, mappings
 // and explicit nulls. Never expand defaults or cross an opaque vars block.
-func groupSettings(module string, scopes []map[string]*Value) ClusterSettings {
-	if module == "" {
+func groupSettings(view instanceView, scopes []map[string]*Value) ClusterSettings {
+	if view.module == "" {
 		return nil
 	}
 	settings := make(ClusterSettings)
@@ -36,8 +37,18 @@ func groupSettings(module string, scopes []map[string]*Value) ClusterSettings {
 			continue
 		}
 		for key, value := range scope {
-			if parameterModule(key) == module {
-				settings[key] = clusterSetting{depth, settingText(key, value)}
+			if parameterModule(key) != view.module {
+				continue
+			}
+			// A single app or mount has already been selected from this map.
+			// Its sibling count describes the whole module.
+			if view.byName && (key == "juice_instances" || key == "apps") {
+				continue
+			}
+			settings[key] = clusterSetting{
+				depth:    depth,
+				Text:     settingText(key, value, view.byName),
+				Expanded: view.byName && (namedObjects(key) || key == "infra_portal"),
 			}
 		}
 	}
@@ -53,7 +64,8 @@ func (s ClusterSettings) Merge(other ClusterSettings) {
 		case !ok || next.depth > current.depth:
 			s[key] = next
 		case next.depth == current.depth && next.Text != current.Text:
-			s[key] = clusterSetting{current.depth, "?"}
+			current.Text = "?"
+			s[key] = current
 		}
 	}
 }

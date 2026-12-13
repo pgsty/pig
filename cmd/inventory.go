@@ -2,12 +2,12 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	inventorycli "pig/cli/inventory"
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
 	inv "pig/inventory"
-	"slices"
 	"strings"
 	"time"
 
@@ -57,36 +57,49 @@ var inventoryStatusCmd = &cobra.Command{
 }
 
 var inventorySummaryCmd = &cobra.Command{
-	Use:       "summary [MODULE]",
+	Use:       "summary [MODULE|CLUSTER]...",
 	Aliases:   []string{"su"},
-	ValidArgs: inv.SummaryModules(),
-	Short:     "Show instances by node or inspect one module by cluster",
+	ValidArgs: inventorycli.SummaryModuleNames(),
+	Short:     "Show instances by node or inspect modules and named clusters",
 	Long: `Read a static Inventory without running Ansible or contacting hosts.
 The node table always shows PGSQL, INFRA, ETCD and MINIO. Other modules
 appear when declared. PostgreSQL primaries are orange and replicas green.
 
-Select a module to see each cluster's explicit settings and instances.
+Pass modules and cluster names in any order. Uppercase module names
+always select the module. Otherwise PIG looks for an exact cluster
+name first, then tries the uppercase module name. For example, etcd
+selects the cluster named etcd if present. ETCD lists all etcd clusters.
+
+Named clusters show details such as databases, service names, buckets,
+topics and mount settings. JUICEFS is an alias for JUICE.
+
+Each cluster lists its instances first, then its settings.
 Group settings override all.vars by key. Host overrides stay on each
 instance. PIG omits undeclared defaults and hides sensitive values.
 
-Module names are case-insensitive. Choose from
-  ` + strings.Join(inv.SummaryModules(), ", ") + `
+Supported modules
+  ` + strings.Join(inventorycli.SummaryModuleNames(), ", ") + `
 
 Redis uses node names in the table and expands declared ports in detail.
 JSON and YAML omit variable values. Use pig inv check for readiness.`,
 	Example: `  pig inv su
   pig inv su PGSQL
-  pig inventory summary redis -i candidate.yml`,
+  pig inv su pg-meta pg-test ETCD
+  pig inv su INFRA MINIO
+  pig inv su infra etcd minio
+  pig inventory summary kf-main redis-ms jfs -i candidate.yml`,
 	Annotations: ancsAnn("pig inventory summary", "query", "stable", "safe", true, "safe", "none", "current", 500),
-	Args: cobra.MatchAll(projectArgs(output.MODULE_INVENTORY, cobra.MaximumNArgs(1), "home", "inventory"),
+	Args: cobra.MatchAll(projectArgs(output.MODULE_INVENTORY, nil, "home", "inventory"),
 		func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 && !slices.Contains(cmd.ValidArgs, strings.ToLower(args[0])) {
-				return projectInputError(cmd, output.MODULE_INVENTORY, "expected "+cmd.UseLine()+" with MODULE in "+strings.Join(cmd.ValidArgs, ", "))
+			for i, arg := range args {
+				if !inv.ValidSummarySelector(arg) {
+					return projectInputError(cmd, output.MODULE_INVENTORY, fmt.Sprintf("invalid argument %d, expected %s", i+1, cmd.UseLine()))
+				}
 			}
 			return nil
 		}),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return silentRuntimeError(cmd, handleAuxResult(inventorycli.Summary(config.PigstyConfig, strings.ToLower(firstArg(args)))))
+		return silentRuntimeError(cmd, handleAuxResult(inventorycli.Summary(config.PigstyConfig, args...)))
 	},
 }
 

@@ -25,7 +25,7 @@ type SummaryData struct {
 	instances          map[string][]inventory.Instance
 }
 
-func Summary(path, module string) *output.Result {
+func Summary(path string, selectors ...string) *output.Result {
 	if err := config.CheckProjectPaths(path); err != nil {
 		return output.Fail(output.CodeInventorySummaryInvalidArgs, err.Error())
 	}
@@ -33,8 +33,8 @@ func Summary(path, module string) *output.Result {
 	if failure != nil {
 		return failure
 	}
-	if module != "" {
-		return moduleSummary(path, module, doc.Instances(module)[module])
+	if len(selectors) > 0 {
+		return selectedSummary(path, doc, selectors)
 	}
 	t := doc.Topology()
 	d := &SummaryData{

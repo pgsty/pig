@@ -78,10 +78,247 @@ func TestInventorySummaryModulesCLI(t *testing.T) {
 			t.Errorf("module %s: %s", tc.module, s)
 		}
 	}
-	for _, args := range [][]string{{""}, {"PRIVATE_SENTINEL"}, {"node", "pgsql"}} {
+	for _, args := range [][]string{{""}, {"PRIVATE_SENTINEL/"}, {"node", "invalid/name"}} {
 		out := projectCLI(t, dir, 2, append([]string{"-o", "json", "inv", "su", "-i", "missing.yml"}, args...)...)
-		if !strings.Contains(out, "summary [MODULE]") {
+		if !strings.Contains(out, "summary [MODULE|CLUSTER]...") || len(args) > 1 && !strings.Contains(out, "argument 2") {
 			t.Fatal(out)
+		}
+	}
+}
+
+func TestInventorySummarySelectorsCLI(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "db.yml", `all:
+  vars:
+    pg_users: [{name: global_reader, password: PRIVATE_SENTINEL}]
+    pg_databases: [{name: inherited}]
+    pg_hba_rules: []
+  children:
+    main:
+      vars:
+        pg_cluster: pgsql
+        pg_users: [{name: writer, password: PRIVATE_SENTINEL}, {name: report@example.org}]
+      hosts:
+        192.0.2.1: {pg_seq: 1, pg_role: primary, etcd_seq: 1}
+        192.0.2.2: {pg_seq: 2, pg_role: replica, pg_users: [{name: local_reader}]}
+    second:
+      vars: {pg_cluster: etcd, pg_databases: [{name: orders}, {name: history}]}
+      hosts: {192.0.2.3: {pg_seq: 1}}
+    empty: {vars: {pg_cluster: pg-spare, pg_users: []}}
+    upper: {hosts: {192.0.2.4: {pg_seq: 1, pg_cluster: ETCD}}}
+    cache: {vars: {redis_cluster: cache-db}, hosts: {192.0.2.5: {redis_node: 1}}}
+`, 0600)
+	run := func(selectors ...string) string {
+		return projectCLI(t, dir, 0, append([]string{"inv", "su", "-i", "db.yml"}, selectors...)...)
+	}
+	one := run("pgsql")
+	for _, want := range []string{"pgsql · 2 instances", "pg_users=[writer, report@example.org]  pg_databases=[inherited]\n   pg_hba_rules=", "pg_users=[local_reader]"} {
+		if !strings.Contains(one, want) {
+			t.Fatalf("missing %q in %s", want, one)
+		}
+	}
+	if strings.Contains(one, "global_reader") || strings.Contains(one, "192.0.2.3") ||
+		strings.Index(one, "pg_users=[local_reader]") > strings.Index(one, "pg_cluster=pgsql") {
+		t.Fatal(one)
+	}
+	module := run("PGSQL")
+	if module != run("PgSQL") || !strings.Contains(module, "4 clusters · 4 instances") ||
+		!strings.Contains(module, "pg_users=[2 items]") || strings.Contains(module, "writer") || strings.Contains(module, "local_reader") {
+		t.Fatal(module)
+	}
+	mixed := run("etcd", "ETCD", "pg-spare", "MinIO", "pgsql", "PGSQL", "etcd")
+	if strings.Count(mixed, "db.yml") != 1 || strings.Count(mixed, "pg_databases=[orders, history]") != 2 {
+		t.Fatal(mixed)
+	}
+	rest := mixed
+	for _, part := range []string{
+		"PGSQL · etcd · 1 instance", "pg_users=[global_reader]", "pg_databases=[orders, history]",
+		"ETCD · 1 cluster · 1 instance", "etcd-1  192.0.2.1", "pg-spare · 0 instances", "pg_users=[]",
+		"MINIO · 0 clusters · 0 instances", "pgsql · 2 instances", "pg_users=[writer, report@example.org]",
+		"PGSQL · 4 clusters · 4 instances", "pg_users=[2 items]", "PGSQL · etcd · 1 instance",
+	} {
+		var ok bool
+		if _, rest, ok = strings.Cut(rest, part); !ok {
+			t.Fatalf("expected %q in order:\n%s", part, mixed)
+		}
+	}
+	if cache := run("cache-db"); !strings.Contains(cache, "cache-db-1") {
+		t.Fatal(cache)
+	}
+	for _, bad := range []string{"main", "PRIVATE_SENTINEL", "PG-SPARE", "no-such-cluster"} {
+		got := projectCLI(t, dir, 2, "-o", "json", "inv", "su", "pgsql", bad, "-i", "db.yml")
+		if !strings.Contains(got, "argument 2") || strings.Contains(got, bad) || strings.Contains(got, `"data"`) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestInventorySummaryNamedModulesCLI(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "db.yml", `all:
+  vars:
+    infra_portal:
+      home: {domain: home.example.org, endpoint: 'https://PRIVATE_SENTINEL'}
+      metrics: {domain: !vault PRIVATE_SENTINEL}
+    infra_services: [{name: Monitor Targets, url: PRIVATE_SENTINEL}]
+    minio_buckets: [{name: inherited}]
+    minio_users: [{access_key: PRIVATE_SENTINEL, secret_key: PRIVATE_SENTINEL, policy: readonly}]
+  children:
+    core:
+      hosts:
+        192.0.2.1: {infra_seq: 1, etcd_seq: 1, vault_seq: 1}
+        192.0.2.2: {etcd_seq: 2, vault_seq: 2}
+        192.0.2.3: {etcd_seq: 3, etcd_learner: true, vault_seq: 3}
+      vars: {node_cluster: vault, vault_cluster: vault, etcd_root_password: PRIVATE_SENTINEL}
+    storage:
+      vars:
+        node_cluster: minio
+        minio_cluster: minio
+        minio_buckets: [{name: photos}, {name: logs, versioning: true}]
+        minio_data: '/data{1...4}'
+      hosts: {192.0.2.4: {minio_seq: 1}}
+    events:
+      vars:
+        kafka_cluster: kf_main
+        kafka_topics: [{name: orders.v1, partitions: 6, replication_factor: 3, config: {token: PRIVATE_SENTINEL}}]
+        kafka_users: [{name: publisher, password: PRIVATE_SENTINEL}]
+      hosts: {192.0.2.5: {kafka_seq: 1, kafka_role: broker}}
+    other:
+      vars: {kafka_cluster: kf-empty}
+      hosts: {}
+    db:
+      vars:
+        mysql_cluster: my-db
+        node_cluster: my-db
+        mysql_users: [{name: mysql_reader, password: PRIVATE_SENTINEL}]
+        mysql_databases: [{name: orders}]
+      hosts: {192.0.2.6: {mysql_seq: 1}}
+    fs:
+      vars:
+        node_cluster: mounts
+        haproxy_services: [{name: backend, servers: [PRIVATE_SENTINEL]}]
+        juice_instances:
+          jfs: {path: /fs, owner: bob, group: staff, mode: '0750', port: 9567, meta: 'redis://PRIVATE_SENTINEL', data: PRIVATE_SENTINEL}
+          logs: {path: /logs, unit: logfs}
+        apps: {dashboard: {conf: {password: PRIVATE_SENTINEL}}}
+      hosts: {192.0.2.7: {}}
+    sentinel:
+      vars:
+        redis_cluster: redis-ha
+        redis_sentinel_monitor: [{name: redis-ms, password: PRIVATE_SENTINEL}]
+      hosts: {192.0.2.8: {redis_node: 1, redis_instances: {26379: {}, 26380: {}}}}
+    documents:
+      hosts: {192.0.2.9: {mongo_seq: 1, mongo_cluster: docs, mongo_pgurl: PRIVATE_SENTINEL}}
+`, 0600)
+	run := func(args ...string) string {
+		return projectCLI(t, dir, 0, append([]string{"inv", "su", "-i", "db.yml"}, args...)...)
+	}
+	for _, tc := range []struct{ module, fallback string }{
+		{"KAFKA", "kafka"}, {"JUICE", "juicefs"}, {"JUICE", "JUICEFS"}, {"MINIO", "MinIO"}, {"REDIS", "redis"},
+	} {
+		if run(tc.module) != run(tc.fallback) {
+			t.Errorf("%s did not fall back to %s", tc.fallback, tc.module)
+		}
+	}
+	compact := run("INFRA", "ETCD", "MINIO", "KAFKA", "VAULT", "JUICE")
+	for _, want := range []string{"infra_portal={2 keys}", "minio_buckets=[2 items]", "KAFKA · 2 clusters", "kafka_users=[1 item]"} {
+		if !strings.Contains(compact, want) {
+			t.Fatalf("missing %q in %s", want, compact)
+		}
+	}
+	if strings.Contains(compact, "quorum") || strings.Contains(compact, "photos") || strings.Contains(compact, "orders.v1") {
+		t.Fatal(compact)
+	}
+	args := []string{"infra", "etcd", "minio", "vault", "kf_main", "kf-empty", "my-db", "jfs", "logs", "redis-ha", "mounts", "dashboard", "docs"}
+	text := strings.Join(strings.Fields(run(args...)), " ")
+	for _, want := range []string{
+		"INFRA · infra · 1 instance", "infra_portal=[home (home.example.org), metrics]", "infra_services=[Monitor Targets]",
+		"ETCD · etcd · 3 instances · quorum 2/2 · 1 learner", "etcd_learner=true",
+		"MINIO · minio · 1 instance", "minio_buckets=[photos, logs]", "minio_users=[policy=readonly]", "minio_data=/data{1...4}",
+		"VAULT · vault · 3 instances · quorum 2/3", "KAFKA · kf_main · 1 instance", "kafka_users=[publisher]",
+		"kafka_topics=[orders.v1 (partitions=6 replication_factor=3)]", "KAFKA · kf-empty · 0 instances",
+		"MYSQL · my-db · 1 instance", "mysql_databases=[orders]", "mysql_users=[mysql_reader]",
+		"JUICE · jfs · 1 instance", "juicefs-jfs 192.0.2.7 path=/fs owner=bob group=staff mode=0750 port=9567", "unit=logfs",
+		"REDIS · redis-ha · 2 instances", "redis_sentinel_monitor=[redis-ms]", "NODE · mounts · 1 instance",
+		"haproxy_services=[backend]", "APP · dashboard · 1 instance", "MONGO · docs · 1 instance",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %s", want, text)
+		}
+	}
+	if strings.Contains(text, "inherited") || strings.Contains(run("jfs"), "/logs") ||
+		strings.Contains(text, "juice_instances=") || strings.Contains(text, "apps=") {
+		t.Fatal(text)
+	}
+	for _, format := range []string{"json", "yaml"} {
+		result := run(append([]string{"-o", format}, args...)...)
+		if strings.Count(result, "pig.inventory.cluster/v1") != len(args) {
+			t.Fatal(result)
+		}
+		for _, hidden := range []string{"photos", "readonly", "orders.v1", "publisher", "mysql_reader", "/fs", "home.example.org", "quorum", "redis-ms"} {
+			if strings.Contains(result, hidden) {
+				t.Fatalf("%s exposed %q", format, hidden)
+			}
+		}
+	}
+}
+
+func TestInventorySummaryAmbiguousCluster(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "db.yml", `all:
+  hosts:
+    192.0.2.1: {mysql_cluster: same-name, mysql_seq: 1, kafka_cluster: same-name, kafka_seq: 1}
+`, 0600)
+	out := projectCLI(t, dir, 2, "-o", "json", "inv", "su", "-i", "db.yml", "MYSQL", "same-name")
+	if !strings.Contains(out, "argument 2 matches multiple clusters") || !strings.Contains(out, "KAFKA, MYSQL") ||
+		strings.Contains(out, "same-name") || strings.Contains(out, "192.0.2.1") {
+		t.Fatal(out)
+	}
+}
+
+func TestInventorySummarySelectionOutput(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "db.yml", `all:
+  children:
+    first:
+      vars:
+        pg_cluster: pg-example
+        pg_databases: [{name: sales_db, comment: PRIVATE_SENTINEL}]
+      hosts: {192.0.2.1: {pg_seq: 1, pg_users: [{name: db_reader, password: PRIVATE_SENTINEL}]}}
+    other: {vars: {pg_cluster: pg-other}, hosts: {}}
+`, 0600)
+	for _, format := range []string{"json", "json-pretty", "yaml"} {
+		args := []string{"-o", format, "inventory", "summary", "-i", "db.yml", "pg-example"}
+		one := projectCLI(t, dir, 0, args...)
+		many := projectCLI(t, dir, 0, append(args, "PGSQL", "ETCD", "pg-example")...)
+		if !strings.Contains(one, "pig.inventory.cluster/v1") || strings.Contains(one, "other") ||
+			!strings.Contains(many, "pig.inventory.selection/v1") || strings.Count(many, "pig.inventory.cluster/v1") != 2 ||
+			strings.Count(many, "pig.inventory.module/v1") != 2 || strings.Count(many, "db.yml") != 1 {
+			t.Fatal(one, many)
+		}
+		for _, hidden := range []string{"pg-example", "pg-other", "sales_db", "db_reader", "password", "\x1b"} {
+			if strings.Contains(one+many, hidden) {
+				t.Fatalf("exposed %q in %s output", hidden, format)
+			}
+		}
+		if format == "yaml" {
+			continue
+		}
+		var result struct {
+			Data struct {
+				Results []struct {
+					Module       string
+					ClusterCount int `json:"cluster_count"`
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(many), &result); err != nil {
+			t.Fatal(err)
+		}
+		views := result.Data.Results
+		if len(views) != 4 || views[0].ClusterCount != 1 || views[1].ClusterCount != 2 ||
+			views[2].Module != "etcd" || views[2].ClusterCount != 0 || views[3] != views[0] {
+			t.Fatal(many)
 		}
 	}
 }
@@ -643,14 +880,18 @@ func TestInventorySummaryClusterSettingsCLI(t *testing.T) {
 	if !ok || !strings.Contains(sales, "pg-sales · 2 instances") || !strings.Contains(test, "1 instance") {
 		t.Fatal(out)
 	}
+	lastMember := strings.Index(sales, "pg-sales-2")
+	if lastMember < 0 || !strings.Contains(test, "pg-test-1") || strings.Index(test, "pg-test-1") > strings.Index(test, "pg_cluster=pg-test") {
+		t.Fatal(out)
+	}
 	for _, key := range []string{"pg_version=18", "pg_conf=tiny.yml", "pgbackrest_method=minio", "pg_port=5432", "pgbouncer_port=6433", "patroni_enabled=false", "pg_admin_password=<hidden>", "pg_secret_key=<hidden>", "pg_exporter_url=<hidden>", "pg_users=[1 item]", "pg_parameters={1 key}"} {
-		if strings.Count(sales, key) != 1 || strings.Index(sales, key) > strings.Index(sales, "pg-sales-1") {
-			t.Errorf("expected %s once before members:\n%s", key, sales)
+		if strings.Count(sales, key) != 1 || strings.Index(sales, key) < lastMember {
+			t.Errorf("expected %s once after members:\n%s", key, sales)
 		}
 	}
 	if strings.Contains(sales, "pg_version=17") || !strings.Contains(test, "pg_version=17") ||
 		!strings.Contains(test, "pgbackrest_method=local") || strings.Contains(test, "pg_conf=tiny.yml") ||
-		!strings.Contains(test, "pg_conf=oltp.yml") || strings.Index(sales, "pg_port=5500") < strings.Index(sales, "pg-sales-2") {
+		!strings.Contains(test, "pg_conf=oltp.yml") || strings.Index(sales, "pg_port=5500") < lastMember {
 		t.Fatal(out)
 	}
 	for _, key := range []string{"redis_password", "node_tune", "pg_unknown", "random_key", "pg_rm_data", "pg_default_roles"} {
