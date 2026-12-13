@@ -71,7 +71,11 @@ func initAllForCommand(cmd *cobra.Command) error {
 	if commandSkipsConfig(cmd) {
 		return nil
 	}
-	if err := config.InitConfigWithOptions(inventory, pigstyHome, commandInitOptions(cmd)); err != nil {
+	selectedHome := pigstyHome
+	if cmd == pigstySetupCmd && !cmd.Flags().Changed("home") && cmd.Flags().Changed("path") {
+		selectedHome = cmd.Flag("path").Value.String()
+	}
+	if err := config.InitConfigWithOptions(inventory, selectedHome, commandInitOptions(cmd)); err != nil {
 		return fmt.Errorf("%w: %w", errConfigInit, err)
 	}
 	if configuredLicense := config.GetLicense(); configuredLicense != "" {
@@ -111,7 +115,8 @@ func commandAvoidsPersistentConfig(cmd *cobra.Command) bool {
 		return true
 	}
 	path := cmd.CommandPath()
-	return path == "pig repo rm" || path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") ||
+	return path == "pig repo rm" || isDoRemoval(cmd) ||
+		path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") ||
 		path == "pig sty" || strings.HasPrefix(path, "pig sty ")
 }
 
@@ -120,6 +125,9 @@ func commandSkipsEnvironment(cmd *cobra.Command) bool {
 		return false
 	}
 	path := cmd.CommandPath()
+	if isDoRemoval(cmd) {
+		return true
+	}
 	if path == "pig inventory" || strings.HasPrefix(path, "pig inventory ") {
 		// CMDB load alone needs the controller OS defaults/package map in order
 		// to preserve inventory_load parity.
@@ -131,7 +139,7 @@ func commandSkipsEnvironment(cmd *cobra.Command) bool {
 		if path == "pig sty conf" {
 			return false
 		}
-		return path != "pig sty boot"
+		return path != "pig sty boot" && path != "pig sty __setup-boot"
 	}
 	return false
 }
@@ -206,6 +214,7 @@ func initLogger(level string, path string) error {
 		logrus.SetFormatter(&logrus.TextFormatter{
 			TimestampFormat: "15:04:05",
 			FullTimestamp:   true,
+			DisableColors:   os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb",
 		})
 
 		logrus.Debugf("stderr logger initialized at level %s", lvl.String())

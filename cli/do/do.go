@@ -67,12 +67,16 @@ func runAnsibleTool(binary, inventory string, args []string) error {
 		inventory = config.PigstyConfig
 	}
 
+	command := ansibleCommand(binary, inventory, args)
+	// Native arguments may include extra variables supplied after "--".
+	logrus.Infof("run: %s (%d arguments)", binary, len(command)-1)
+	return utils.CommandInDir(command, config.PigstyHome)
+}
+
+func ansibleCommand(binary, inventory string, args []string) []string {
 	command := []string{binary}
 	if inventory != "" {
 		command = append(command, "-i", inventory)
 	}
-	command = append(command, args...)
-	// Native arguments may include extra variables supplied after "--".
-	logrus.Infof("run: %s (%d arguments)", binary, len(command)-1)
-	return utils.CommandInDir(command, config.PigstyHome)
+	return append(command, args...)
 }

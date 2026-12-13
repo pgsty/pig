@@ -9,7 +9,6 @@ import (
 	"pig/cli/license"
 	"pig/internal/config"
 	"pig/internal/output"
-	"pig/internal/utils"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -42,9 +41,25 @@ func Init(opts InitOptions) error {
 	}
 
 	network := get.ProbeNetwork(get.ProbeOptions{ChinaMirror: opts.Mirror})
+	srcTarball, version, err := downloadPigstySource(network, version, opts.DownloadDir, nil)
+	if err != nil {
+		return err
+	}
+	if err := installPigsty(srcTarball, opts.TargetPath, installOptions{
+		Overwrite: opts.Force, AcceptEULA: eulaAccepted,
+	}); err != nil {
+		logrus.Errorf("failed to install pigsty src %s: %v", version, err)
+		return commandFailed(output.CodeStyInitFailed, err)
+	}
+	return nil
+}
+
+func downloadPigstySource(network get.Network, version, dir string, report func(int64, int64)) ([]byte, string, error) {
 	var ver *get.VersionInfo
 	if network.Versions == nil {
-		logrus.Warnf("Fail to get pigsty version list, use the built-in version %s", config.PigstyVersion)
+		if report == nil {
+			logrus.Warnf("Fail to get pigsty version list, use the built-in version %s", config.PigstyVersion)
+		}
 		if version == "latest" {
 			version = config.PigstyVersion
 		}
@@ -54,30 +69,32 @@ func Init(opts InitOptions) error {
 		ver = network.LookupVersion(version)
 	}
 	if ver == nil {
-		logrus.Errorf("invalid pigsty version: %v", version)
-		return commandFailedf(output.CodeStyInitInvalidArgs, "invalid pigsty version: %s", version)
+		if report == nil {
+			logrus.Errorf("invalid pigsty version: %v", version)
+		}
+		return nil, version, commandFailedf(output.CodeStyInitInvalidArgs, "invalid pigsty version: %s", version)
 	}
 	version = ver.Version
 
-	logrus.Infof("Get pigsty src %s from %s to %s", ver.Version, ver.DownloadURL, opts.DownloadDir)
-	if err := ver.DownloadTo(opts.DownloadDir); err != nil {
-		logrus.Errorf("failed to download pigsty src %s: %v", version, err)
-		return commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to download pigsty src %s: %w", version, err))
+	if report == nil {
+		logrus.Infof("Get pigsty src %s from %s to %s", ver.Version, ver.DownloadURL, dir)
+	}
+	if err := ver.DownloadToWithProgress(dir, report); err != nil {
+		if report == nil {
+			logrus.Errorf("failed to download pigsty src %s: %v", version, err)
+		}
+		return nil, version, commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to download pigsty src %s: %w", version, err))
 	}
 
-	srcPath := filepath.Join(opts.DownloadDir, fmt.Sprintf("pigsty-%s.tgz", version))
+	srcPath := filepath.Join(dir, fmt.Sprintf("pigsty-%s.tgz", version))
 	srcTarball, err := os.ReadFile(srcPath)
 	if err != nil {
-		logrus.Errorf("failed to load pigsty src %s: %v", version, err)
-		return commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to load pigsty src %s: %w", version, err))
+		if report == nil {
+			logrus.Errorf("failed to load pigsty src %s: %v", version, err)
+		}
+		return nil, version, commandFailed(output.CodeStyInitFailed, fmt.Errorf("failed to load pigsty src %s: %w", version, err))
 	}
-	if err := installPigsty(srcTarball, opts.TargetPath, installOptions{
-		Overwrite: opts.Force, AcceptEULA: eulaAccepted,
-	}); err != nil {
-		logrus.Errorf("failed to install pigsty src %s: %v", version, err)
-		return commandFailed(output.CodeStyInitFailed, err)
-	}
-	return nil
+	return srcTarball, version, nil
 }
 
 type DownloadOptions struct {
@@ -178,8 +195,14 @@ func ListVersionsWithOptions(opts ListOptions) error {
 }
 
 type DeployOptions struct {
-	PigstyHome   string
-	PigstyConfig string
+	ExplicitHome, ExplicitInventory bool
+	Playbook                        string
+	PigstyHome                      string
+	PigstyConfig                    string
+	Progress                        string
+	Structured                      bool
+	Verbosity                       int
+	NoLog                           bool
 }
 
 func Deploy(opts DeployOptions) error {
@@ -189,43 +212,12 @@ func Deploy(opts DeployOptions) error {
 		return commandFailed(output.CodeStyDeployDependencyMissing, err)
 	}
 
-	if info, err := os.Stat(opts.PigstyHome); err != nil || !info.IsDir() {
-		logrus.Errorf("pigsty home %s not found: %v", opts.PigstyHome, err)
-		logrus.Infof("have you run: pig sty init to install pigsty?")
-		return commandFailedf(output.CodeStyDeployResourceMissing, "pigsty home not found: %s", opts.PigstyHome)
-	}
-
-	if info, err := os.Stat(opts.PigstyConfig); err != nil || !info.Mode().IsRegular() {
-		logrus.Errorf("pigsty inventory not found: %s", opts.PigstyConfig)
-		logrus.Infof("have you run: pig sty conf to generate pigsty.yml config?")
-		return commandFailedf(output.CodeStyDeployResourceMissing, "pigsty inventory not found: %s", opts.PigstyConfig)
-	}
-
-	playbookName, err := resolveDeployPlaybook(opts.PigstyHome)
+	playbookName, err := opts.inputs()
 	if err != nil {
-		return commandFailed(output.CodeStyDeployResourceMissing, err)
+		return err
 	}
-
-	logrus.Infof("run playbook %s", playbookName)
-	logrus.Warnf("IT'S DANGEROUS TO RUN THIS ON INSTALLED SYSTEM!!! Use Ctrl+C to abort")
-	cmdArgs := []string{"ansible-playbook", "-i", opts.PigstyConfig}
-	cmdArgs = append(cmdArgs, playbookName)
-	return commandFailed(output.CodeStyDeployFailed, utils.CommandInDir(cmdArgs, opts.PigstyHome))
-}
-
-func resolveDeployPlaybook(home string) (string, error) {
-	deployPath := filepath.Join(home, "deploy.yml")
-	installPath := filepath.Join(home, "install.yml")
-
-	if _, err := os.Stat(deployPath); err == nil {
-		logrus.Debugf("using deploy.yml playbook: %s", deployPath)
-		return "deploy.yml", nil
+	if opts.Verbosity > -2 {
+		logrus.Warnf("Starting %s immediately. This changes target hosts. Press Ctrl+C to interrupt.", playbookName)
 	}
-	if _, err := os.Stat(installPath); err == nil {
-		logrus.Warnf("deploy.yml not found, falling back to install.yml for backward compatibility")
-		return "install.yml", nil
-	}
-
-	logrus.Errorf("pigsty playbook not found: neither deploy.yml nor install.yml exists in %s", home)
-	return "", fmt.Errorf("playbook not found")
+	return commandFailed(output.CodeStyDeployFailed, runDeployment(opts, playbookName))
 }

@@ -92,6 +92,12 @@ func cleanSubprocessEnv(t *testing.T, extra ...string) []string {
 	if hasCoverDir {
 		env = append(env, "GOCOVERDIR="+t.TempDir())
 	}
+	// Synchronous CLI helpers exit after their checks complete. Repeating
+	// the race runtime's default one-second shutdown delay for every child
+	// can exhaust the package timeout in the three-pass shuffled tests.
+	if os.Getenv("GORACE") == "" {
+		env = append(env, "GORACE=atexit_sleep_ms=0")
+	}
 	return append(env, extra...)
 }
 

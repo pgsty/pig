@@ -452,6 +452,12 @@ func validLegacyConnectionToken(token string) bool {
 	return true
 }
 
+// InventorySourceForHome resolves the active source for a caller-selected
+// project without changing process-wide Home or Inventory settings.
+func InventorySourceForHome(home string) InventorySourceDescriptor {
+	return resolveInventorySource("", home)
+}
+
 func resolveInventorySource(explicit, pigstyHome string) InventorySourceDescriptor {
 	descriptor := InventorySourceDescriptor{Home: pigstyHome, Tier: InventorySourceUnconfigured, Type: InventorySourceMissing}
 	cwd, err := os.Getwd()
@@ -563,7 +569,7 @@ func classifyInventorySource(base *InventorySourceDescriptor, info os.FileInfo, 
 	default:
 		base.Type = InventorySourceStaticYAML
 		if base.Readable {
-			base.StaticCommands = []string{"list", "show", "validate", "diff"}
+			base.StaticCommands = []string{"summary", "list", "show", "validate", "check", "diff"}
 			if !base.Symlink {
 				base.StaticCommands = append(base.StaticCommands, "edit")
 			} else {
@@ -591,4 +597,16 @@ func inspectManagedInventoryScript(base *InventorySourceDescriptor, path string,
 	if ManagedInventoryScriptHasPassword(body) {
 		base.Findings = append(base.Findings, "SOURCE_MANAGED_PASSWORD_LITERAL")
 	}
+}
+
+// CheckProjectPaths rejects unsafe local path labels before they become plan
+// fields or suggested commands. filepath.Clean can collapse :// into :/.
+func CheckProjectPaths(paths ...string) error {
+	for _, path := range paths {
+		if !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 ||
+			strings.Contains(path, ":/") || strings.Contains(strings.ToLower(path), "password=") {
+			return errors.New("use local project and inventory paths without connection strings or control characters")
+		}
+	}
+	return nil
 }

@@ -227,10 +227,7 @@ func TestBootstrapNativeReadyOutputReportsResultsOnly(t *testing.T) {
 	}
 
 	text := result.Data.(*BootData).Text()
-	wantText := "proceed with:\n" +
-		"    pig sty conf -g   # generate config with random passwords\n" +
-		"    pig inv edit      # edit the inventory, [OPTIONAL]\n" +
-		"    pig sty deploy    # run the actual deployment"
+	wantText := "proceed with:\n    pig sty conf -g   # generate config with random passwords"
 	if text != wantText {
 		t.Fatalf("Bootstrap next steps:\nwant: %q\n got: %q", wantText, text)
 	}
@@ -261,7 +258,7 @@ func TestBootstrapNativeKeepPreservesOnlineRepos(t *testing.T) {
 	setupBootTest(t)
 	bootInstall = func(_ int, _ []string, _ install.PackageOptions) error { return nil }
 	bootRepos = func(modules []string, opts repo.AddOptions) *output.Result {
-		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || opts.Remove || !opts.Update || !opts.Quiet {
+		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || opts.Remove || !opts.Update || !opts.Quiet || !opts.RequireSigned {
 			t.Fatalf("keep repo request = %v %+v", modules, opts)
 		}
 		return successfulBootstrapRepoResult()
@@ -529,7 +526,7 @@ func TestBootstrapNativeAddsPigstyReposBeforeControllerPackages(t *testing.T) {
 		return nil
 	}
 	bootRepos = func(modules []string, opts repo.AddOptions) *output.Result {
-		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.Quiet {
+		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.Quiet || !opts.RequireSigned {
 			t.Fatalf("bootstrap repo request = %v %+v", modules, opts)
 		}
 		reposAdded = true
@@ -548,7 +545,7 @@ func TestBootstrapNativeDefaultsToReplacingOnlineRepos(t *testing.T) {
 	reposCalled := 0
 	bootRepos = func(modules []string, opts repo.AddOptions) *output.Result {
 		reposCalled++
-		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.Quiet {
+		if len(modules) != 2 || modules[0] != "node" || modules[1] != "pigsty" || !opts.Remove || !opts.Update || !opts.Quiet || !opts.RequireSigned {
 			t.Fatalf("overwrite repo request = %v %+v", modules, opts)
 		}
 		return successfulBootstrapRepoResult()
@@ -798,7 +795,7 @@ func TestBootstrapNativeMissingPigstyWithoutNetworkWarns(t *testing.T) {
 	if !result.Success || data.PigstyInit != pigstyInitUnavailable || len(data.Warnings) != 1 {
 		t.Fatalf("unavailable auto-init result = %+v %+v", result, data)
 	}
-	want := []string{"pig sty conf -g", "pig inv edit", "pig sty deploy"}
+	want := []string{"pig sty init"}
 	if len(result.NextActions) != len(want) {
 		t.Fatalf("unavailable auto-init next actions = %+v", result.NextActions)
 	}
@@ -989,5 +986,25 @@ func TestBootstrapNativeWarnsWhenControllerHelpersAreMissing(t *testing.T) {
 	}
 	if !result.Success || !found {
 		t.Fatalf("controller helper warning missing: success=%t warnings=%v", result.Success, data.Warnings)
+	}
+}
+
+func TestOnlineBootStopsOnSigningFailureEvenWithKeep(t *testing.T) {
+	for _, keep := range []bool{true, false} {
+		setupBootTest(t)
+		bootRepos = func(_ []string, opts repo.AddOptions) *output.Result {
+			if !opts.RequireSigned {
+				t.Fatal("unsigned online bootstrap")
+			}
+			return output.Fail(output.CodeRepoAddFailed, "signing key unavailable")
+		}
+		bootInstall = func(int, []string, install.PackageOptions) error {
+			t.Fatal("installation after trust failure")
+			return nil
+		}
+		result := BootstrapNative(t.Context(), NativeBootstrapOptions{Keep: keep})
+		if result.Success || !strings.Contains(result.Message, "signing key unavailable") {
+			t.Fatalf("keep=%t: %+v", keep, result)
+		}
 	}
 }

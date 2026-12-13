@@ -200,7 +200,7 @@ func TestExplicitAndInheritedVerificationPolicy(t *testing.T) {
 		if err := m.LoadData([]byte(row + ", key: " + tc.key + "}")); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.prepareRepoTrust([]string{"sample"}, true); err == nil || !strings.Contains(err.Error(), tc.name) {
+		if err := m.prepareRepoTrust([]string{"sample"}, AddOptions{Remove: true}); err == nil || !strings.Contains(err.Error(), tc.name) {
 			t.Fatalf("ambiguous signing policy: %v", err)
 		}
 	}

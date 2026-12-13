@@ -163,7 +163,7 @@ pig inventory status                         # inspect the active Pigsty Invento
 pig inventory validate                       # validate a static Inventory file
 pig do pgsql-ext <cls> [ext...]              # run a bounded Pigsty extension task
 pig pe get                                    # query pg_exporter metrics
-pig sty conf -g -v 18                        # generate a Pigsty configuration
+pig sty template --pg 18                     # find templates for PostgreSQL 18
 ```
 
 See the [command reference](https://pig.pgsty.com/cmd/) for the complete command surface and the individual guides for [PostgreSQL](https://pig.pgsty.com/pg/), [Patroni](https://pig.pgsty.com/pt/), [pgBackRest](https://pig.pgsty.com/pb/), [PITR](https://pig.pgsty.com/pitr/), and [Inventory](https://pig.pgsty.com/inventory/).
@@ -333,17 +333,20 @@ On macOS, use `pig repo list all` to browse the Linux repository catalog. See th
 
 **Pigsty Management**
 
-The **pig** can also be used as a [**CLI**](https://pig.pgsty.com/sty/) tool for PostgreSQL & [Pigsty](https://pigsty.io/), a free battery-included PostgreSQL RDS.
-It brings HA, PITR, Monitoring, IaC, and all extensions to your PostgreSQL cluster.
+Use [pig sty](https://pig.pgsty.com/sty/) on the controller to prepare and deploy [Pigsty](https://pigsty.io/).
+Check `pig sty --help` for commands available in your build.
 
 ```bash
-pig sty init     # install pigsty to ~/pigsty
-pig sty boot     # install ansible and other pre-deps
-pig sty conf     # auto-generate pigsty.yml config file
-pig sty deploy   # run the deploy.yml playbook
+pig sty template       # compare templates and address slots
+pig sty setup          # prepare a standard project and the controller
+pig inv summary        # review hosts and roles, edit drafts with pig inv edit
+pig sty deploy --plan  # preview the selected installation playbook
+pig sty deploy         # start deployment immediately
+pig sty verify         # check declared service endpoints
 ```
 
-You can use the `pig sty` subcommand to bootstrap pigsty on current node.
+For custom projects, use `pig sty init`, `pig sty boot`, and `pig sty conf -g` in place of setup.
+For the slim and infra templates, use the `--playbook` suggested by setup for both preview and deployment.
 
 
 **Usage in Docker**

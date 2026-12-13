@@ -151,12 +151,13 @@ func ExpandModuleArgs(args []string) ([]string, error) {
 }
 
 type AddOptions struct {
-	Region  string
-	AdminIP *string // nil selects DefaultAdminIP
-	Remove  bool
-	Update  bool
-	Mirror  bool
-	Quiet   bool
+	Region        string
+	AdminIP       *string // nil selects DefaultAdminIP
+	Remove        bool
+	Update        bool
+	Mirror        bool
+	Quiet         bool
+	RequireSigned bool // bootstrap must never adopt an unsigned online catalog entry
 }
 
 // ConfigureRepos is the shared entry point for CLI workflows that add or set
@@ -246,7 +247,7 @@ func AddReposWithOptions(modules []string, opts AddOptions) *output.Result {
 	configureRepoRoute(manager, opts)
 	data.Region = manager.Region
 
-	if err := manager.prepareRepoTrust(expandedModules, opts.Remove); err != nil {
+	if err := manager.prepareRepoTrust(expandedModules, opts); err != nil {
 		data.DurationMs = time.Since(startTime).Milliseconds()
 		return output.Fail(output.CodeRepoAddFailed, err.Error()).WithData(data)
 	}

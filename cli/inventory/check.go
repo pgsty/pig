@@ -163,7 +163,8 @@ func defaultCheckRuntime() checkRuntime {
 		dial:            dialer.DialContext,
 		validateAnsible: inventory.ValidateWithAnsible,
 		timeouts: checkTimeouts{
-			local: 2 * time.Second, ansible: 10 * time.Second, network: 2 * time.Second,
+			// Python and Ansible can take several seconds on a cold controller.
+			local: 5 * time.Second, ansible: 10 * time.Second, network: 2 * time.Second,
 			ssh: 5 * time.Second, privilege: 5 * time.Second,
 		},
 	}
@@ -197,8 +198,14 @@ func checkWithRuntime(opts CheckOptions, runtime checkRuntime) *output.Result {
 	data.Tools = append(data.Tools, sshTool)
 	data.Findings = append(data.Findings, localFindings...)
 
+	var draft string
 	if validationOK {
-		data.Targets = declaredCheckTargets(doc)
+		topology := doc.Topology()
+		data.Targets = topology.Hosts
+		draft = topology.ReviewReason()
+		if draft != "" {
+			data.Findings = append(data.Findings, newCheckFinding("CHECK_DRAFT", inventory.SeverityWarning, checkStageValidate, "all", "", "Review "+draft+" before deployment", output.CodeInventoryDraft))
+		}
 	}
 
 	if enabled[checkProfileAnsible] {
@@ -206,15 +213,18 @@ func checkWithRuntime(opts CheckOptions, runtime checkRuntime) *output.Result {
 		data.Tools = append(data.Tools, ansibleInventory)
 		data.Findings = append(data.Findings, ansibleFindings...)
 	}
-	if validationOK && enabled[checkProfileNetwork] {
+	if validationOK && draft == "" && enabled[checkProfileNetwork] {
 		data.Findings = append(data.Findings, checkNetworkTargets(runtime, data.Targets, opts.Port)...)
 	}
-	if validationOK && enabled[checkProfileSSH] && sshTool.Available {
+	if validationOK && draft == "" && enabled[checkProfileSSH] && sshTool.Available {
 		data.Findings = append(data.Findings, checkSSHTargets(runtime, sshTool.Path, data.Targets, opts)...)
 	}
 
 	data.Findings = deduplicateCheckFindings(data.Findings)
 	selected := selectCheckFailure(data.Findings)
+	if selected == nil && draft != "" {
+		return output.Fail(output.CodeInventoryDraft, "draft inventory, review with pig inv summary").WithData(data)
+	}
 	data.Ready = selected == nil
 	if selected == nil {
 		return output.OK("check passed", data)
@@ -419,38 +429,6 @@ func checkAnsibleProfile(runtime checkRuntime, doc *inventory.Document, path str
 		findings = append(findings, newCheckFinding(diagnostic.Code, severity, checkStageAnsible, diagnosticPath, "", diagnostic.Message, resultCode))
 	}
 	return tool, findings
-}
-
-func declaredCheckTargets(doc *inventory.Document) []string {
-	if doc == nil {
-		return []string{}
-	}
-	semantic := doc.Inventory()
-	if semantic == nil || semantic.All == nil {
-		return []string{}
-	}
-	seen := make(map[string]struct{})
-	var visit func(*inventory.Group)
-	visit = func(group *inventory.Group) {
-		if group == nil {
-			return
-		}
-		for _, host := range group.Hosts {
-			if host != nil {
-				seen[host.Name] = struct{}{}
-			}
-		}
-		for _, child := range group.Children {
-			visit(child)
-		}
-	}
-	visit(semantic.All)
-	targets := make([]string, 0, len(seen))
-	for target := range seen {
-		targets = append(targets, target)
-	}
-	sort.Strings(targets)
-	return targets
 }
 
 func checkNetworkTargets(runtime checkRuntime, targets []string, port int) []Finding {

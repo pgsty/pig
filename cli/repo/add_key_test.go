@@ -159,3 +159,86 @@ func TestNativeKeyReferences(t *testing.T) {
 		assertRollbackFixture(t, key, "administrator key")
 	}
 }
+
+func TestSignedBootstrapRepositories(t *testing.T) {
+	for _, tc := range []struct{ code, typ, arch string }{
+		{"d12", config.DistroDEB, "amd64"}, {"u24", config.DistroDEB, "arm64"},
+		{"el9", config.DistroEL, "amd64"}, {"el10", config.DistroEL, "arm64"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			m := setupAddKeyTest(t, tc.typ, tc.code, tc.arch)
+			if tc.typ == config.DistroDEB {
+				old := config.OSVersionCode
+				t.Cleanup(func() { config.OSVersionCode = old })
+				config.OSVersionCode = map[string]string{"d12": "bookworm", "u24": "noble"}[tc.code]
+			}
+			for _, mirror := range []bool{false, true} {
+				result := ConfigureRepos([]string{"node", "pigsty"}, AddOptions{RequireSigned: true, Region: "default", Mirror: mirror})
+				if !result.Success {
+					t.Fatal(result)
+				}
+				for _, module := range []string{"node", "pigsty"} {
+					body, err := os.ReadFile(m.getModulePath(module))
+					if err != nil {
+						t.Fatal(err)
+					}
+					content := string(body)
+					if strings.Contains(content, "trusted=yes") || strings.Contains(content, "gpgcheck=0") {
+						t.Fatalf("unsigned %s", module)
+					}
+					for _, name := range m.Module[module] {
+						r := m.Map[name]
+						if len(r.signingKeys) == 0 {
+							t.Fatalf("%s has no publisher key", name)
+						}
+						for _, key := range r.signingKeys {
+							path := key.path(tc.typ)
+							if _, err := os.Stat(path); err != nil || !strings.Contains(content, path) {
+								t.Errorf("%s missing %s: %v", name, path, err)
+							}
+						}
+					}
+					if tc.typ == config.DistroEL && strings.Count(content, "gpgcheck=1") != len(m.Module[module]) {
+						t.Errorf("package verification missing from %s", module)
+					}
+					if tc.typ == config.DistroDEB && strings.Count(content, "signed-by=") != len(m.Module[module]) {
+						t.Errorf("Signed-By missing from %s", module)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestBootstrapRejectsUnsignedCatalogBeforeWrites(t *testing.T) {
+	for _, tc := range []struct{ code, typ, meta string }{
+		{"d12", config.DistroDEB, "trusted: 'yes'"},
+		{"d12", config.DistroDEB, "Trusted: 'TRUE', signed-by: /tmp/unused.asc"},
+		{"d12", config.DistroDEB, "allow-insecure: 'yes'"},
+		{"d12", config.DistroDEB, ""},
+		{"el9", config.DistroEL, "gpgcheck: '0', gpgkey: 'file:///unused'"},
+		{"el9", config.DistroEL, "gpgcheck: '1', pkg_gpgcheck: '0', gpgkey: 'file:///unused'"},
+		{"el9", config.DistroEL, ""},
+	} {
+		t.Run(tc.code+"/"+tc.meta, func(t *testing.T) {
+			m := setupAddKeyTest(t, tc.typ, tc.code, "amd64")
+			source, release := "https://custom.example/apt stable main", "12"
+			if tc.typ == config.DistroEL {
+				source, release = "https://custom.example/yum", "9"
+			}
+			row := "- {name: base, module: node, releases: [" + release + "], arch: [x86_64], baseurl: {default: '" + source + "'}, meta: {" + tc.meta + "}}"
+			if err := m.LoadData([]byte(row)); err != nil {
+				t.Fatal(err)
+			}
+			for _, replace := range []bool{false, true} {
+				result := ConfigureRepos([]string{"node"}, AddOptions{Region: "default", RequireSigned: true, Remove: replace, Update: true})
+				if result.Success || !strings.Contains(result.Message, "publisher signing key") {
+					t.Fatalf("unsigned source: %+v", result)
+				}
+				if entries, err := os.ReadDir(m.RepoDir); err != nil || len(entries) > 0 {
+					t.Fatalf("unexpected writes: %v, %v", entries, err)
+				}
+			}
+		})
+	}
+}

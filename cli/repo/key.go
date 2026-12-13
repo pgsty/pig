@@ -220,7 +220,7 @@ func (m *Manager) selectedRepositories(modules []string) ([]*Repository, error) 
 
 // Validate the APT source set before installing keys. Prepare every required
 // key before changing definitions, including before a replacement backup.
-func (m *Manager) prepareRepoTrust(modules []string, replace bool) error {
+func (m *Manager) prepareRepoTrust(modules []string, opts AddOptions) error {
 	repositories, err := m.selectedRepositories(modules)
 	if err != nil {
 		return err
@@ -229,9 +229,12 @@ func (m *Manager) prepareRepoTrust(modules []string, replace bool) error {
 		if r.signingKeyErr != nil {
 			return r.signingKeyErr
 		}
+		if opts.RequireSigned && !r.signedUpstream(m.Region) {
+			return fmt.Errorf("repository %q requires a publisher signing key and verification for online bootstrap. Update repo.yml or use the bundled catalog", r.Name)
+		}
 	}
 	if m.OsType == config.DistroDEB {
-		if err := m.checkAPTTrust(modules, repositories, replace); err != nil {
+		if err := m.checkAPTTrust(modules, repositories, opts.Remove); err != nil {
 			return err
 		}
 	}
@@ -242,6 +245,41 @@ func (m *Manager) prepareRepoTrust(modules []string, replace bool) error {
 		}
 	}
 	return nil
+}
+
+// An explicit opt-out is valid for a user-managed repo add, but a bootstrap
+// must not turn it into an implicit trust decision. Inspect the effective
+// options after key binding, including any legacy catalog overrides.
+func (r *Repository) signedUpstream(region string) bool {
+	switch r.Distro {
+	case config.DistroDEB:
+		sources, err := parseAPTList(r.Content(region))
+		if err != nil || len(sources) != 1 || sources[0].trust["signed-by"] == "" {
+			return false
+		}
+		for option, value := range sources[0].trust {
+			if option != "signed-by" && value != "no" {
+				return false
+			}
+		}
+		return true
+	case config.DistroEL:
+		if strings.TrimSpace(r.Meta["gpgkey"]) == "" {
+			return false
+		}
+		for key, value := range r.Meta {
+			switch strings.ToLower(strings.TrimSpace(key)) {
+			case "gpgcheck", "pkg_gpgcheck":
+				switch strings.ToLower(strings.TrimSpace(value)) {
+				case "1", "yes", "on", "true":
+				default:
+					return false
+				}
+			}
+		}
+		return r.Meta["gpgcheck"] != ""
+	}
+	return false
 }
 
 func (r *Repository) prepareKeys(prepared map[string]bool) error {

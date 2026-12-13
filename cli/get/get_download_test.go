@@ -114,7 +114,7 @@ func TestDownloadToTempUsesCurrentStderrForProgress(t *testing.T) {
 	}
 	defer stderr.Close()
 	os.Stderr = stderr
-	tempPath, _, _, err := downloadToTemp(server.URL, t.TempDir(), "pigsty-v1.2.3.tgz")
+	tempPath, _, _, err := downloadToTemp(server.URL, t.TempDir(), "pigsty-v1.2.3.tgz", nil)
 	os.Stdout, os.Stderr = origStdout, origStderr
 	progress, readErr := os.ReadFile(stderr.Name())
 	if err != nil {
@@ -302,5 +302,22 @@ func assertNoDownloadParts(t *testing.T, dir string) {
 	}
 	if len(matches) != 0 {
 		t.Fatalf("temporary downloads left behind: %v", matches)
+	}
+}
+
+func TestDownloadToWithProgressOwnsDisplay(t *testing.T) {
+	archive := testSourceArchive(t, "project")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
+		_, _ = w.Write(archive)
+	}))
+	defer server.Close()
+	var display bytes.Buffer
+	defer SetDownloadProgressWriter(&display)()
+	v := VersionInfo{Version: "v4.7.0", DownloadURL: server.URL}
+	var last, size int64
+	err := v.DownloadToWithProgress(t.TempDir(), func(read, total int64) { last, size = read, total })
+	if err != nil || last != int64(len(archive)) || size != last || display.Len() != 0 {
+		t.Fatalf("reported %d/%d, display %q, err %v", last, size, display.String(), err)
 	}
 }

@@ -27,6 +27,9 @@ const DefaultDir = "~/pigsty"
 type installOptions struct {
 	Overwrite  bool
 	AcceptEULA bool
+	// Setup validates the private project and provisions the controller
+	// before publishing it. Standalone init only extracts the release.
+	prepareProject func(stage string) error
 }
 
 // installPigsty stages a complete final tree beside the target and
@@ -41,7 +44,7 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 	if err != nil {
 		return err
 	}
-	if targetExists {
+	if targetExists && options.prepareProject == nil {
 		logrus.Warnf("overwriting existing directory transactionally: %s", resolvedTarget)
 	}
 
@@ -77,7 +80,12 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 			return fmt.Errorf("failed to stage existing installation: %w", err)
 		}
 	}
-	if err := extractPigsty(srcTarball, stage); err != nil {
+	if options.prepareProject == nil {
+		err = extractPigsty(srcTarball, stage)
+	} else {
+		err = extractPigstyProject(srcTarball, stage, true)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to stage pigsty archive: %w", err)
 	}
 	for i := len(preservedDirectoryModes) - 1; i >= 0; i-- {
@@ -88,8 +96,13 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 	}
 	if license.Manager.Valid {
 		licensePath := filepath.Join(stage, "EULA.md")
-		if err := os.WriteFile(licensePath, embeddedEULA, 0644); err != nil {
+		if err := utils.AtomicWriteFile(licensePath, embeddedEULA, 0644); err != nil {
 			return fmt.Errorf("failed to stage EULA: %w", err)
+		}
+	}
+	if options.prepareProject != nil {
+		if err := options.prepareProject(stage); err != nil {
+			return err
 		}
 	}
 	if err := os.Chmod(stage, rootMode); err != nil {
@@ -102,14 +115,37 @@ func installPigsty(srcTarball []byte, targetDir string, options installOptions) 
 		return err
 	}
 	stageOwned = false
+	if options.prepareProject != nil {
+		return nil
+	}
 
 	logrus.Infof("pigsty installed: %s", resolvedTarget)
-	logrus.Infof("next steps:")
-	logrus.Infof("  pig sty boot    # install ansible and prepare offline pkg")
-	logrus.Infof("  pig sty conf -g # configure pigsty and generate config")
-	logrus.Infof("  pig sty deploy  # deploy and provision env (DANGEROUS!)")
+	logrus.Infof("  → %s", InitNextActions(resolvedTarget)[0].Command)
 
 	return nil
+}
+
+// InitTarget rejects conflicting explicit selectors before a download or
+// consent prompt. An omitted -p retains the historical ~/pigsty default.
+func InitTarget(path, explicitHome string) (string, error) {
+	if err := config.CheckProjectPaths(path, explicitHome); err != nil {
+		return "", err
+	}
+	if explicitHome != "" && path == "" {
+		path = explicitHome
+	}
+	target, err := resolveInstallTarget(path)
+	if err != nil || unsafeSetupHome(target) {
+		return "", fmt.Errorf("choose a dedicated Pigsty project directory")
+	}
+	if explicitHome != "" && target != explicitHome {
+		return "", fmt.Errorf("--path and --home must select the same project")
+	}
+	return target, nil
+}
+
+func InitNextActions(target string) []output.NextAction {
+	return []output.NextAction{{Command: "pig sty boot" + homeSelector(target, true), Reason: "prepare the controller for this project"}}
 }
 
 func resolveInstallTarget(targetDir string) (string, error) {
@@ -295,7 +331,14 @@ func unusedSiblingPath(parent, pattern string) (string, error) {
 // files (pigsty.yml and files/pki/*) from an existing installation under
 // internal/archive's decompression-bomb and symlink safety limits.
 func extractPigsty(data []byte, dst string) error {
+	return extractPigstyProject(data, dst, false)
+}
+
+func extractPigstyProject(data []byte, dst string, setup bool) error {
 	return archive.ExtractTarGzOverlay(bytes.NewReader(data), dst, func(relPath string) bool {
+		if setup && setupProtectedFile(relPath, dst) {
+			return true
+		}
 		if isProtectedFile(relPath, dst) {
 			logrus.Debugf("skipping protected file: %s", relPath)
 			return true
@@ -307,6 +350,8 @@ func extractPigsty(data []byte, dst string) error {
 // isProtectedFile checks if a file should be protected from overwriting.
 func isProtectedFile(relPath string, dst string) bool {
 	switch {
+	case relPath == "ansible.cfg" && regularFileExists(filepath.Join(dst, "ansible.cfg")):
+		return true
 	case filepath.Base(relPath) == "pigsty.yml" && regularFileExists(filepath.Join(dst, "pigsty.yml")):
 		return true
 	case strings.HasPrefix(relPath, "files/pki") && !strings.HasSuffix(relPath, "/"):

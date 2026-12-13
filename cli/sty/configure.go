@@ -11,7 +11,6 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
-	"pig/internal/utils"
 	"pig/inventory"
 	"slices"
 	"strconv"
@@ -21,11 +20,10 @@ import (
 
 // ConfigureNative generates pigsty config with native Go implementation.
 func ConfigureNative(opts ConfigureOptions) *output.Result {
-	home := strings.TrimSpace(opts.PigstyHome)
-	if home == "" {
-		return output.Fail(output.CodeStyConfigureInvalidArgs, "pigsty home is required")
+	if failure := validateConfigureFlags(opts); failure != nil {
+		return failure
 	}
-
+	home := opts.PigstyHome
 	mode, templatePath, err := resolveTemplatePath(home, opts.Mode)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -51,25 +49,30 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		return output.Fail(output.StatusCodeOf(err, output.CodeStyConfigureFailed), err.Error())
 	}
 
-	region := strings.TrimSpace(strings.ToLower(opts.Region))
-	if region == "" {
-		region = regionDetectFn()
-	}
-
 	domain, err := normalizeConfigureDomain(opts.Domain)
 	if err != nil {
 		return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
 	}
 
 	outputPath := resolveOutputPath(home, opts.OutputFile)
-	sameFile, err := configurePathsSameFile(templatePath, outputPath)
-	if err != nil {
-		return output.Fail(output.CodeStyConfigureWriteFailed, fmt.Sprintf("failed to inspect output path: %v", err))
+	if opts.PrimaryIP != "" {
+		ips, err := parsePrimaryIPs(opts.PrimaryIP)
+		if err != nil || opts.Skip {
+			return output.Fail(output.CodeStyConfigureInvalidArgs, "use distinct IPv4 addresses without --skip")
+		}
+		if err := validateConfigureIPReplacementPlanDoc(prepared.Document, mode, ips); err != nil {
+			return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
+		}
 	}
-	if sameFile {
-		return output.Fail(output.CodeStyConfigureInvalidArgs,
-			fmt.Sprintf("output file %s must not overwrite its source template %s", outputPath, templatePath))
+	target, failure := prepareConfigureOutput(opts, templatePath, outputPath)
+	if failure != nil {
+		return failure
 	}
+	region := strings.TrimSpace(strings.ToLower(opts.Region))
+	if region == "" {
+		region = regionDetectFn()
+	}
+
 	prelude := &ConfigureData{
 		Native:             true,
 		Mode:               mode,
@@ -102,18 +105,7 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		warnings = append(warnings, warning)
 	}
 
-	mutationResult, err := renderTemplateDocument(prepared, mutationOptions{
-		Mode:             mode,
-		PrimaryIP:        primaryIP,
-		PrimaryIPs:       primaryIPs,
-		Domain:           domain,
-		Region:           region,
-		PGVersion:        pgVer,
-		Proxy:            buildProxyEnv(opts.UseProxy),
-		CPUCount:         configureCPUCount(opts.CPUCount),
-		LocaleAvailable:  detectLocaleAvailable(opts.LocaleAvailable),
-		GeneratePassword: opts.Generate,
-	})
+	mutationResult, err := renderConfiguredInventory(opts, prepared, mode, primaryIPs, domain, region, pgVer)
 	if err != nil {
 		return output.Fail(output.CodeStyConfigureFailed, err.Error())
 	}
@@ -128,8 +120,8 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 	}
 	warnings = append(warnings, validationWarnings...)
 
-	if err := utils.PutFileMode(outputPath, candidate.Bytes(), 0600); err != nil {
-		return output.Fail(output.CodeStyConfigureWriteFailed, fmt.Sprintf("failed to write output: %v", err))
+	if failure := target.publish(candidate.Bytes()); failure != nil {
+		return failure
 	}
 
 	data := newConfigureData(configureDataInput{
@@ -137,7 +129,53 @@ func ConfigureNative(opts ConfigureOptions) *output.Result {
 		region: region, domain: domain, primaryIPs: primaryIPs, mutation: mutationResult,
 		warnings: warnings, preludePrinted: preludePrinted,
 	})
-	return output.OK(configureSuccessMessage(home, outputPath), data)
+	data.reviewScope(prepared.Document, candidate, opts, len(primaryIPs))
+	return output.OK(configureSuccessMessage(home, outputPath), data).WithNextActions(data.nextActions()...)
+}
+
+func (d *ConfigureData) reviewScope(template, candidate *inventory.Document, opts ConfigureOptions, provided int) {
+	t := candidate.Topology()
+	// conf replaces by octet even across a gap. Count only mappings that
+	// moved a host declaration, independently of setup's consecutive slots.
+	declared := template.Topology().Hosts
+	bound := 0
+	if !opts.Skip {
+		for _, pair := range d.IPReplacements {
+			if slices.Contains(declared, pair.From) && slices.Contains(t.Hosts, pair.To) {
+				bound++
+			}
+		}
+	}
+	if len(t.Hosts) > 0 && bound < provided && opts.PrimaryIP != "" && !strings.HasPrefix(d.Mode, "build/") {
+		d.previewDeployment = true
+		d.Warnings = append(d.Warnings, fmt.Sprintf("%d of %d IPs bind declared hosts. References and comments do not add hosts.", bound, provided))
+	}
+	if play := templatePlaybook(d.Mode); play != "deploy.yml" && !regularFileExists(filepath.Join(d.home, play)) {
+		d.previewDeployment = true
+		d.Warnings = append(d.Warnings, "Missing "+play+". Check the project before deployment.")
+	}
+	if note := templateReview(d.Mode); note != "" {
+		d.Warnings = append(d.Warnings, note)
+	}
+	if t.Draft() {
+		d.Warnings = append(d.Warnings, "Review "+t.ReviewReason()+" before deployment.")
+	}
+	d.HostCount, d.BoundIPs, d.Draft = len(t.Hosts), bound, t.Draft() || opts.Skip
+}
+
+func renderConfiguredInventory(opts ConfigureOptions, prepared *templateMutationResult, mode string, primaryIPs []string, domain, region string, pgVer int) (*templateMutationResult, error) {
+	return renderTemplateDocument(prepared, mutationOptions{
+		Mode:             mode,
+		PrimaryIP:        primaryIPs[0],
+		PrimaryIPs:       primaryIPs,
+		Domain:           domain,
+		Region:           region,
+		PGVersion:        pgVer,
+		Proxy:            buildProxyEnv(opts.UseProxy),
+		CPUCount:         configureCPUCount(opts.CPUCount),
+		LocaleAvailable:  detectLocaleAvailable(opts.LocaleAvailable),
+		GeneratePassword: opts.Generate,
+	})
 }
 
 func configurePreludePrinter(prelude *ConfigureData, printed *bool) func() {
@@ -204,6 +242,9 @@ func normalizeConfigureMode(mode string) (string, error) {
 	return clean, nil
 }
 
+var templateGroups = []string{"ha", "fork", "app", "demo", "build"}
+var errOutsideTemplate = errors.New("template must resolve inside the project conf directory")
+
 // resolveTemplatePath returns the canonical mode as well as its path, so build
 // preflight and version-pinning rules do not depend on how the mode was spelled.
 func resolveTemplatePath(home, requestedMode string) (string, string, error) {
@@ -217,7 +258,7 @@ func resolveTemplatePath(home, requestedMode string) (string, string, error) {
 	}
 	candidates := []string{mode}
 	if !strings.Contains(mode, "/") {
-		for _, group := range []string{"ha", "fork", "app", "demo", "build"} {
+		for _, group := range templateGroups {
 			candidates = append(candidates, group+"/"+mode)
 		}
 	}
@@ -231,6 +272,14 @@ func resolveTemplatePath(home, requestedMode string) (string, string, error) {
 			return "", "", fmt.Errorf("failed to inspect template conf/%s.yml: %w", candidate, err)
 		}
 		if info.Mode().IsRegular() {
+			root, err := filepath.EvalSymlinks(confDir)
+			if err != nil {
+				return "", "", err
+			}
+			real, err := filepath.EvalSymlinks(target)
+			if err != nil || !strings.HasPrefix(real, root+string(os.PathSeparator)) {
+				return "", "", errOutsideTemplate
+			}
 			return candidate, target, nil
 		}
 	}
@@ -291,7 +340,10 @@ func configurePathsSameFile(sourcePath, outputPath string) (bool, error) {
 }
 
 func detectRegionFromNetworkCondition() string {
-	network := networkProbe(get.ProbeOptions{})
+	return regionFromNetwork(networkProbe(get.ProbeOptions{}))
+}
+
+func regionFromNetwork(network get.Network) string {
 	if region := strings.ToLower(strings.TrimSpace(network.Region)); region != "" {
 		return region
 	}
