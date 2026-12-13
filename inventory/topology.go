@@ -131,6 +131,10 @@ func declaredRole(vars *Value, fallback string) string {
 	if !ok {
 		return fallback
 	}
+	return declaredRoleValue(v)
+}
+
+func declaredRoleValue(v *Value) string {
 	if role, ok := stringValue(v); ok && validPGRole(role) && !isOpaqueValue(v) {
 		return role
 	}

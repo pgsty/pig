@@ -6,6 +6,9 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
+	inv "pig/inventory"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -44,6 +47,7 @@ var inventoryCmd = &cobra.Command{
 
 var inventoryStatusCmd = &cobra.Command{
 	Use:         "status",
+	Aliases:     []string{"st"},
 	Short:       "Inspect the active Inventory source without executing it",
 	Annotations: ancsAnn("pig inventory status", "query", "stable", "safe", true, "safe", "none", "current", 100),
 	Args:        cobra.NoArgs,
@@ -53,13 +57,36 @@ var inventoryStatusCmd = &cobra.Command{
 }
 
 var inventorySummaryCmd = &cobra.Command{
-	Use:         "summary",
-	Short:       "Summarize declared hosts, groups and PostgreSQL roles",
-	Long:        "Read one static Inventory without running Ansible or contacting hosts. Use -o json for all members and pig inv check for readiness.",
+	Use:       "summary [MODULE]",
+	Aliases:   []string{"su"},
+	ValidArgs: inv.SummaryModules(),
+	Short:     "Show instances by node or inspect one module by cluster",
+	Long: `Read a static Inventory without running Ansible or contacting hosts.
+The node table always shows PGSQL, INFRA, ETCD and MINIO. Other modules
+appear when declared. PostgreSQL primaries are orange and replicas green.
+
+Select a module to see each cluster's explicit settings and instances.
+Group settings override all.vars by key. Host overrides stay on each
+instance. PIG omits undeclared defaults and hides sensitive values.
+
+Module names are case-insensitive. Choose from
+  ` + strings.Join(inv.SummaryModules(), ", ") + `
+
+Redis uses node names in the table and expands declared ports in detail.
+JSON and YAML omit variable values. Use pig inv check for readiness.`,
+	Example: `  pig inv su
+  pig inv su PGSQL
+  pig inventory summary redis -i candidate.yml`,
 	Annotations: ancsAnn("pig inventory summary", "query", "stable", "safe", true, "safe", "none", "current", 500),
-	Args:        projectArgs(output.MODULE_INVENTORY, cobra.NoArgs, "home", "inventory"),
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		return silentRuntimeError(cmd, handleAuxResult(inventorycli.Summary(config.PigstyConfig)))
+	Args: cobra.MatchAll(projectArgs(output.MODULE_INVENTORY, cobra.MaximumNArgs(1), "home", "inventory"),
+		func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && !slices.Contains(cmd.ValidArgs, strings.ToLower(args[0])) {
+				return projectInputError(cmd, output.MODULE_INVENTORY, "expected "+cmd.UseLine()+" with MODULE in "+strings.Join(cmd.ValidArgs, ", "))
+			}
+			return nil
+		}),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return silentRuntimeError(cmd, handleAuxResult(inventorycli.Summary(config.PigstyConfig, strings.ToLower(firstArg(args)))))
 	},
 }
 

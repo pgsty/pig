@@ -7,6 +7,131 @@ import (
 	"testing"
 )
 
+func TestNodeInstances(t *testing.T) {
+	doc, err := Parse("test", []byte(`all:
+  hosts: {192.0.2.1: {infra_seq: 0}, 192.0.2.4: {}}
+  children:
+    data:
+      vars: {pg_cluster: pg-main, pg_seq: 7, pg_role: replica}
+      children:
+        rack:
+          hosts:
+            192.0.2.1: {pg_role: primary}
+            192.0.2.2: {pg_cluster: pg-other, pg_seq: 1}
+            192.0.2.3: {pg_seq: null}
+    storage:
+      vars: {minio_cluster: s3, etcd_cluster: dcs}
+      hosts:
+        192.0.2.1: {etcd_seq: 4, minio_seq: 2}
+        192.0.2.2: {minio_seq: 3}
+    misc:
+      hosts:
+        192.0.2.2: {minio_cluster: s3, minio_seq: 3}
+        192.0.2.3: {infra_seq: 1}
+        invalid: {infra_seq: 4}
+    conflict:
+      hosts: {192.0.2.3: {infra_seq: 2}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Instances("")
+	if len(got["node"]) != 4 || got["node"][3].Host != "192.0.2.4" {
+		t.Fatal(got["node"])
+	}
+	for module, want := range map[string][]string{
+		"pgsql": {"pg-main-7", "pg-other-1", ""},
+		"infra": {"infra-0", "infra-1", "infra-2"},
+		"etcd":  {"dcs-4", ""},
+		"minio": {"s3-2", "s3-3", "s3-3"},
+	} {
+		var names []string
+		for _, member := range got[module] {
+			names = append(names, member.Name)
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s: %v, want %v", module, names, want)
+		}
+	}
+	if got["pgsql"][0].PGRole != "primary" || got["pgsql"][1].PGRole != "replica" {
+		t.Fatal(got["pgsql"])
+	}
+}
+
+func TestNodeInstancesRequireLiteralIdentities(t *testing.T) {
+	doc, err := Parse("test", []byte(`all:
+  children:
+    pg-main:
+      vars: {pg_cluster: pg-main}
+      hosts:
+        192.0.2.1: {pg_cluster: !vault opaque, pg_seq: 1, infra_seq: -1}
+        192.0.2.2: {pg_cluster: "{{ variable }}", pg_seq: 2, etcd_seq: !vault 3}
+        192.0.2.3: {pg_cluster: "invalid\x1b[0m", pg_seq: 3}
+        192.0.2.4: {pg_seq: "x", minio_cluster: "s3://user:password@host", minio_seq: 1}
+    other:
+      hosts:
+        192.0.2.1: {pg_seq: 2}
+        192.0.2.2: {pg_cluster: pg-other}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, members := range doc.Instances("") {
+		for _, m := range members {
+			if m.Name != "" {
+				t.Errorf("%s has an unexpected instance label", m.Host)
+			}
+		}
+	}
+}
+
+func TestNodeInstancesNamedMapsAndRedisPorts(t *testing.T) {
+	doc, err := Parse("test", []byte(`all:
+  vars:
+    juice_instances:
+      logs: {path: /logs, port: 9567, meta: 'postgres://SECRET'}
+      data: {path: /data, port: 9568, data: !vault SECRET}
+  children:
+    cache:
+      vars: {redis_cluster: cache}
+      hosts:
+        192.0.2.1:
+          redis_node: 2
+          port: 9876
+          redis_instances:
+            6379: {state: create, token: SECRET}
+            6380: {replica_of: '192.0.2.1 6379'}
+            0: {}
+            invalid: {}
+        192.0.2.2: {redis_node: 3, redis_instances: {}, juice_instances: {}}
+    platform:
+      hosts:
+        192.0.2.1: {mysql_cluster: my_db.test, mysql_seq: 3, mongo_cluster: doc, mongo_seq: 5}
+        192.0.2.2: {apps: {admin: {conf: {token: SECRET}}}, kafka_cluster: kf.invalid, kafka_seq: 1}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := doc.Instances("")
+	if all["mysql"][0].Name != "my_db.test-3" || all["mongo"][0].Name != "doc-5" ||
+		all["kafka"][0].Name != "" || all["app"][0].Name != "admin" ||
+		all["redis"][0].Name != "cache-2" || all["redis"][1].Name != "cache-3" {
+		t.Fatal(all)
+	}
+	ports := doc.Instances("redis")["redis"]
+	if len(ports) != 3 || ports[0].Name != "cache-2-6379" || ports[1].Name != "cache-2-6380" || ports[2].Name != "" ||
+		strings.Join(ports[0].Settings, " ") != "redis_node=2 port=6379 state=create token=<hidden>" ||
+		strings.Join(ports[1].Settings, " ") != "redis_node=2 port=6380 replica_of=192.0.2.1:6379" {
+		t.Fatal(ports)
+	}
+	volumes := doc.Instances("juice")["juice"]
+	if len(volumes) != 2 || volumes[0].Group != "all" || volumes[0].Name != "logs" || volumes[1].Name != "data" ||
+		strings.Join(volumes[0].Settings, " ") != "path=/logs port=9567 meta=<hidden>" ||
+		strings.Join(volumes[1].Settings, " ") != "path=/data port=9568 data=<hidden>" {
+		t.Fatal(volumes)
+	}
+}
+
 func TestDeclaredTopology(t *testing.T) {
 	const raw = `all:
   hosts: {192.0.2.2: {}}

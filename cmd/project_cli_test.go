@@ -117,8 +117,10 @@ func TestInventorySummaryCLI(t *testing.T) {
 	projectFile(t, dir, "cluster/pigsty.yml", `all:
   children:
     infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+    etcd: {hosts: {192.0.2.1: {etcd_seq: 2}}}
+    minio: {hosts: {192.0.2.1: {minio_seq: 3}}, vars: {minio_cluster: minio}}
     pg-main:
-      vars: {pg_cluster: pg-main, pg_admin_password: PRIVATE_SENTINEL}
+      vars: {pg_cluster: pg-meta, pg_admin_password: PRIVATE_SENTINEL}
       hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}, 10.10.10.21: {pg_seq: 2, pg_role: replica}}
 `, 0600)
 	for _, empty := range []string{"--inventory=", "--home="} {
@@ -132,13 +134,22 @@ func TestInventorySummaryCLI(t *testing.T) {
 			Groups    []json.RawMessage
 		}
 	}
-	if err := json.Unmarshal([]byte(out), &r); err != nil || !r.Data.Draft || r.Data.HostCount != 2 || len(r.Data.Groups) != 2 || !strings.Contains(out, "primary") {
+	if err := json.Unmarshal([]byte(out), &r); err != nil || !r.Data.Draft || r.Data.HostCount != 2 || len(r.Data.Groups) != 4 || !strings.Contains(out, "primary") {
 		t.Fatal(out)
 	}
-	for _, format := range []string{"text", "yaml"} {
-		if s := projectCLI(t, dir, 0, "-o", format, "inv", "summary", "-H", "cluster"); !strings.Contains(s, "pg-main") || !strings.Contains(s, "replica") {
+	for _, s := range []string{out, projectCLI(t, dir, 0, "-o", "yaml", "inv", "summary", "-H", "cluster")} {
+		if !strings.Contains(s, "pg-main") || !strings.Contains(s, "replica") || !strings.Contains(s, "example_hosts") || strings.Contains(s, "pg-meta") {
 			t.Fatal(s)
 		}
+	}
+	plain := projectCLI(t, dir, 0, "inv", "summary", "-H", "cluster")
+	table := strings.Join(strings.Fields(plain), " ")
+	if !strings.Contains(table, "│ NODE PGSQL INFRA ETCD MINIO │") ||
+		!strings.Contains(table, "│ 192.0.2.1 pg-meta-1 (primary) infra-1 etcd-2 minio-3 │") ||
+		!strings.Contains(table, "│ 10.10.10.21 pg-meta-2 (replica) - - - │") ||
+		strings.Count(plain, "192.0.2.1") != 1 || strings.Contains(plain, "Draft") ||
+		strings.Contains(plain, "Review before deployment") || strings.Contains(plain, "\x1b") {
+		t.Fatal(plain)
 	}
 	var large strings.Builder
 	large.WriteString("all:\n  children:\n")
@@ -146,7 +157,8 @@ func TestInventorySummaryCLI(t *testing.T) {
 		fmt.Fprintf(&large, "    group%d: {hosts: {192.0.2.%d: {}}}\n", i, i)
 	}
 	projectFile(t, dir, "large.yml", large.String(), 0600)
-	if out := projectCLI(t, dir, 0, "inv", "summary", "-i", "large.yml"); !strings.Contains(out, "Showing 12 of 13 groups") || strings.Contains(out, "group13") {
+	if out := projectCLI(t, dir, 0, "inv", "summary", "-i", "large.yml"); strings.Count(out, "192.0.2.") != 13 ||
+		!strings.Contains(out, "192.0.2.13") || strings.Index(out, "192.0.2.9") > strings.Index(out, "192.0.2.10") {
 		t.Fatal(out)
 	}
 	if out := projectCLI(t, dir, 0, "-o", "json", "inv", "summary", "-i", "large.yml"); !strings.Contains(out, "group13") {
