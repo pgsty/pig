@@ -14,8 +14,6 @@ var (
 	patroniDBSU       string
 	patroniSetYes     bool
 	patroniSetPlan    bool
-	patroniLogFollow  bool
-	patroniLogLines   int
 	patroniLogDir     string
 	patroniConfigFile string
 	patroniDCSURL     string
@@ -70,11 +68,7 @@ func registerPatroniCommand() *cobra.Command {
 	patroniSetCmd.Flags().BoolVar(&patroniSetPlan, "plan", false, "show the translated command without changing configuration")
 
 	patroniLogCmd.PersistentFlags().StringVar(&patroniLogDir, "log-dir", "", "log directory (default: selected config log.dir, then /pg/log/patroni)")
-	patroniLogCmd.Flags().BoolVarP(&patroniLogFollow, "follow", "f", false, "follow log output")
-	patroniLogCmd.Flags().IntVarP(&patroniLogLines, "lines", "n", 50, "number of lines to show")
-	patroniLogTailCmd.Flags().IntVarP(&patroniLogLines, "lines", "n", 50, "number of lines to show")
-	patroniLogTailCmd.Flags().BoolP("follow", "f", false, "(no-op: tail always follows)")
-	patroniLogCatCmd.Flags().IntVarP(&patroniLogLines, "lines", "n", 50, "number of lines to show")
+	registerLogReader(patroniLogCmd, patroniLogCatCmd, patroniLogTailCmd, output.MODULE_PT, "pig pt log show", readPtLog)
 	patroniLogGrepCmd.Flags().IntP("lines", "n", 0, "search only the last N lines")
 
 	patroniLogCmd.AddCommand(patroniLogCatCmd, patroniLogTailCmd, patroniLogGrepCmd)
@@ -97,33 +91,15 @@ func registerPatroniCommand() *cobra.Command {
 }
 
 func patroniCommandPreRun(cmd *cobra.Command, args []string) error {
-	if err := commandModulePreRun(cmd, args); err != nil {
-		return err
-	}
 	if patroniEmptyFlagProvided(cmd, "dcs-url", patroniDCSURL) || patroniEmptyFlagProvided(cmd, "dcs", patroniDCSURL) {
-		return structuredParamError(
-			output.MODULE_PT,
-			"pig patroni",
-			"invalid --dcs-url",
-			"--dcs-url must not be empty or whitespace-only",
-			nil,
-			nil,
-		)
+		return preRunParamError(output.MODULE_PT, cmd, "invalid --dcs-url", "--dcs-url must not be empty or whitespace-only")
 	}
-	// A native passthrough has no Pig structured representation. Reject it
-	// before config probing or process execution.
-	if cmd == patroniCmd && len(args) > 0 && config.IsStructuredOutput() {
-		return structuredParamError(
-			output.MODULE_PT,
-			"pig patroni",
-			"native patronictl forwarding supports text output only",
-			"use Patronictl's native output option after its command token",
-			nil,
-			nil,
-		)
+	// Only PIG flags before the native boundary participate in this check.
+	if cmd == patroniCmd && len(args) > 0 && validateOutputFormat(outputFormat) != config.OUTPUT_TEXT {
+		return preRunParamError(output.MODULE_PT, cmd, "native patronictl forwarding supports text output only",
+			"use Patronictl's native output option after its command token")
 	}
-
-	return nil
+	return commandModulePreRun(cmd, args)
 }
 
 func patroniOptions() patroni.CommandOptions {
@@ -138,8 +114,6 @@ func patroniEmptyFlagProvided(cmd *cobra.Command, name, value string) bool {
 	return flag != nil && flag.Changed && strings.TrimSpace(value) == ""
 }
 
-func patroniLogNeedsConfig() bool { return patroniLogDir == "" }
-
 func resolvedPatroniOptions() (patroni.CommandOptions, error) {
 	opts, err := patroniOptions().Resolved(utils.GetDBSU(patroniDBSU))
 	if err != nil && config.IsStructuredOutput() {
@@ -149,18 +123,26 @@ func resolvedPatroniOptions() (patroni.CommandOptions, error) {
 	return opts, err
 }
 
-// Each config-aware helper selects its configuration once. Native execution
-// resolves it after looking up patronictl, and service commands run directly.
-func withPatroniConfig(needsConfig func() bool, run func(*cobra.Command, []string, patroni.CommandOptions) error) func(*cobra.Command, []string) error {
-	return func(cmd *cobra.Command, args []string) error {
-		if needsConfig != nil && !needsConfig() {
-			return run(cmd, args, patroniOptions())
-		}
-		opts, err := resolvedPatroniOptions()
-		if err != nil {
-			return err
-		}
-		return run(cmd, args, opts)
+func patroniLogOptions() (patroni.CommandOptions, error) {
+	if patroniLogDir != "" {
+		return patroniOptions(), nil
+	}
+	return resolvedPatroniOptions()
+}
+
+func readPtLog(mode logMode, _ string, lines int) error {
+	opts, err := patroniLogOptions()
+	if err != nil {
+		return err
+	}
+	dbsu := utils.GetDBSU(patroniDBSU)
+	switch mode {
+	case logFollow:
+		return opts.LogTail(patroniLogDir, dbsu, lines)
+	case logJSONL:
+		return opts.LogShowJSONL(patroniLogDir, dbsu, lines)
+	default:
+		return opts.LogCat(opts.LogDir(patroniLogDir, dbsu), dbsu, lines)
 	}
 }
 
@@ -235,20 +217,6 @@ var patroniLogCmd = &cobra.Command{
 	Short:       "View patroni logs",
 	Annotations: ancsAnn("pig patroni log", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.NoArgs,
-	RunE: withPatroniConfig(patroniLogNeedsConfig, func(cmd *cobra.Command, args []string, opts patroni.CommandOptions) error {
-		if patroniLogFollow {
-			return runLogStream(output.MODULE_PT, "pig patroni log", "pig pt log show", patroniLogLines, args,
-				map[string]interface{}{"follow": true, "lines": patroniLogLines}, func() error {
-					return opts.LogTail(patroniLogDir, utils.GetDBSU(patroniDBSU), patroniLogLines)
-				})
-		}
-		return runLogSnapshot("pig pt log", patroniLogLines,
-			func() error { return opts.LogShowJSONL(patroniLogDir, utils.GetDBSU(patroniDBSU), patroniLogLines) },
-			func() error {
-				logDir := opts.LogDir(patroniLogDir, utils.GetDBSU(patroniDBSU))
-				return opts.LogCat(logDir, utils.GetDBSU(patroniDBSU), patroniLogLines)
-			})
-	}),
 }
 
 var patroniLogCatCmd = &cobra.Command{
@@ -257,14 +225,6 @@ var patroniLogCatCmd = &cobra.Command{
 	Short:       "Output recent patroni logs",
 	Annotations: ancsAnn("pig patroni log show", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.NoArgs,
-	RunE: withPatroniConfig(patroniLogNeedsConfig, func(cmd *cobra.Command, args []string, opts patroni.CommandOptions) error {
-		return runLogSnapshot("pig pt log show", patroniLogLines,
-			func() error { return opts.LogShowJSONL(patroniLogDir, utils.GetDBSU(patroniDBSU), patroniLogLines) },
-			func() error {
-				logDir := opts.LogDir(patroniLogDir, utils.GetDBSU(patroniDBSU))
-				return opts.LogCat(logDir, utils.GetDBSU(patroniDBSU), patroniLogLines)
-			})
-	}),
 }
 
 var patroniLogTailCmd = &cobra.Command{
@@ -273,12 +233,6 @@ var patroniLogTailCmd = &cobra.Command{
 	Short:       "Tail patroni logs",
 	Annotations: ancsAnn("pig patroni log tail", "query", "volatile", "safe", true, "safe", "none", "dbsu", 0),
 	Args:        cobra.NoArgs,
-	RunE: withPatroniConfig(patroniLogNeedsConfig, func(cmd *cobra.Command, args []string, opts patroni.CommandOptions) error {
-		return runLogStream(output.MODULE_PT, "pig patroni log tail", "pig pt log show", patroniLogLines, args,
-			map[string]interface{}{"lines": patroniLogLines}, func() error {
-				return opts.LogTail(patroniLogDir, utils.GetDBSU(patroniDBSU), patroniLogLines)
-			})
-	}),
 }
 
 var patroniLogGrepCmd = &cobra.Command{
@@ -287,7 +241,7 @@ var patroniLogGrepCmd = &cobra.Command{
 	Short:       "Search patroni log files",
 	Annotations: ancsAnn("pig patroni log grep", "query", "volatile", "safe", true, "safe", "none", "dbsu", 5000),
 	Args:        cobra.ExactArgs(1),
-	RunE: withPatroniConfig(patroniLogNeedsConfig, func(cmd *cobra.Command, args []string, opts patroni.CommandOptions) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		lines := 0
 		if cmd.Flags().Changed("lines") {
 			lines, _ = cmd.Flags().GetInt("lines")
@@ -295,19 +249,16 @@ var patroniLogGrepCmd = &cobra.Command{
 				return err
 			}
 		}
-		logDir := opts.LogDir(patroniLogDir, utils.GetDBSU(patroniDBSU))
-		if config.IsStructuredOutput() {
-			return structuredParamError(
-				output.MODULE_PT,
-				"pig patroni log grep",
-				"log grep is not supported in structured output",
-				"use VictoriaLogs for structured log filtering",
-				args,
-				map[string]interface{}{"log_dir": logDir, "lines": lines},
-			)
+		if err := rejectStructuredLogGrep(cmd, output.MODULE_PT); err != nil {
+			return err
 		}
-		return opts.LogGrep(logDir, utils.GetDBSU(patroniDBSU), args[0], lines)
-	}),
+		opts, err := patroniLogOptions()
+		if err != nil {
+			return err
+		}
+		dbsu := utils.GetDBSU(patroniDBSU)
+		return opts.LogGrep(opts.LogDir(patroniLogDir, dbsu), dbsu, args[0], lines)
+	},
 }
 
 var patroniStatusCmd = &cobra.Command{
@@ -316,13 +267,17 @@ var patroniStatusCmd = &cobra.Command{
 	Short:       "Show local Patroni and cluster status",
 	Annotations: ancsAnn("pig patroni status", "query", "stable", "safe", true, "safe", "none", "dbsu", 3000),
 	Args:        cobra.NoArgs,
-	RunE: withPatroniConfig(nil, func(cmd *cobra.Command, args []string, opts patroni.CommandOptions) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts, err := resolvedPatroniOptions()
+		if err != nil {
+			return err
+		}
 		dbsu := utils.GetDBSU(patroniDBSU)
 		if config.IsStructuredOutput() {
 			return handleAuxResult(opts.StatusResult(dbsu))
 		}
 		return opts.Status(dbsu)
-	}),
+	},
 }
 
 var patroniStartCmd = &cobra.Command{

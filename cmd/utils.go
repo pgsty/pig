@@ -577,52 +577,79 @@ func rejectUnsupportedLogOutputFormat(command string) error {
 	case config.OUTPUT_TEXT, config.OUTPUT_JSON:
 		return nil
 	case config.OUTPUT_YAML, config.OUTPUT_JSON_PRETTY:
-		return fmt.Errorf("%s supports structured log output only with -o json (JSONL); use -o text or -o json", command)
+		return fmt.Errorf("%s supports structured log output only with -o json (JSONL), use -o text or -o json", command)
 	default:
 		return nil
 	}
 }
 
-// runLogSnapshot is the shared output policy for bounded log reads. Backends
-// keep their own file discovery and parsing; this helper only owns the common
-// line validation and text-versus-JSONL dispatch.
-func runLogSnapshot(command string, lines int, jsonl, text func() error) error {
-	if err := validateLogLines(lines); err != nil {
-		return err
+type logMode int
+
+const (
+	logText logMode = iota
+	logJSONL
+	logFollow
+)
+
+// The default log command and its show/tail subcommands share one reader.
+// Resolve files, users and service configuration only after selecting a valid mode.
+func registerLogReader(root, show, tail *cobra.Command, module int, snapshot string, read func(logMode, string, int) error) {
+	root.Flags().BoolP("follow", "f", false, "follow log output")
+	tail.Flags().BoolP("follow", "f", false, "(no-op: tail always follows)")
+	run := func(cmd *cobra.Command, args []string) error {
+		lines, _ := cmd.Flags().GetInt("lines")
+		if err := validateLogLines(lines); err != nil {
+			if !config.IsStructuredOutput() {
+				return runtimeCommandError(cmd, &utils.ExitCodeError{Code: output.ExitCode(output.CodeSystemInvalidArgs), Err: err})
+			}
+			return handleAuxResult(output.Fail(output.CodeSystemInvalidArgs, err.Error()))
+		}
+		file := firstArg(args)
+		follow, _ := cmd.Flags().GetBool("follow")
+		if cmd == tail || follow {
+			if config.IsStructuredOutput() {
+				params := map[string]any{"lines": lines}
+				if cmd == root {
+					params["follow"] = true
+				}
+				if module == output.MODULE_PG && cmd == tail {
+					params["file"] = file
+				}
+				return structuredParamError(module, cmd.CommandPath(),
+					"streaming log output is not supported in structured output",
+					fmt.Sprintf("use '%s -n N -o json' for a structured snapshot", snapshot), args, params)
+			}
+			return runtimeCommandError(cmd, read(logFollow, file, lines))
+		}
+		if err := rejectUnsupportedLogOutputFormat(cmd.CommandPath()); err != nil {
+			return handleAuxResult(output.Fail(output.CodeSystemInvalidArgs, err.Error()))
+		}
+		if isJSONLogOutput() {
+			return read(logJSONL, file, lines)
+		}
+		return runtimeCommandError(cmd, read(logText, file, lines))
 	}
-	if err := rejectUnsupportedLogOutputFormat(command); err != nil {
-		return err
+	for _, c := range []*cobra.Command{root, show, tail} {
+		if root.PersistentFlags().Lookup("lines") == nil {
+			c.Flags().IntP("lines", "n", 50, "number of lines to show")
+		}
+		c.RunE = run
 	}
-	if isJSONLogOutput() {
-		return jsonl()
-	}
-	return text()
 }
 
-// runLogStream is the shared policy for follow/tail commands. Streaming stays
-// text-only; structured callers receive a stable typed parameter error that
-// points to the corresponding bounded snapshot command.
-func runLogStream(module int, command, snapshotCommand string, lines int, args []string, params map[string]interface{}, stream func() error) error {
-	if err := validateLogLines(lines); err != nil {
-		return err
+func rejectStructuredLogGrep(cmd *cobra.Command, module int) error {
+	if !config.IsStructuredOutput() {
+		return nil
 	}
-	if config.IsStructuredOutput() {
-		return structuredParamError(
-			module,
-			command,
-			"streaming log output is not supported in structured output",
-			fmt.Sprintf("use '%s -n N -o json' for a structured snapshot", snapshotCommand),
-			args,
-			params,
-		)
-	}
-	return stream()
+	// A search expression can contain a literal from a sensitive log entry.
+	return structuredParamError(module, cmd.CommandPath(), "log grep is not supported in structured output",
+		"use VictoriaLogs for structured log filtering", nil, nil)
 }
 
 func captureLegacyOutputUnlocked(fn func() error, limit int) (captured string, truncated bool, runErr error) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
-		return "", false, fn()
+		return "", false, fmt.Errorf("cannot isolate command output: %w", err)
 	}
 
 	oldStdout := os.Stdout

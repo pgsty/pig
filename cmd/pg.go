@@ -58,8 +58,6 @@ var (
 	pgPromotePlan    bool
 
 	// log flags
-	pgLogNum            int
-	pgLogFollow         bool
 	pgLogGrepIgnoreCase bool
 	pgLogGrepContext    int
 
@@ -580,9 +578,8 @@ func registerPgControlCommands() {
 func registerPgLogCommands() {
 	// Log command flags
 	pgLogCmd.PersistentFlags().StringVar(&pgConfig.LogDir, "log-dir", "", "log directory (default: /pg/log/postgres)")
-	pgLogCmd.Flags().BoolVarP(&pgLogFollow, "follow", "f", false, "follow log output")
-	pgLogCmd.PersistentFlags().IntVarP(&pgLogNum, "lines", "n", 50, "number of lines")
-	pgLogTailCmd.Flags().BoolP("follow", "f", false, "(no-op: tail always follows)")
+	pgLogCmd.PersistentFlags().IntP("lines", "n", 50, "number of lines")
+	registerLogReader(pgLogCmd, pgLogCatCmd, pgLogTailCmd, output.MODULE_PG, "pig pg log show", readPgLog)
 	pgLogGrepCmd.Flags().BoolVar(&pgLogGrepIgnoreCase, "ignore-case", false, "ignore case")
 	pgLogGrepCmd.Flags().IntVarP(&pgLogGrepContext, "context", "C", 0, "show N lines of context")
 
@@ -1303,19 +1300,6 @@ var pgLogCmd = &cobra.Command{
 	  pig pg log less              # open in less
 	  pig pg log grep <pattern>    # search logs`,
 	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		if pgLogFollow {
-			return runLogStream(output.MODULE_PG, "pig postgres log", "pig pg log show", pgLogNum, args,
-				map[string]interface{}{"follow": pgLogFollow, "lines": pgLogNum}, func() error {
-					return postgres.LogTail(postgres.GetLogDir(pgConfig), "", pgLogNum, postgres.GetDbSU(pgConfig))
-				})
-		}
-		return runPgLogSnapshot("pig pg log", "pig postgres log", "", args, map[string]interface{}{
-			"log_dir": postgres.GetLogDir(pgConfig),
-			"follow":  pgLogFollow,
-			"lines":   pgLogNum,
-		})
-	},
 }
 
 var pgLogListCmd = &cobra.Command{
@@ -1339,13 +1323,6 @@ var pgLogTailCmd = &cobra.Command{
 	Aliases:     []string{"t", "f"},
 	Annotations: ancsAnn("pig postgres log tail", "query", "volatile", "safe", true, "safe", "none", "dbsu", 0),
 	Args:        cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		file := firstArg(args)
-		return runLogStream(output.MODULE_PG, "pig postgres log tail", "pig pg log show", pgLogNum, args,
-			map[string]interface{}{"file": file, "lines": pgLogNum}, func() error {
-				return postgres.LogTail(postgres.GetLogDir(pgConfig), file, pgLogNum, postgres.GetDbSU(pgConfig))
-			})
-	},
 }
 
 var pgLogCatCmd = &cobra.Command{
@@ -1354,14 +1331,6 @@ var pgLogCatCmd = &cobra.Command{
 	Aliases:     []string{"cat", "c"},
 	Annotations: ancsAnn("pig postgres log show", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		file := firstArg(args)
-		return runPgLogSnapshot("pig pg log show", "pig postgres log show", file, args, map[string]interface{}{
-			"log_dir": postgres.GetLogDir(pgConfig),
-			"file":    file,
-			"lines":   pgLogNum,
-		})
-	},
 }
 
 var pgLogLessCmd = &cobra.Command{
@@ -1397,36 +1366,11 @@ var pgLogGrepCmd = &cobra.Command{
 		return cobra.RangeArgs(1, 2)(cmd, args)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		file := ""
-		if len(args) > 1 {
-			file = args[1]
-		}
-		logDir := postgres.GetLogDir(pgConfig)
-		params := map[string]interface{}{
-			"log_dir":     logDir,
-			"pattern":     args[0],
-			"file":        file,
-			"ignore_case": pgLogGrepIgnoreCase,
-			"context":     pgLogGrepContext,
-		}
-		if config.IsStructuredOutput() {
-			return structuredParamError(
-				output.MODULE_PG,
-				"pig postgres log grep",
-				"log grep is not supported in structured output",
-				"use VictoriaLogs for structured log filtering",
-				args,
-				params,
-			)
-		}
-		return runLegacyStructured(output.MODULE_PG, "pig postgres log grep", args, params, func() error {
-			err := postgres.LogGrep(logDir, args[0], file, pgLogGrepIgnoreCase, pgLogGrepContext, postgres.GetDbSU(pgConfig))
-			if utils.IsSilentExit(err) {
-				cmd.SilenceErrors = true
-				cmd.SilenceUsage = true
-			}
+		if err := rejectStructuredLogGrep(cmd, output.MODULE_PG); err != nil {
 			return err
-		})
+		}
+		err := postgres.LogGrep(postgres.GetLogDir(pgConfig), args[0], firstArg(args[1:]), pgLogGrepIgnoreCase, pgLogGrepContext, postgres.GetDbSU(pgConfig))
+		return silenceCobraOnSilentExit(cmd, err)
 	},
 }
 
@@ -1757,15 +1701,16 @@ func pgKillOptions(cmd *cobra.Command) *postgres.KillOptions {
 	}
 }
 
-func runPgLogSnapshot(cmdLabel, legacyCmd, file string, args []string, params map[string]interface{}) error {
-	logDir, dbsu := postgres.GetLogDir(pgConfig), postgres.GetDbSU(pgConfig)
-	return runLogSnapshot(cmdLabel, pgLogNum,
-		func() error { return postgres.LogShowJSONL(logDir, file, pgLogNum, dbsu) },
-		func() error {
-			return runLegacyStructured(output.MODULE_PG, legacyCmd, args, params, func() error {
-				return postgres.LogCat(logDir, file, pgLogNum, dbsu)
-			})
-		})
+func readPgLog(mode logMode, file string, lines int) error {
+	dir, dbsu := postgres.GetLogDir(pgConfig), postgres.GetDbSU(pgConfig)
+	switch mode {
+	case logFollow:
+		return postgres.LogTail(dir, file, lines, dbsu)
+	case logJSONL:
+		return postgres.LogShowJSONL(dir, file, lines, dbsu)
+	default:
+		return postgres.LogCat(dir, file, lines, dbsu)
+	}
 }
 
 func currentPgMaintOptions() postgres.MaintOptions {

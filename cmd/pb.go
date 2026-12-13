@@ -156,12 +156,7 @@ func registerPbFlags() {
 	// Control flags
 	pbStopCmd.Flags().BoolVarP(&pbStopForce, "force", "f", false, "terminate running operations")
 
-	// Log flags
-	pbLogCmd.Flags().IntVarP(&pbLogLines, "lines", "n", 50, "number of lines to show")
-	pbLogCmd.Flags().BoolVarP(&pbLogFollow, "follow", "f", false, "follow log output")
-	pbLogTailCmd.Flags().IntVarP(&pbLogLines, "lines", "n", 50, "number of lines to show")
-	pbLogTailCmd.Flags().BoolP("follow", "f", false, "(no-op: tail always follows)")
-	pbLogCatCmd.Flags().IntVarP(&pbLogLines, "lines", "n", 50, "number of lines to show")
+	registerLogReader(pbLogCmd, pbLogCatCmd, pbLogTailCmd, output.MODULE_PB, "pig pb log show", readPbLog)
 }
 
 func registerPbCommands() {
@@ -514,11 +509,6 @@ var pbStopCmd = &cobra.Command{
 // Log Commands
 // ============================================================================
 
-var (
-	pbLogLines  int
-	pbLogFollow bool
-)
-
 var pbLogCmd = &cobra.Command{
 	Use:         "log",
 	Aliases:     []string{"l"},
@@ -535,15 +525,6 @@ subcommand for real-time output.`,
 	  pig pb log tail                  # follow latest log
 	  pig pb log show                  # show latest log content`,
 	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		params := map[string]interface{}{"follow": pbLogFollow, "lines": pbLogLines}
-		if pbLogFollow {
-			return runLogStream(output.MODULE_PB, "pig pgbackrest log", "pig pb log show", pbLogLines, args, params, func() error {
-				return pgbackrest.LogTail(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
-			})
-		}
-		return runPbLogSnapshot("pig pb log", "pig pgbackrest log", args, params)
-	},
 }
 
 var pbLogListCmd = &cobra.Command{
@@ -565,12 +546,6 @@ var pbLogTailCmd = &cobra.Command{
 	Short:       "Tail latest pgBackRest log file",
 	Annotations: ancsAnn("pig pgbackrest log tail", "query", "volatile", "safe", true, "safe", "none", "dbsu", 0),
 	Args:        cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLogStream(output.MODULE_PB, "pig pgbackrest log tail", "pig pb log show", pbLogLines, args,
-			map[string]interface{}{"lines": pbLogLines}, func() error {
-				return pgbackrest.LogTail(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
-			})
-	},
 }
 
 var pbLogCatCmd = &cobra.Command{
@@ -579,9 +554,6 @@ var pbLogCatCmd = &cobra.Command{
 	Short:       "Show latest pgBackRest log content",
 	Annotations: ancsAnn("pig pgbackrest log show", "query", "volatile", "safe", true, "safe", "none", "dbsu", 500),
 	Args:        cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return runPbLogSnapshot("pig pb log show", "pig pgbackrest log show", args, map[string]interface{}{"lines": pbLogLines})
-	},
 }
 
 // ============================================================================
@@ -795,12 +767,14 @@ explicitly: auto-detection never selects a deletion target.`,
 	},
 }
 
-func runPbLogSnapshot(cmdLabel, legacyCmd string, args []string, params map[string]interface{}) error {
-	return runLogSnapshot(cmdLabel, pbLogLines,
-		func() error { return pgbackrest.LogShowJSONL(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines) },
-		func() error {
-			return runLegacyStructured(output.MODULE_PB, legacyCmd, args, params, func() error {
-				return pgbackrest.LogCat(pbConfig.ConfigPath, pbConfig.DbSU, "", pbLogLines)
-			})
-		})
+func readPbLog(mode logMode, file string, lines int) error {
+	path, dbsu := pbConfig.ConfigPath, pbConfig.DbSU
+	switch mode {
+	case logFollow:
+		return pgbackrest.LogTail(path, dbsu, file, lines)
+	case logJSONL:
+		return pgbackrest.LogShowJSONL(path, dbsu, file, lines)
+	default:
+		return pgbackrest.LogCat(path, dbsu, file, lines)
+	}
 }

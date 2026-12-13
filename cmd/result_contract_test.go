@@ -31,6 +31,32 @@ func checkResult(t *testing.T, format, raw string, code int) output.Result {
 	return result
 }
 
+func TestNativeTextDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		exit int
+		want string
+	}{
+		{"pe get --port PRIVATE_SENTINEL", 2, "--port must be between"},
+		{"pe get --port -2", 2, "--port must be between"},
+		{"pg stop --mode bogus --plan", 2, "invalid stop mode"},
+		{"pg log -n 0", 2, "lines must be positive"},
+		{"pb log show -n 0", 2, "lines must be positive"},
+		{"pt log tail -n -1", 2, "lines must be positive"},
+		{"pb info --raw-output json", 1, "--raw-output can only be used with --raw"},
+		{"pb info --raw --raw-output bad", 1, "invalid --raw-output"},
+		{"pb info --raw -c missing", 1, "pgBackRest config not found"},
+		{"pb backup --force -c missing", 1, "pgBackRest config not found"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			out, diagnostic := projectCLIStreams(t, t.TempDir(), tc.exit, "", strings.Fields(tc.args)...)
+			if out != "" || !strings.HasPrefix(diagnostic, "Error: "+tc.want) || strings.Count(diagnostic, "\n") != 1 {
+				t.Fatalf("stdout=%q stderr=%q", out, diagnostic)
+			}
+		})
+	}
+}
+
 func TestPgPromoteCancellationPrintedOnce(t *testing.T) {
 	for _, input := range []string{"no\n", ""} {
 		dir := t.TempDir()
@@ -256,5 +282,54 @@ func TestPgStoppedAcrossFormats(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestValidationBeforeProbes(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		code int
+	}{
+		{"pg stop --mode bogus --plan", output.GenericParamError(output.MODULE_PG)},
+		{"pg restart --mode bogus --plan", output.GenericParamError(output.MODULE_PG)},
+		{"pg tune --cpu -1", output.GenericParamError(output.MODULE_PG)},
+		{"pt log -n 0", output.CodeSystemInvalidArgs},
+	} {
+		for _, format := range resultFormats {
+			t.Run(tc.args+"/"+format, func(t *testing.T) {
+				dir := t.TempDir()
+				got := projectCLI(t, dir, 2, append([]string{"-o", format}, strings.Fields(tc.args)...)...)
+				if format != "text" {
+					checkResult(t, format, got, tc.code)
+				}
+				if _, err := os.Stat(filepath.Join(dir, ".pig", "config.yml")); !os.IsNotExist(err) {
+					t.Fatal("validation created configuration")
+				}
+			})
+		}
+	}
+}
+
+func TestStructuredBoundariesBeforeNativeLookup(t *testing.T) {
+	for _, tc := range []struct {
+		args, format string
+		code         int
+	}{
+		{"pt list", "json", output.GenericParamError(output.MODULE_PT)},
+		{"pt log show", "yaml", output.CodeSystemInvalidArgs},
+		{"pt log -f", "json", output.GenericParamError(output.MODULE_PT)},
+		{"pt log grep PRIVATE_SENTINEL", "yaml", output.GenericParamError(output.MODULE_PT)},
+		{"pg log grep PRIVATE_SENTINEL", "json", output.GenericParamError(output.MODULE_PG)},
+		{"pb log show", "json-pretty", output.CodeSystemInvalidArgs},
+		{"pg log show", "yaml", output.CodeSystemInvalidArgs},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.args == "pt list" {
+				projectFile(t, dir, ".pig/config.yml", "broken: [", 0600)
+			}
+			raw := projectCLI(t, dir, 2, append([]string{"-o", tc.format}, strings.Fields(tc.args)...)...)
+			checkResult(t, tc.format, raw, tc.code)
+		})
 	}
 }

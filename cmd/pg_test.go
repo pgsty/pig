@@ -608,6 +608,8 @@ func TestCommonLogCommandsExposeConsistentSnapshotAndTailAPI(t *testing.T) {
 		cmd  *cobra.Command
 	}{
 		{name: "pg", cmd: pgLogCmd},
+		{name: "pb", cmd: pbLogCmd},
+		{name: "pt", cmd: patroniLogCmd},
 	}
 
 	for _, tt := range tests {

@@ -441,8 +441,6 @@ func resetPtTestState() {
 	patroniDBSU = ""
 	patroniSetYes = false
 	patroniSetPlan = false
-	patroniLogFollow = false
-	patroniLogLines = 50
 	patroniLogDir = ""
 	patroniConfigFile = ""
 	patroniDCSURL = ""
