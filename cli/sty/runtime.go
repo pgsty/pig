@@ -202,7 +202,8 @@ type DeployOptions struct {
 	Progress                        string
 	Structured                      bool
 	Verbosity                       int
-	NoLog                           bool
+	NoLog, NoStatus                 bool
+	Report                          *DeployReport
 	inventoryRevision               string
 }
 

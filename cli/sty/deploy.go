@@ -36,7 +36,8 @@ const (
 	deployNativeStream
 )
 
-// RawOutput gives Ansible the terminal at high verbosity in text mode.
+// RawOutput gives Ansible the terminal at -vvv and -vvvv. A structured
+// request always owns stdout and keeps the post-deploy service checks.
 func (opts DeployOptions) RawOutput() bool {
 	return !opts.Structured && (opts.Progress == "raw" || opts.Verbosity >= deployNativeStream)
 }
@@ -58,7 +59,7 @@ func (opts *DeployOptions) pinInventory() {
 
 func (opts *DeployOptions) prepareObservations(view *deployView) {
 	sample := view.terminal != nil && view.level >= deployHostTable && view.playbook != "slim.yml"
-	if sample {
+	if sample || !opts.RawOutput() && !opts.NoStatus {
 		opts.pinInventory()
 	}
 	if sample && opts.inventoryRevision != "" {
@@ -113,6 +114,9 @@ func runDeployment(opts DeployOptions, playbook string) (runErr error) {
 	}
 	if !opts.RawOutput() {
 		view.finish(time.Now(), err)
+		if err == nil {
+			opts.checkServices(view)
+		}
 	}
 	return err
 }

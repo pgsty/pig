@@ -84,6 +84,9 @@ func (opts DeployOptions) Plan() (*output.Plan, *output.Result) {
 		Expected: "Deploy starts immediately when --plan is omitted.",
 		Risks:    []string{"The playbook can change target hosts and the controller."},
 	}
+	if !opts.RawOutput() && !opts.NoStatus {
+		p.Verifications = []output.Check{{Name: "service status", Status: "after success", Detail: "Check declared services on observed hosts from the controller. Use --no-status to skip."}}
+	}
 	if !opts.RawOutput() && !opts.Structured && opts.Verbosity >= deployHostTable && opts.Progress != "plain" && play != "slim.yml" {
 		p.Risks = append(p.Risks, "The live board can sample repository size with read-only Ansible du commands on active infra hosts.")
 	}

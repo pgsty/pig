@@ -110,9 +110,42 @@ func (d *VerifyData) table(color bool) string {
 	return strings.Join(lines, "\n")
 }
 
+// A deployment can only probe literal hosts that returned a successful
+// task. Missing observations must not quietly drop a member from a cluster.
+type serviceScope struct {
+	playbook string
+	reached  map[string]bool
+	revision string
+}
+
+func (s serviceScope) selectChecks(checks []ServiceCheck) []ServiceCheck {
+	if s.playbook == "" {
+		return checks
+	}
+	selected := checks[:0]
+	for _, c := range checks {
+		infra := c.Service == "grafana" || c.Service == "vmetrics"
+		if s.playbook == "infra.yml" && !infra && c.Service != "inventory" {
+			continue
+		}
+		if s.playbook == "slim.yml" && (infra || c.Service == "vault" || c.Service == "minio") {
+			continue
+		}
+		if !s.reached[c.Host] && c.Status == "" {
+			c.Status, c.Detail = "unknown", "no successful task observed for this host"
+		}
+		selected = append(selected, c)
+	}
+	return selected
+}
+
 // Verify never calls Ansible, SSH, SQL, or an inventory script. A successful
 // check means only that the stated protocol or health observation passed.
 func Verify(ctx context.Context, home, path string) *output.Result {
+	return (serviceScope{}).verify(ctx, home, path)
+}
+
+func (s serviceScope) verify(ctx context.Context, home, path string) *output.Result {
 	if err := config.CheckProjectPaths(home, path); err != nil {
 		return output.Fail(output.CodeStyVerifyInvalidArgs, err.Error())
 	}
@@ -124,6 +157,8 @@ func Verify(ctx context.Context, home, path string) *output.Result {
 		return output.Fail(output.CodeStyVerifyInvalidArgs, "service checks require a static YAML inventory. Check pig inv info")
 	case err != nil || inventory.HasErrors(doc.ValidateComplete()):
 		return output.Fail(output.CodeStyInventoryInvalid, "check the static inventory with pig inv validate before verifying services")
+	case s.playbook != "" && s.revision != doc.Revision():
+		return output.Fail(output.CodeStyInventoryInvalid, "inventory changed during deployment. Review it before running pig sty status")
 	}
 	t := doc.Topology()
 	// Real labs use the template addresses. Sample credentials are never
@@ -131,7 +166,7 @@ func Verify(ctx context.Context, home, path string) *output.Result {
 	if len(t.Hosts) == 0 || t.Review.UnresolvedHosts > 0 {
 		return output.Fail(output.CodeInventoryDraft, "service checks require at least one host and literal IPv4 host keys. Check pig inv desc")
 	}
-	d := &VerifyData{Kind: "pig.sty.verify/v1", Inventory: path, Checks: probeTargets(doc, t)}
+	d := &VerifyData{Kind: "pig.sty.verify/v1", Inventory: path, Checks: s.selectChecks(probeTargets(doc, t))}
 	if d.Checks == nil {
 		d.Checks = []ServiceCheck{}
 	}
@@ -215,7 +250,8 @@ func (d *VerifyData) result() *output.Result {
 		return output.Fail(output.CodeStyVerifyIncomplete, fmt.Sprintf("Service checks incomplete · %d passed · %d unknown", d.Passed, d.Unknown)).WithData(d)
 	case d.Passed == 0:
 		d.Status = "unknown"
-		return output.Fail(output.CodeStyVerifyIncomplete, "No enabled service checks. Review declarations with pig inv desc").WithData(d)
+		d.Reason = "No enabled service checks. Review declarations with pig inv desc"
+		return output.Fail(output.CodeStyVerifyIncomplete, d.Reason).WithData(d)
 	}
 	d.Status = "passed"
 	return output.OK(fmt.Sprintf("Service checks · %d passed", d.Passed), d)

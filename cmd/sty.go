@@ -56,6 +56,7 @@ var (
 	pigstyDeployQuiet    int
 	pigstyDeployVerbose  int
 	pigstyDeployNoLog    bool
+	pigstyDeployNoStatus bool
 
 	pigstyDownloadDir string
 	pigstyVersion     string
@@ -902,14 +903,27 @@ Invocation is explicit consent: deploy starts immediately without a Pig prompt
 or --yes gate. This operation changes the target system; use Ctrl+C to interrupt
 execution if the command was invoked by mistake.
 
-Auto shows a task plan and recent events on a terminal, plain output in pipelines.
-Use -q for milestones, -qq for the recap, or -qqq for errors only.
-Use -v for host events, -vv for native output in the live window, or -vvv
-for the full native stream. Use --progress=raw for interactive plays.
+Auto shows a live board on a terminal and plain events in pipelines.
+During package downloads the live board can run read-only Ansible du samples.
+After a successful recap, check services on observed hosts from the controller.
+Use --no-status to skip. The deploy exit code describes playbook execution.
+Use pig sty status for a separate health gate.
+
+  -qqq     Report playbook errors and failed or unknown service checks
+  -qq      Print the final recap and service totals
+  -q       Show milestones and task totals without host rows
+  default  Update one row per host in the current task
+  -v       Add recent host events and individual loop results
+  -vv      Show native output below the host table or on stderr in plain mode
+  -vvv     Stream Ansible output directly, including module diagnostics
+  -vvvv    Stream Ansible output with connection debugging
+
+Each v also increases Ansible verbosity. In text mode -vvv and -vvvv
+imply --progress=raw, which supports interactive plays and skips checks.
 
 Native output and the private log in ~/.pig/logs/deploy/ may contain secrets.
 Use --no-log to disable recording. JSON and YAML return one result without
-a transcript. The recap describes this run only.
+a transcript. See data.services for the separate health result.
 `,
 	Example: `  pig sty deploy --plan
   pig sty deploy --playbook slim.yml
@@ -926,10 +940,10 @@ a transcript. The recap describes this run only.
 			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid progress mode",
 				"--progress must be auto, tui, plain, or raw", nil, nil)
 		}
-		if pigstyDeployVerbose < 0 || pigstyDeployVerbose > 3 || pigstyDeployQuiet < 0 || pigstyDeployQuiet > 3 ||
+		if pigstyDeployVerbose < 0 || pigstyDeployVerbose > 4 || pigstyDeployQuiet < 0 || pigstyDeployQuiet > 3 ||
 			pigstyDeployQuiet > 0 && (pigstyDeployVerbose > 0 || pigstyDeployProgress == "raw") {
 			return structuredParamError(output.MODULE_STY, "pig sty deploy", "invalid verbosity",
-				"use -q or -v up to three times, without mixing them or combining -q with raw", nil, nil)
+				"use up to three -q or four -v flags, without mixing them or combining -q with raw", nil, nil)
 		}
 		opts := stycli.DeployOptions{
 			ExplicitHome: cmd.Flags().Changed("home"), ExplicitInventory: cmd.Flags().Changed("inventory"),
@@ -940,6 +954,7 @@ a transcript. The recap describes this run only.
 			Structured:   config.IsStructuredOutput(),
 			Verbosity:    pigstyDeployVerbose - pigstyDeployQuiet,
 			NoLog:        pigstyDeployNoLog,
+			NoStatus:     pigstyDeployNoStatus,
 		}
 		if pigstyDeployPlan {
 			plan, failure := opts.Plan()
@@ -948,22 +963,15 @@ a transcript. The recap describes this run only.
 			}
 			return handlePlanOutput(plan)
 		}
-		if opts.Verbosity == 3 {
-			opts.Progress = "raw"
+		if opts.Structured {
+			opts.Report = &stycli.DeployReport{}
 		}
-		err := runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty deploy", "pig.sty.deploy/v1",
-			args, nil, opts.VerifyAction, legacyStructuredPolicy{RedactCapturedOutput: true, FailureHints: map[int]string{
-				output.CodeStyDeployNoHosts:           "Ansible processed no hosts. Check the playbook and pig inv desc.",
-				output.CodeStyDeployDependencyMissing: "Install ansible-playbook on the controller.",
-				output.CodeStyDeployResourceMissing:   "Check the project, inventory and playbook with pig sty deploy --plan.",
-			}}, func() error { return pigstyDeployExec(opts) })
-		if err == nil && !opts.Structured && opts.Progress != "raw" && opts.Verbosity >= 0 {
-			if next := opts.VerifyAction(); len(next) > 0 {
-				fmt.Fprintln(os.Stderr, "  → "+next[0].Command)
-			}
+		err := pigstyDeployExec(opts)
+		if opts.Structured {
+			return silentRuntimeError(cmd, handleAuxResult(opts.Result(err)))
 		}
 		code := output.StatusCodeOf(err, 0)
-		if !opts.Structured && opts.Progress != "raw" && (code == output.CodeStyDeployFailed || code == output.CodeStyDeployNoHosts) {
+		if !opts.RawOutput() && (code == output.CodeStyDeployFailed || code == output.CodeStyDeployNoHosts) {
 			return silentRuntimeError(cmd, err) // the board already printed the run outcome
 		}
 		return runtimeCommandError(cmd, err)
@@ -971,11 +979,12 @@ a transcript. The recap describes this run only.
 }
 
 func init() {
+	pigstyDeployCmd.Flags().BoolVar(&pigstyDeployNoStatus, "no-status", false, "skip the separate service checks after deployment")
 	pigstyDeployCmd.Flags().BoolVar(&pigstyDeployPlan, "plan", false, "preview local inputs and declared scope without running Ansible")
 	pigstyDeployCmd.Flags().StringVar(&pigstyDeployPlaybook, "playbook", "", "select deploy.yml, slim.yml or infra.yml")
 	pigstyDeployCmd.Flags().StringVar(&pigstyDeployProgress, "progress", "auto", "progress display: auto, tui, plain, raw")
 	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployQuiet, "quiet", "q", "reduce output: milestones, recap, errors only")
-	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployVerbose, "verbose", "v", "increase detail: host events, native tail, full Ansible output")
+	pigstyDeployCmd.Flags().CountVarP(&pigstyDeployVerbose, "verbose", "v", "increase detail: events, native tail, full output, connection debugging")
 	pigstyDeployCmd.Flags().BoolVar(&pigstyDeployNoLog, "no-log", false, "do not save the private Ansible transcript")
 	pigstyInitCmd.Flags().StringVarP(&pigstyInitPath, "path", "p", "~/pigsty", "target directory")
 	pigstyInitCmd.Flags().BoolVarP(&pigstyInitForce, "force", "f", false, "overwrite existing pigsty (false by default)")

@@ -306,6 +306,40 @@ func TestDeployDetailLevels(t *testing.T) {
 	}
 }
 
+func TestDeployLevelPlans(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pigsty.yml")
+	setupFile(t, path, setupTemplate)
+	setupFile(t, filepath.Join(dir, "deploy.yml"), "- hosts: all\n")
+	for _, tc := range []struct {
+		level                                  int
+		mode                                   string
+		structured, noStatus, checks, sampling bool
+	}{
+		{-1, "tui", false, false, true, false},
+		{0, "auto", false, false, true, true},
+		{1, "plain", false, false, true, false},
+		{2, "tui", false, true, false, true},
+		{3, "auto", false, false, false, false},
+		{4, "tui", false, false, false, false},
+		{4, "auto", true, false, true, false},
+		{4, "raw", true, true, false, false},
+		{1, "raw", false, false, false, false},
+	} {
+		opts := DeployOptions{PigstyHome: dir, PigstyConfig: path, Progress: tc.mode, Structured: tc.structured, NoStatus: tc.noStatus, Verbosity: tc.level}
+		plan, failure := opts.Plan()
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		if (len(plan.Verifications) > 0) != tc.checks || strings.Contains(strings.Join(plan.Risks, " "), "Ansible du") != tc.sampling {
+			t.Fatalf("%+v: %+v", tc, plan)
+		}
+		if tc.level > 0 && !strings.Contains(plan.Actions[0].Description, "-"+strings.Repeat("v", tc.level)) {
+			t.Fatalf("%+v: %s", tc, plan.Actions[0].Description)
+		}
+	}
+}
+
 func TestDeployPlainMilestones(t *testing.T) {
 	v, buf := testDeployView()
 	v.level = deployOverview

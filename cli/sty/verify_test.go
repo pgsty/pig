@@ -336,3 +336,76 @@ func TestStatusGrafanaSubpath(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestDeployServiceScope(t *testing.T) {
+	for _, tc := range []struct {
+		play string
+		want string
+	}{
+		{"slim.yml", "postgres etcd patroni"},
+		{"infra.yml", "grafana vmetrics"},
+		{"deploy.yml", "postgres etcd patroni grafana vmetrics minio vault"},
+	} {
+		var checks []ServiceCheck
+		for _, name := range strings.Fields("postgres etcd patroni grafana vmetrics minio vault") {
+			checks = append(checks, ServiceCheck{Host: "127.0.0.1", Service: name})
+		}
+		scope := serviceScope{playbook: tc.play}
+		var got []string
+		for _, check := range scope.selectChecks(checks) {
+			if check.Status != "unknown" {
+				t.Fatal("unobserved host is eligible for probe")
+			}
+			got = append(got, check.Service)
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Fatalf("%s: %v", tc.play, got)
+		}
+	}
+}
+
+func TestDeployServiceOutputLevels(t *testing.T) {
+	dir := t.TempDir()
+	var status atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(status.Load()))
+		fmt.Fprint(w, `{"database":"ok"}`)
+	}))
+	defer srv.Close()
+	opts := DeployOptions{PigstyHome: dir, PigstyConfig: filepath.Join(dir, "pigsty.yml")}
+	setupFile(t, opts.PigstyConfig, fmt.Sprintf(`all:
+  vars: {admin_ip: 127.0.0.1, grafana_port: %d, vmetrics_enabled: false}
+  children: {infra: {hosts: {127.0.0.1: {infra_seq: 1}}}}
+`, srv.Listener.Addr().(*net.TCPAddr).Port))
+	opts.pinInventory()
+	for _, level := range []int{-3, -2, -1, 0, 1, 2} {
+		v, out := testDeployView()
+		v.level, v.success = level, true
+		v.reached["127.0.0.1"] = true
+		status.Store(200)
+		opts.checkServices(v)
+		if (out.Len() == 0) != (level == -3) || strings.Contains(out.String(), "127.0.0.1") != (level >= 0) {
+			t.Fatalf("success at %d: %q", level, out)
+		}
+		out.Reset()
+		status.Store(503)
+		opts.checkServices(v)
+		if !strings.Contains(out.String(), "1 failed") || strings.Contains(out.String(), "HTTP 503") != (level >= 0) {
+			t.Fatalf("failure at %d: %q", level, out)
+		}
+		out.Reset()
+		clear(v.reached)
+		opts.checkServices(v)
+		if !strings.Contains(out.String(), "1 unknown") {
+			t.Fatalf("missing observation at %d: %q", level, out)
+		}
+	}
+	setupFile(t, opts.PigstyConfig, "all: {vars: {admin_ip: 127.0.0.1}, children: {other: {hosts: {127.0.0.1: {}}}}}\n")
+	opts.pinInventory()
+	v, out := testDeployView()
+	v.level, v.success = deployErrorsOnly, true
+	opts.checkServices(v)
+	if !strings.Contains(out.String(), "No enabled service checks") || strings.Count(out.String(), "\n") != 1 {
+		t.Fatalf("missing one-line alert: %q", out)
+	}
+}

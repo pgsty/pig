@@ -2,9 +2,14 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"pig/internal/config"
@@ -38,11 +43,15 @@ func TestStyDeployOutputLevels(t *testing.T) {
 		{"-v", "OK       host", "native_", false},
 		{"-vv", "native_stdout", "TASK", false},
 		{"-vvv", "native_stderr", "IDENTITY", false},
+		{"-vvvv", "native_stdout", "Ansible finished", false},
+		{"--verbose --verbose --verbose --verbose", "native_stdout", "IDENTITY", false},
 		{"-vvv --no-log", "native_stdout", "Ansible log", false},
 		{"--no-log", "TASK", "Ansible log", false},
 		{"-vvv --progress=tui", "native_stdout", "TASK", false},
 		{"-qqqq", "", "", true},
-		{"-vvvv", "", "", true},
+		{"-vvvvv", "", "", true},
+		{"--verbose=-1", "", "", true},
+		{"--quiet=-1", "", "", true},
 		{"-qv", "", "", true},
 		{"-q --progress=raw", "", "", true},
 	} {
@@ -92,6 +101,13 @@ exit "${PIG_TEST_EXIT:-0}"
 			if err != nil || string(calls) != wantArgs+"\n" || !strings.Contains(stdout+stderr, tc.want) || strings.Contains(stdout+stderr, tc.omit) {
 				t.Fatalf("args=%q err=%v stdout=%q stderr=%q", calls, err, stdout, stderr)
 			}
+			if pigstyDeployVerbose >= 3 {
+				if stdout != "native_stdout\n" || !strings.Contains(stderr, "native_stderr") || strings.Contains(stderr, "Ansible finished") {
+					t.Fatalf("expected split native streams, got %q %q", stdout, stderr)
+				}
+			} else if stdout != "" {
+				t.Fatalf("progress escaped to stdout: %q", stdout)
+			}
 			files, _ := filepath.Glob(filepath.Join(dir, ".pig/logs/deploy/*.log"))
 			if pigstyDeployNoLog {
 				if len(files) != 0 {
@@ -113,14 +129,24 @@ exit "${PIG_TEST_EXIT:-0}"
 				}
 				t.Setenv("PIG_TEST_EXIT", "2")
 				_, stderr, err = captureCommandStreams(t, run)
-				if err == nil || !strings.Contains(stderr, "Ansible log:") || strings.Contains(stderr, "native_") {
+				if err == nil || !strings.Contains(stderr, "Ansible log:") || strings.Contains(stderr, "native_") || strings.Contains(stderr, "observed") {
 					t.Fatal("missing failure log path or leaked transcript")
 				}
-			case "-vvv":
-				config.OutputFormat = "json"
+				t.Setenv("PIG_TEST_EXIT", "0")
+			}
+			for _, format := range []string{"json", "yaml"} {
+				config.OutputFormat = format
 				stdout, stderr, err = captureCommandStreams(t, run)
-				if err != nil || !json.Valid([]byte(stdout)) || stderr != "" || strings.Contains(stdout, "native_") || strings.Contains(stdout, ".log") {
-					t.Fatal("native output escaped structured mode")
+				var result struct {
+					Data struct {
+						Kind     string
+						Services *struct{ Status string }
+					}
+				}
+				if err != nil || stderr != "" || strings.Contains(stdout, "native_") || strings.Contains(stdout, ".log") ||
+					format == "json" && !json.Valid([]byte(stdout)) || yaml.Unmarshal([]byte(stdout), &result) != nil ||
+					result.Data.Kind != "pig.sty.deploy/v1" || result.Data.Services == nil || result.Data.Services.Status != "skipped" {
+					t.Fatalf("%s: %v stdout=%q stderr=%q", format, err, stdout, stderr)
 				}
 			}
 		})
@@ -210,5 +236,78 @@ fi
 				t.Fatalf("invalid envelope: %v stdout=%s stderr=%s", err, stdout, stderr)
 			}
 		})
+	}
+}
+
+func TestStyDeployStatusCLI(t *testing.T) {
+	dir := t.TempDir()
+	var calls, status atomic.Int32
+	status.Store(200)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(int(status.Load()))
+		fmt.Fprint(w, `{"database":"ok","token":"PRIVATE_SENTINEL"}`)
+	}))
+	defer srv.Close()
+	const inventoryTemplate = `all:
+  vars: {admin_ip: 127.0.0.1, grafana_port: %d, vmetrics_enabled: false, pg_admin_password: DBUser.DBA}
+  children: {infra: {hosts: {127.0.0.1: {infra_seq: 1}}}}
+`
+	inv := fmt.Sprintf(inventoryTemplate, srv.Listener.Addr().(*net.TCPAddr).Port)
+	projectFile(t, dir, "cluster/pigsty.yml", inv, 0600)
+	projectFile(t, dir, "cluster/deploy.yml", "- hosts: infra\n", 0600)
+	const start = `#!/bin/sh
+printf '%s\n' '{"kind":"ok","seq":1,"host":1,"target":"127.0.0.1","direct":true}' >&3
+`
+	const recap = `printf '%s\n' '{"kind":"recap","seq":2,"hosts":1}' >&3
+`
+	projectFile(t, dir, "ansible-playbook", start+recap, 0700)
+	deploy := func(exit int, flags ...string) string {
+		args := []string{"-o", "json", "sty", "de", "-H", "cluster", "--no-log"}
+		return projectCLI(t, dir, exit, append(args, flags...)...)
+	}
+	if out := deploy(0, "--plan"); !strings.Contains(out, "service status") {
+		t.Fatal(out)
+	}
+	if out := deploy(0, "--no-status"); !strings.Contains(out, `"status":"skipped"`) {
+		t.Fatal(out)
+	}
+	projectCLI(t, dir, 0, "sty", "de", "-H", "cluster", "--no-log", "-vvvv")
+	projectCLI(t, dir, 2, "-o", "json", "sty", "status", "-H", "cluster", "bogus")
+	if calls.Load() != 0 {
+		t.Fatal("unexpected probe during preview, skipped checks, raw output or argument validation")
+	}
+	if out := deploy(0); !strings.Contains(out, `"services":{"kind":"pig.sty.verify/v1"`) || !strings.Contains(out, `"status":"passed"`) || calls.Load() != 1 {
+		t.Fatal(out)
+	}
+	status.Store(503)
+	if out := deploy(0, "-vvvv"); !strings.Contains(out, `"success":true`) || !strings.Contains(out, `"failed":1`) || !strings.Contains(out, "HTTP 503") || calls.Load() != 2 {
+		t.Fatal(out)
+	}
+	for _, sub := range []string{"status", "verify"} {
+		out := projectCLI(t, dir, 1, "-o", "json", "sty", sub, "-H", "cluster")
+		if !strings.Contains(out, "HTTP 503") || !strings.Contains(out, `"status":"failed"`) {
+			t.Fatal(out)
+		}
+	}
+	if calls.Load() != 4 {
+		t.Fatal(calls.Load())
+	}
+	projectFile(t, dir, "ansible-playbook", start, 0700)
+	if out := deploy(0); !strings.Contains(out, `"status":"skipped"`) {
+		t.Fatal(out)
+	}
+	projectFile(t, dir, "ansible-playbook", start+recap+"exit 2\n", 0700)
+	deploy(1)
+	if calls.Load() != 4 {
+		t.Fatal("checked after failure or missing recap")
+	}
+	// The replacement is valid and retains the same host key. Its new
+	// service port is not part of the deployment that just completed.
+	projectFile(t, dir, "cluster/replacement.yml", inv, 0600)
+	projectFile(t, dir, "cluster/pigsty.yml", fmt.Sprintf(inventoryTemplate, 1), 0600)
+	projectFile(t, dir, "ansible-playbook", start+"/bin/mv replacement.yml pigsty.yml || exit 3\n"+recap, 0700)
+	if out := deploy(0); !strings.Contains(out, `"status":"skipped"`) || !strings.Contains(out, "inventory changed") || calls.Load() != 4 {
+		t.Fatal("probed a replacement inventory", out, calls.Load())
 	}
 }
