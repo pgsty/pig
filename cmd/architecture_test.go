@@ -26,6 +26,24 @@ var (
 	_ output.StatusCoder = (*pitr.PITRError)(nil)
 )
 
+// Even one custom Cobra template links the reflective text/template evaluator
+// into the whole CLI. Customize help and usage with functions instead.
+func TestCobraUsesDefaultTemplates(t *testing.T) {
+	defaults := &cobra.Command{}
+	var check func(*cobra.Command)
+	check = func(cmd *cobra.Command) {
+		if cmd.UsageTemplate() != defaults.UsageTemplate() ||
+			cmd.HelpTemplate() != defaults.HelpTemplate() ||
+			cmd.VersionTemplate() != defaults.VersionTemplate() {
+			t.Errorf("%s overrides a Cobra template and increases binary size", cmd.CommandPath())
+		}
+		for _, child := range cmd.Commands() {
+			check(child)
+		}
+	}
+	check(rootCmd)
+}
+
 // TestArchitectureCommandTreeANCSMetadata validates that all registered commands declare
 // valid ANCS annotation enums (catching typos that FromAnnotations would silently default)
 // and that every runnable command declares required ANCS metadata.

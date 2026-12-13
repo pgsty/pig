@@ -1120,9 +1120,18 @@ func addForkStartFlag(cmd *cobra.Command, opts *forkCLIOptions) {
 }
 
 func setPgForkUseLine(cmd *cobra.Command, useLine string) {
-	tmpl := strings.Replace(cmd.UsageTemplate(), "{{.UseLine}}", useLine, 1)
-	tmpl = strings.ReplaceAll(tmpl, "{{.CommandPath}}", "pig pg fork")
-	cmd.SetUsageTemplate(tmpl)
+	// SetUsageTemplate pulls in reflective method lookup across the binary.
+	// Render a copy so the alias only affects text, leaving machine help intact.
+	defaultUsage := (&cobra.Command{}).UsageFunc()
+	cmd.SetUsageFunc(func(c *cobra.Command) error {
+		view := *c
+		view.SetUsageFunc(defaultUsage)
+		usage := view.UsageString()
+		usage = strings.Replace(usage, view.UseLine(), useLine, 1)
+		usage = strings.ReplaceAll(usage, view.CommandPath()+" [command]", "pig pg fork [command]")
+		_, err := fmt.Fprint(c.OutOrStderr(), usage)
+		return err
+	})
 }
 
 func buildInstanceOptions(cli *forkCLIOptions, name string) *postgres.Options {

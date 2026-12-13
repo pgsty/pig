@@ -299,24 +299,25 @@ func TestPgForkLifecycleCommandsExposeDstEscapeHatch(t *testing.T) {
 }
 
 func TestPgForkUsagePrefersPgAlias(t *testing.T) {
-	for _, args := range [][]string{
-		{"pg", "fork"},
-		{"pg", "fork", "init"},
-		{"pg", "fork", "list"},
-		{"pg", "fork", "start"},
-		{"pg", "fork", "stop"},
-		{"pg", "fork", "rm"},
+	for _, tc := range []struct{ path, want string }{
+		{"pg fork", "pig pg fork [name|command] (omit with --list)\n  pig pg fork [command]"},
+		{"pg fork init", "pig pg fork init <name>"},
+		{"pg fork list", "pig pg fork list"},
+		{"pg fork start", "pig pg fork start <name>|--dst-data <dir>"},
+		{"pg fork stop", "pig pg fork stop <name>|--dst-data <dir>"},
+		{"pg fork rm", "pig pg fork rm <name>|--dst-data <dir>"},
 	} {
-		cmd, _, err := pgTestRootCmd.Find(args)
+		cmd, _, err := pgTestRootCmd.Find(strings.Fields(tc.path))
 		if err != nil {
-			t.Fatalf("%v command not found: %v", args, err)
+			t.Fatalf("%s command not found: %v", tc.path, err)
 		}
+		path, use := cmd.CommandPath(), cmd.Use
 		usage := cmd.UsageString()
-		if strings.Contains(usage, "pig postgres fork") {
-			t.Fatalf("%v usage should not mention pig postgres fork: %s", args, usage)
+		if !strings.HasPrefix(usage, "Usage:\n  "+tc.want+"\n") || strings.Contains(usage, "pig postgres fork") {
+			t.Errorf("%s unexpected usage:\n%s", tc.path, usage)
 		}
-		if !strings.Contains(usage, "pig pg fork") {
-			t.Fatalf("%v usage should mention pig pg fork: %s", args, usage)
+		if cmd.CommandPath() != path || cmd.Use != use {
+			t.Errorf("%s usage changed the canonical command or its argument syntax", tc.path)
 		}
 	}
 }
