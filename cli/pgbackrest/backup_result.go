@@ -8,14 +8,10 @@ package pgbackrest
 import (
 	"fmt"
 	"regexp"
-	"sort"
-	"strings"
 	"time"
 
 	"pig/internal/output"
 	"pig/internal/utils"
-
-	"github.com/sirupsen/logrus"
 )
 
 // PbBackupResultData contains backup operation result in a simplified, agent-friendly format.
@@ -36,35 +32,21 @@ type PbBackupResultData struct {
 	Prior           string `json:"prior,omitempty" yaml:"prior,omitempty"`   // Prior backup label (for diff/incr backups)
 }
 
-var (
-	newBackupLabelRegex = regexp.MustCompile(`(?i)new backup label\s*[:=]\s*([0-9]{8}-[0-9]{6}[A-Za-z](?:_[0-9]{8}-[0-9]{6}[A-Za-z])?)`)
-	backupLabelRegex    = regexp.MustCompile(`(?i)backup label\s*[:=]\s*([0-9]{8}-[0-9]{6}[A-Za-z](?:_[0-9]{8}-[0-9]{6}[A-Za-z])?)`)
-)
+var newBackupLabelRegex = regexp.MustCompile(`(?i)new backup label\s*[:=]\s*([0-9]{8}-[0-9]{6}[A-Za-z](?:_[0-9]{8}-[0-9]{6}[A-Za-z])?)`)
 
 // BackupResult creates a structured result for pb backup command.
 // It validates preconditions, executes the backup, and returns the result.
 // Returns nil-safe Result on all paths.
 func BackupResult(cfg *Config, opts *BackupOptions) *output.Result {
-	if opts == nil {
-		return output.Fail(output.GenericParamError(output.MODULE_PB), "backup options are required")
+	if failure := validateBackupOptions(opts); failure != nil {
+		return failure
 	}
-	// Get effective config (validates config file exists, auto-detects stanza)
 	effCfg, err := GetEffectiveConfig(cfg)
 	if err != nil {
 		return pbConfigErrorResult(err, output.CodePbBackupFailed, "Failed to get pgBackRest configuration")
 	}
-
-	// Validate backup type if specified
-	if opts.Type != "" && !validBackupTypes[opts.Type] {
-		return output.Fail(output.CodePbInvalidBackupType, "Invalid backup type: "+opts.Type).
-			WithDetail("Valid types: full, diff, incr")
-	}
-
-	// Check primary role (unless --force)
-	if !opts.Force {
-		if failure := verifyPrimaryRole(effCfg); failure != nil {
-			return output.Fail(failure.code, failure.message).WithDetail(failure.detail)
-		}
+	if failure := checkBackupRole(effCfg, opts); failure != nil {
+		return failure
 	}
 
 	// Execute backup command
@@ -88,86 +70,66 @@ func BackupResult(cfg *Config, opts *BackupOptions) *output.Result {
 
 	// Get backup info to retrieve details of the just-completed backup
 	labelHint := parseBackupLabel(backupOutput)
-	backupData, err := getLatestBackupInfo(effCfg, startTime, stopTime, labelHint)
+	backupData, err := verifyBackupInfo(effCfg, startTime, stopTime, labelHint)
 	if err != nil {
-		// Backup succeeded but we couldn't retrieve required details
-		logrus.Warnf("backup succeeded but failed to retrieve details: %v", err)
+		// Do not recommend rerunning a backup that already completed.
 		return output.Fail(output.CodePbBackupFailed, "Backup completed but failed to retrieve backup info").
-			WithDetail(err.Error())
+			WithDetail("Check the backup with pig pb info before retrying. " + err.Error()).
+			WithData(map[string]bool{"backup_completed": true, "info_verified": false}).
+			WithNextActions(output.NextAction{Command: infoCommand(commandConfig(cfg, effCfg)), Reason: "Check the completed backup before retrying"})
 	}
 
 	return output.OK("Backup completed successfully", backupData)
 }
 
-// getLatestBackupInfo retrieves information about the most recent backup.
-func getLatestBackupInfo(cfg *Config, windowStart, windowStop time.Time, labelHint string) (*PbBackupResultData, error) {
+// Match only this invocation. The latest entry can belong to an older backup
+// or another stanza if the new backup is not visible yet.
+func verifyBackupInfo(cfg *Config, start, stop time.Time, label string) (*PbBackupResultData, error) {
 	_, infos, err := fetchInfoJSON(cfg, "")
 	if err != nil {
 		return nil, err
 	}
-
-	if len(infos) == 0 {
-		return nil, fmt.Errorf("pgbackrest info returned no stanzas")
-	}
-
-	// Find the stanza we used
-	var targetInfo *PgBackRestInfo
-	for i := range infos {
-		if infos[i].Name == cfg.Stanza {
-			targetInfo = &infos[i]
-			break
+	for _, info := range infos {
+		if info.Name != cfg.Stanza {
+			continue
 		}
+		if info.Status.Code != 0 {
+			return nil, fmt.Errorf("stanza status %d", info.Status.Code)
+		}
+		return matchBackup(info, start, stop, label)
 	}
-	if targetInfo == nil && len(infos) > 0 {
-		targetInfo = &infos[0]
-	}
-	if targetInfo == nil || len(targetInfo.Backup) == 0 {
-		return nil, fmt.Errorf("no backups found for stanza %s", cfg.Stanza)
-	}
+	return nil, fmt.Errorf("no information for the selected stanza")
+}
 
-	// Prefer exact label match if we can parse it from output
-	if labelHint != "" {
-		for _, backup := range targetInfo.Backup {
-			if backup.Label == labelHint {
-				return buildBackupResultData(targetInfo.Name, &backup), nil
+func matchBackup(info PgBackRestInfo, start, stop time.Time, label string) (*PbBackupResultData, error) {
+	// Native timestamps have second precision. Widening the window can
+	// mistake a previous backup for one not yet visible in the repository.
+	first, last := start.Unix(), stop.Unix()
+	var match *BackupInfo
+	for i := range info.Backup {
+		b := &info.Backup[i]
+		if b.Error {
+			continue
+		}
+		if label != "" {
+			if b.Label == label {
+				return buildBackupResultData(info.Name, b), nil
 			}
+			continue
 		}
-		logrus.Warnf("backup label hint %q not found in info output, falling back to time window", labelHint)
-	}
-
-	// Try to select a backup within the execution time window
-	windowStartUnix := windowStart.Unix()
-	windowStopUnix := windowStop.Unix()
-	const windowSkewSeconds = 10
-	var windowMatches []BackupInfo
-	if windowStartUnix > 0 && windowStopUnix > 0 {
-		startBound := windowStartUnix - windowSkewSeconds
-		stopBound := windowStopUnix + windowSkewSeconds
-		for _, backup := range targetInfo.Backup {
-			if backup.Timestamp.Start >= startBound && backup.Timestamp.Stop <= stopBound {
-				windowMatches = append(windowMatches, backup)
-			}
+		if b.Label == "" || b.Timestamp.Start < first ||
+			b.Timestamp.Stop < b.Timestamp.Start || b.Timestamp.Stop > last {
+			continue
 		}
+		if match != nil {
+			return nil, fmt.Errorf("multiple backups in the execution window")
+		}
+		match = b
 	}
-
-	if len(windowMatches) > 0 {
-		sort.Slice(windowMatches, func(i, j int) bool {
-			return windowMatches[i].Timestamp.Stop > windowMatches[j].Timestamp.Stop
-		})
-		return buildBackupResultData(targetInfo.Name, &windowMatches[0]), nil
+	if match == nil {
+		return nil, fmt.Errorf("no matching backup in the selected stanza")
 	}
-
-	// Fallback: sort backups by stop timestamp (descending) to get the latest
-	backups := make([]BackupInfo, len(targetInfo.Backup))
-	copy(backups, targetInfo.Backup)
-	sort.Slice(backups, func(i, j int) bool {
-		return backups[i].Timestamp.Stop > backups[j].Timestamp.Stop
-	})
-
-	// Get the most recent backup
-	latest := backups[0]
-
-	return buildBackupResultData(targetInfo.Name, &latest), nil
+	return buildBackupResultData(info.Name, match), nil
 }
 
 func buildBackupResultData(stanza string, latest *BackupInfo) *PbBackupResultData {
@@ -196,14 +158,7 @@ func buildBackupResultData(stanza string, latest *BackupInfo) *PbBackupResultDat
 
 func parseBackupLabel(output string) string {
 	if matches := newBackupLabelRegex.FindStringSubmatch(output); len(matches) > 1 {
-		return strings.TrimSpace(matches[1])
-	}
-	allMatches := backupLabelRegex.FindAllStringSubmatch(output, -1)
-	if len(allMatches) > 0 {
-		last := allMatches[len(allMatches)-1]
-		if len(last) > 1 {
-			return strings.TrimSpace(last[1])
-		}
+		return matches[1]
 	}
 	return ""
 }

@@ -42,6 +42,139 @@ func TestPgPromoteCancellationPrintedOnce(t *testing.T) {
 	}
 }
 
+func TestPbOutcomeAcrossFormats(t *testing.T) {
+	dbsu, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const healthy = `[{"name":"audit","extra":"retained","status":{"code":0,"message":"ok"}}]`
+	const backup = `[{"name":"audit","backup":[{"label":"20261111-120000F","type":"full"}],"status":{"code":0}}]`
+	for _, tc := range []struct {
+		name, reply string
+		code        int
+	}{
+		{"healthy", healthy, 0},
+		{"missing", `[{"name":"audit","status":{"code":1,"message":"missing stanza path"}}]`, output.CodePbStanzaNotFound},
+		{"empty", "[]", output.CodePbStanzaNotFound},
+		{"malformed", "PRIVATE_SENTINEL", output.CodePbInfoFailed},
+		{"no-config", "", output.CodePbConfigNotFound},
+		{"backup", backup, 0},
+		{"backup-empty", "[]", output.CodePbBackupFailed},
+		{"backup-other", strings.Replace(backup, "audit", "other", 1), output.CodePbBackupFailed},
+	} {
+		actions := []string{"info", "list"}
+		if strings.HasPrefix(tc.name, "backup") {
+			actions = []string{"backup"}
+		}
+		for _, action := range actions {
+			for _, format := range resultFormats {
+				t.Run(action+"/"+tc.name+"/"+format, func(t *testing.T) {
+					dir := t.TempDir()
+					if tc.reply != "" {
+						projectFile(t, dir, "pgbackrest.conf", "[global]\nrepo1-path="+dir+"/repo\n[audit]\npg1-path="+dir+"/empty\n", 0600)
+					}
+					projectFile(t, dir, "pgbackrest", `#!/bin/sh
+case " $* " in
+ *' backup '*) echo backup >> "$HOME/trace"; echo "new backup label = 20261111-120000F";;
+ *' info '*) case " $* " in
+    *' --output=json '*) echo info >> "$HOME/trace";;
+    *) echo native >> "$HOME/trace"; echo native-info; exit 0;;
+ esac; printf '%s\n' '`+tc.reply+`';;
+ *) exit 33;;
+esac
+`, 0700)
+					args := []string{"-o", format, "pb", action, "-U", dbsu.Username, "-c", filepath.Join(dir, "pgbackrest.conf"), "-s", "audit", "-r", "1"}
+					calls := "info\n"
+					if action == "backup" {
+						args = append(args, "full", "--force")
+						calls = "backup\ninfo\n"
+					}
+					exit := output.ExitCode(tc.code)
+					if format == "text" {
+						exit = 0
+						if tc.reply == "" {
+							exit = 1
+						}
+						switch action {
+						case "backup":
+							calls = "backup\n"
+						case "list":
+							calls = "native\n"
+						}
+					}
+					got := projectCLI(t, dir, exit, args...)
+					trace, readErr := os.ReadFile(filepath.Join(dir, "trace"))
+					if tc.reply == "" {
+						if !os.IsNotExist(readErr) {
+							t.Fatal("invoked pgBackRest without configuration")
+						}
+					} else if readErr != nil || string(trace) != calls {
+						t.Fatalf("calls %q, want %q (%v)", trace, calls, readErr)
+					}
+					if format == "text" {
+						switch {
+						case tc.reply == "", tc.name == "malformed" && action == "info", tc.name == "empty" && action == "info":
+							if got != "" {
+								t.Fatalf("unexpected data: %q", got)
+							}
+						case action == "list":
+							if got != "native-info\n" {
+								t.Fatalf("native list changed: %q", got)
+							}
+						case action == "backup":
+							if got != "new backup label = 20261111-120000F\n" {
+								t.Fatalf("backup progress changed: %q", got)
+							}
+						case tc.name == "missing":
+							if strings.Count(got, "missing stanza path") != 1 || strings.Contains(got, "No backups available") {
+								t.Fatalf("misleading stanza failure: %s", got)
+							}
+						default:
+							if !strings.Contains(got, "Stanza: audit") {
+								t.Fatalf("missing summary: %q", got)
+							}
+						}
+						return
+					}
+					result := checkResult(t, format, got, tc.code)
+					if tc.name == "healthy" && !strings.Contains(got, "retained") {
+						t.Fatal("lost unknown native field")
+					}
+					if tc.code == output.CodePbBackupFailed {
+						data, ok := result.Data.(map[string]any)
+						if !ok || data["backup_completed"] != true || data["info_verified"] != false || len(result.NextActions) != 1 {
+							t.Fatal(result)
+						}
+						next := result.NextActions[0].Command
+						if !strings.HasPrefix(next, "pig pb info ") || !strings.Contains(next, "--stanza audit") || !strings.Contains(next, "--repo 1") || !strings.Contains(next, dir) {
+							t.Fatal(next)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPbTextPreservesChildFailure(t *testing.T) {
+	dbsu, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"backup", "list"} {
+		dir := t.TempDir()
+		projectFile(t, dir, "pgbackrest.conf", "[audit]\npg1-path="+dir+"\n", 0600)
+		projectFile(t, dir, "pgbackrest", "#!/bin/sh\necho native-diagnostic >&2\nexit 37\n", 0700)
+		args := []string{"pb", action, "-U", dbsu.Username, "-c", filepath.Join(dir, "pgbackrest.conf"), "-s", "audit"}
+		if action == "backup" {
+			args = append(args, "--force")
+		}
+		if got := projectCLI(t, dir, 37, args...); got != "" {
+			t.Fatalf("unexpected stdout: %q", got)
+		}
+	}
+}
+
 func fakeControl(t *testing.T, dir string, exit string) {
 	t.Helper()
 	projectFile(t, dir, "PG_VERSION", "18\n", 0600)

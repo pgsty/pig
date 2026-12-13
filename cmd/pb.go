@@ -235,10 +235,7 @@ executing. Use --force to skip this check.`,
 			Type:  firstArg(args),
 			Force: pbBackupForce,
 		}
-		if config.IsStructuredOutput() {
-			return handleAuxResult(pgbackrest.BackupResult(pbConfig, opts))
-		}
-		return pgbackrest.Backup(pbConfig, opts)
+		return runNativeOrResult(cmd, pbConfig, opts, pgbackrest.Backup, pgbackrest.BackupResult)
 	},
 }
 
@@ -293,7 +290,7 @@ The retention policy is configured in pgbackrest.conf:
 				fmt.Sprintf("This will expire/delete pgBackRest backup set %s", pbExpireSet),
 				"pb expire --set",
 			); err != nil {
-				return err
+				return runtimeCommandError(cmd, err)
 			}
 		}
 		return runLegacyStructuredSensitiveWithNextActions(output.MODULE_PB, "pig pgbackrest expire", args, map[string]interface{}{
