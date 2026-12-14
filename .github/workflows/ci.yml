@@ -15,9 +15,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  command-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the full int64 seed as a string through YAML and Actions.
+        seed: ["1787488288865406000", "1787505475779618000"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run command race tests
+        # Repeat each historical order in one process to catch accumulated
+        # Cobra/config state. The two independent seeds can run concurrently.
+        env:
+          SHUFFLE_SEED: ${{ matrix.seed }}
+        run: go test -race -shuffle="$SHUFFLE_SEED" -count=3 -timeout=20m ./cmd
+
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -52,13 +78,6 @@ jobs:
       - name: Run tests
         # Broad randomization catches interactions introduced by new tests.
         run: go test -shuffle=on -count=1 ./...
-
-      - name: Run command race tests
-        run: |
-          # Repeat the historical failing orders in one process: -count checks
-          # accumulated Cobra/config state; it is intentionally not reshuffled.
-          go test -race -shuffle=1787488288865406000 -count=3 ./cmd
-          go test -race -shuffle=1787505475779618000 -count=3 ./cmd
 
       - name: Run go vet
         run: go vet ./...
