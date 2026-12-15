@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"pig/internal/config"
-	"pig/internal/output"
 )
 
 func TestBuildDatabaseCloneSQL(t *testing.T) {
@@ -348,11 +348,11 @@ func TestBuildClonePlan(t *testing.T) {
 		"Terminate existing connections to app",
 		"Create database app_fork from template app",
 	} {
-		if !containsCloneAction(plan.Actions, want) {
+		if !containsAction(plan.Actions, want) {
 			t.Errorf("plan actions missing %q: %#v", want, plan.Actions)
 		}
 	}
-	if !containsCloneResource(plan.Affects, "database", "app_fork") {
+	if !containsResource(plan.Affects, "database", "app_fork") {
 		t.Errorf("plan affects should include destination database app_fork: %#v", plan.Affects)
 	}
 	if !containsCloneString(plan.Risks, "persistent reconnect") {
@@ -396,7 +396,7 @@ func TestClonePsqlFileArgsDisablePsqlrc(t *testing.T) {
 	if len(args) == 0 || args[0] != "/usr/bin/psql" {
 		t.Fatalf("clonePsqlFileArgs() = %#v", args)
 	}
-	if !containsCloneArg(args, "-X") {
+	if !slices.Contains(args, "-X") {
 		t.Fatalf("clonePsqlFileArgs() should include -X to disable .psqlrc: %#v", args)
 	}
 	if args[len(args)-1] != "-f" {
@@ -448,33 +448,6 @@ func TestBuildCloneConfirmationCommandFlagLikeName(t *testing.T) {
 	if gotPlan != wantPlan {
 		t.Fatalf("BuildCloneConfirmationCommand(plan) = %q, want %q", gotPlan, wantPlan)
 	}
-}
-
-func containsCloneAction(actions []output.Action, text string) bool {
-	for _, action := range actions {
-		if strings.Contains(action.Description, text) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsCloneResource(resources []output.Resource, typ, name string) bool {
-	for _, resource := range resources {
-		if resource.Type == typ && resource.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func containsCloneArg(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func containsCloneString(values []string, want string) bool {

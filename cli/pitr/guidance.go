@@ -1,6 +1,7 @@
 package pitr
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -112,10 +113,13 @@ func writePITRFailureGuidance(w io.Writer, state *SystemState, opts *Options, pa
 }
 
 func postRestoreTo(w io.Writer, state *SystemState, opts *Options, patroniWasStopped bool, postgresStarted bool) *PITRError {
-	if shouldPrintPostRestoreStatus(opts, postgresStarted) {
-		if err := printPostRestoreStatus(state); err != nil {
-			return &PITRError{Code: output.CodePITRPostFailed, Err: fmt.Errorf("failed to print post-restore PostgreSQL status: %w", err)}
+	if postgresStarted && (opts == nil || !opts.Quiet) {
+		cfg := &postgres.Config{}
+		if state != nil {
+			cfg.PgData = state.DataDir
+			cfg.DbSU = state.DbSU
 		}
+		pitrPostgresCompactStatus(cfg)
 	}
 	if err := writePostRestoreGuidance(w, state, opts, patroniWasStopped); err != nil {
 		return &PITRError{Code: output.CodePITRPostFailed, Err: fmt.Errorf("failed to write post-restore guidance: %w", err)}
@@ -123,29 +127,11 @@ func postRestoreTo(w io.Writer, state *SystemState, opts *Options, patroniWasSto
 	return nil
 }
 
-func shouldPrintPostRestoreStatus(opts *Options, postgresStarted bool) bool {
-	return postgresStarted && (opts == nil || !opts.Quiet)
-}
-
-func printPostRestoreStatus(state *SystemState) error {
-	cfg := &postgres.Config{}
-	if state != nil {
-		cfg.PgData = state.DataDir
-		cfg.DbSU = state.DbSU
-	}
-	pitrPostgresCompactStatus(cfg)
-	return nil
-}
-
 func writePostRestoreGuidance(w io.Writer, state *SystemState, opts *Options, patroniWasStopped bool) error {
-	// Fail fast if output writer is unavailable so post-restore errors can be surfaced.
-	if _, err := fmt.Fprint(w, ""); err != nil {
-		return err
-	}
-
-	fmt.Fprintf(w, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
-	fmt.Fprintf(w, "%s PITR Complete%s\n", utils.ColorBold, utils.ColorReset)
-	fmt.Fprintf(w, "%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	fmt.Fprintf(&buf, "%s PITR Complete%s\n", utils.ColorBold, utils.ColorReset)
+	fmt.Fprintf(&buf, "%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
 
 	actions := buildPostRestoreNextActions(state, opts, patroniWasStopped)
 	for i, action := range actions {
@@ -153,14 +139,15 @@ func writePostRestoreGuidance(w io.Writer, state *SystemState, opts *Options, pa
 		if reason == "" {
 			reason = "Next action"
 		}
-		fmt.Fprintf(w, "\n%s[%d] %s:%s\n", utils.ColorBold, i+1, reason, utils.ColorReset)
+		fmt.Fprintf(&buf, "\n%s[%d] %s:%s\n", utils.ColorBold, i+1, reason, utils.ColorReset)
 		if action.Command != "" {
-			fmt.Fprintf(w, "   %s\n", action.Command)
+			fmt.Fprintf(&buf, "   %s\n", action.Command)
 		}
 	}
 
-	fmt.Fprintf(w, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
-	return nil
+	fmt.Fprintf(&buf, "\n%s══════════════════════════════════════════════════════════════════%s\n", utils.ColorCyan, utils.ColorReset)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 func buildPostRestoreNextActions(state *SystemState, opts *Options, patroniWasStopped bool) []output.NextAction {
@@ -168,22 +155,15 @@ func buildPostRestoreNextActions(state *SystemState, opts *Options, patroniWasSt
 		opts = &Options{}
 	}
 	dataDir := postgres.DefaultPgData
-	managedDir := postgres.DefaultPgData
 	sideRestore := false
 	if state != nil {
 		if state.DataDir != "" {
 			dataDir = state.DataDir
 		}
-		if state.ManagedDataDir != "" {
-			managedDir = state.ManagedDataDir
-		}
 		sideRestore = state.SideRestore
 	} else if opts.DataDir != "" {
 		dataDir = opts.DataDir
-		sideRestore, _ = classifyPITRSideRestore(dataDir, managedDir, nil)
-	}
-	if managedDir == "" {
-		managedDir = postgres.DefaultPgData
+		sideRestore = classifyPITRSideRestore(dataDir, postgres.DefaultPgData, nil)
 	}
 
 	targetAction := opts.TargetAction
@@ -193,7 +173,7 @@ func buildPostRestoreNextActions(state *SystemState, opts *Options, patroniWasSt
 	if sideRestore {
 		return buildSideRestoreNextActions(dataDir, statePBConfig(state), opts, shutdownTarget, needsManualPromote)
 	}
-	return buildManagedRestoreNextActions(dataDir, statePBConfig(state), opts, patroniWasStopped, shutdownTarget, needsManualPromote)
+	return buildManagedRestoreNextActions(dataDir, opts, patroniWasStopped, shutdownTarget, needsManualPromote)
 }
 
 func buildSideRestoreNextActions(dataDir string, pbConfig *pgbackrest.Config, opts *Options, shutdownTarget bool, needsManualPromote bool) []output.NextAction {
@@ -236,7 +216,7 @@ func buildSideRestoreNextActions(dataDir string, pbConfig *pgbackrest.Config, op
 	return actions
 }
 
-func buildManagedRestoreNextActions(dataDir string, _ *pgbackrest.Config, opts *Options, patroniWasStopped bool, shutdownTarget bool, needsManualPromote bool) []output.NextAction {
+func buildManagedRestoreNextActions(dataDir string, opts *Options, patroniWasStopped bool, shutdownTarget bool, needsManualPromote bool) []output.NextAction {
 	actions := []output.NextAction{}
 	if shutdownTarget {
 		if opts.NoRestart {

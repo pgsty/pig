@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -345,16 +345,14 @@ func TestValidateRestoreOptionsAcceptsTargetModifiersWithSupportedTargets(t *tes
 }
 
 func TestBuildRestoreArgsIncludesTargetTimelineAndAction(t *testing.T) {
-	opts := &RestoreOptions{Time: "2026-01-01 00:00:00+00"}
-	setStringField(t, opts, "TargetTimeline", "current")
-	setStringField(t, opts, "TargetAction", "shutdown")
+	opts := &RestoreOptions{Time: "2026-01-01 00:00:00+00", TargetTimeline: "current", TargetAction: "shutdown"}
 
 	args := buildRestoreArgs(DefaultConfig(), opts, opts.Time)
 
-	if !containsArg(args, "--target-timeline=current") {
+	if !slices.Contains(args, "--target-timeline=current") {
 		t.Fatalf("restore args should include target timeline, got %v", args)
 	}
-	if !containsArg(args, "--target-action=shutdown") {
+	if !slices.Contains(args, "--target-action=shutdown") {
 		t.Fatalf("restore args should include target action, got %v", args)
 	}
 }
@@ -364,26 +362,25 @@ func TestBuildRestoreArgsAppendsExtraArgsAfterRestoreArgs(t *testing.T) {
 		Time:           "2026-01-01 00:00:00+00",
 		Set:            "20260101-000000F",
 		TargetTimeline: "current",
+		ExtraArgs:      []string{"--delta", "--process-max=4"},
 	}
-	setStringSliceField(t, opts, "ExtraArgs", []string{"--delta", "--process-max=4"})
 
 	args := buildRestoreArgs(DefaultConfig(), opts, opts.Time)
 	wantTail := []string{"--delta", "--process-max=4"}
 	if len(args) < len(wantTail) {
 		t.Fatalf("restore args too short: got %v", args)
 	}
-	if gotTail := args[len(args)-len(wantTail):]; !reflect.DeepEqual(gotTail, wantTail) {
+	if gotTail := args[len(args)-len(wantTail):]; !slices.Equal(gotTail, wantTail) {
 		t.Fatalf("extra args should be appended at the end, got tail %v from %v", gotTail, args)
 	}
-	if !containsArg(args, "--set=20260101-000000F") || !containsArg(args, "--target-timeline=current") {
+	if !slices.Contains(args, "--set=20260101-000000F") || !slices.Contains(args, "--target-timeline=current") {
 		t.Fatalf("restore args should retain built restore args before extra args, got %v", args)
 	}
 }
 
 func TestValidateRestoreOptionsRejectsInvalidTimelineAndAction(t *testing.T) {
 	t.Run("invalid timeline", func(t *testing.T) {
-		opts := &RestoreOptions{Time: "2026-01-01 00:00:00+00"}
-		setStringField(t, opts, "TargetTimeline", "branch-two")
+		opts := &RestoreOptions{Time: "2026-01-01 00:00:00+00", TargetTimeline: "branch-two"}
 
 		err := ValidateRestoreOptions(opts)
 		if err == nil || !strings.Contains(err.Error(), "timeline") {
@@ -392,47 +389,13 @@ func TestValidateRestoreOptionsRejectsInvalidTimelineAndAction(t *testing.T) {
 	})
 
 	t.Run("invalid action", func(t *testing.T) {
-		opts := &RestoreOptions{Time: "2026-01-01 00:00:00+00"}
-		setStringField(t, opts, "TargetAction", "resume")
+		opts := &RestoreOptions{Time: "2026-01-01 00:00:00+00", TargetAction: "resume"}
 
 		err := ValidateRestoreOptions(opts)
 		if err == nil || !strings.Contains(err.Error(), "target action") {
 			t.Fatalf("ValidateRestoreOptions error = %v, want target action validation", err)
 		}
 	})
-}
-
-func setStringField(t *testing.T, target interface{}, fieldName, value string) {
-	t.Helper()
-	field := reflect.ValueOf(target).Elem().FieldByName(fieldName)
-	if !field.IsValid() {
-		t.Fatalf("%T should expose %s", target, fieldName)
-	}
-	if !field.CanSet() {
-		t.Fatalf("%T.%s is not settable", target, fieldName)
-	}
-	field.SetString(value)
-}
-
-func setStringSliceField(t *testing.T, target interface{}, fieldName string, value []string) {
-	t.Helper()
-	field := reflect.ValueOf(target).Elem().FieldByName(fieldName)
-	if !field.IsValid() {
-		t.Fatalf("%T should expose %s", target, fieldName)
-	}
-	if !field.CanSet() {
-		t.Fatalf("%T.%s is not settable", target, fieldName)
-	}
-	field.Set(reflect.ValueOf(value))
-}
-
-func containsArg(args []string, want string) bool {
-	for _, arg := range args {
-		if arg == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestPrintPostRestoreHintsDefaultDoesNotSuggestPromote(t *testing.T) {
@@ -540,17 +503,6 @@ func capturePgBackRestStderr(t *testing.T, fn func()) string {
 		t.Fatalf("failed to read stderr pipe: %v", err)
 	}
 	return string(data)
-}
-
-// containsStr is a helper to check if a string contains a substring.
-// Named differently from info_result_test.go's contains to avoid redeclaration.
-func containsStr(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
 }
 
 // TestDetermineTargetType_NilOpts tests nil options handling.

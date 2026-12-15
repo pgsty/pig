@@ -8,6 +8,7 @@ package pgbackrest
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"pig/internal/output"
@@ -26,7 +27,7 @@ func TestDeleteResultRequiresYes(t *testing.T) {
 			if result == nil || result.Success || result.Code != output.CodePbConfirmationRequired {
 				t.Fatalf("DeleteResult(%s) = %+v, want CodePbConfirmationRequired", tc.name, result)
 			}
-			if !containsStr(result.Message+result.Detail, "--yes") {
+			if !strings.Contains(result.Message+result.Detail, "--yes") {
 				t.Fatalf("delete confirmation error should mention --yes, got %q / %q", result.Message, result.Detail)
 			}
 		})

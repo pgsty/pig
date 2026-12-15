@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -346,14 +347,14 @@ func TestBuildInstancePlan(t *testing.T) {
 		"Clone data directory with CoW",
 		"Prepare forked instance configuration",
 	} {
-		if !containsForkAction(plan.Actions, want) {
+		if !containsAction(plan.Actions, want) {
 			t.Errorf("plan actions missing %q: %#v", want, plan.Actions)
 		}
 	}
-	if containsForkAction(plan.Actions, "Start forked PostgreSQL instance") {
+	if containsAction(plan.Actions, "Start forked PostgreSQL instance") {
 		t.Errorf("plan should not start by default: %#v", plan.Actions)
 	}
-	if !containsForkResource(plan.Affects, "instance", "/pg/data-dev") {
+	if !containsResource(plan.Affects, "instance", "/pg/data-dev") {
 		t.Errorf("plan affects should include destination instance /pg/data-dev: %#v", plan.Affects)
 	}
 	if len(plan.Risks) == 0 {
@@ -379,7 +380,7 @@ func TestBuildInstancePlanWithStartStartsFork(t *testing.T) {
 	if plan.Command != want {
 		t.Errorf("Command = %q, want %q", plan.Command, want)
 	}
-	if !containsForkAction(plan.Actions, "Start forked PostgreSQL instance") {
+	if !containsAction(plan.Actions, "Start forked PostgreSQL instance") {
 		t.Errorf("plan actions missing start step: %#v", plan.Actions)
 	}
 }
@@ -492,7 +493,7 @@ func TestForkStartOptionsUsesForkLogFile(t *testing.T) {
 
 func TestForkPsqlProbeArgsDisablePsqlrc(t *testing.T) {
 	args := forkPsqlProbeArgs("/usr/bin/psql", 15432)
-	if !containsForkArg(args, "-X") {
+	if !slices.Contains(args, "-X") {
 		t.Fatalf("forkPsqlProbeArgs() should include -X to disable .psqlrc: %#v", args)
 	}
 	if got := strings.Join(args, " "); !strings.Contains(got, "-p 15432") || !strings.Contains(got, "SELECT 1") {
@@ -1286,7 +1287,7 @@ func TestRemoveForkStopDoesNotRequireForce(t *testing.T) {
 	if !stopped {
 		t.Fatal("--stop should stop the running fork without requiring -f")
 	}
-	if !containsForkArg(commands, "rm -rf -- /pg/data-dev") {
+	if !slices.Contains(commands, "rm -rf -- /pg/data-dev") {
 		t.Fatalf("remove command not executed: %#v", commands)
 	}
 }
@@ -1364,7 +1365,7 @@ func TestRemoveForkConfirmsBeforeStoppingRunningFork(t *testing.T) {
 	}
 }
 
-func TestRemoveForkRejectsManagedForkThroughDstData(t *testing.T) {
+func TestRemoveForkRejectsInvalidTargetMetadata(t *testing.T) {
 	originalCommand := forkDBSUCommand
 	originalRead := forkReadFileAsDBSU
 	originalCheckDataDir := forkCheckDataDir
@@ -1378,57 +1379,28 @@ func TestRemoveForkRejectsManagedForkThroughDstData(t *testing.T) {
 	forkCheckDataDir = func(dbsu, dataDir string) (bool, bool) {
 		return true, true
 	}
-	forkReadFileAsDBSU = func(path, dbsu string) (string, error) {
-		return `{"kind":"pg_fork","version":1,"name":"dev","managed":true,"target":{"data":"/pg/data-dev","port":15432}}`, nil
-	}
 	forkCheckPostgresRunning = func(dbsu, dataDir string) (bool, int) {
 		return false, 0
 	}
-	forkDBSUCommand = func(dbsu string, args []string) error {
-		t.Fatalf("remove command should not run for managed fork through --dst-data: %#v", args)
-		return nil
-	}
-
-	_, err := RemoveFork(ForkTargetOptions{DestData: "/pg/data-dev", Force: true, Yes: true})
-	if err == nil {
-		t.Fatal("expected managed fork through --dst-data to be rejected")
-	}
-	if !strings.Contains(err.Error(), "managed fork") {
-		t.Fatalf("error should mention managed fork, got %v", err)
-	}
-}
-
-func TestRemoveForkRejectsMismatchedForkMetadataTarget(t *testing.T) {
-	originalCommand := forkDBSUCommand
-	originalRead := forkReadFileAsDBSU
-	originalCheckDataDir := forkCheckDataDir
-	originalRunning := forkCheckPostgresRunning
-	t.Cleanup(func() {
-		forkDBSUCommand = originalCommand
-		forkReadFileAsDBSU = originalRead
-		forkCheckDataDir = originalCheckDataDir
-		forkCheckPostgresRunning = originalRunning
-	})
-	forkCheckDataDir = func(dbsu, dataDir string) (bool, bool) {
-		return true, true
-	}
-	forkReadFileAsDBSU = func(path, dbsu string) (string, error) {
-		return `{"kind":"pg_fork","version":1,"name":"dev","managed":false,"target":{"data":"/tmp/other-fork","port":15432}}`, nil
-	}
-	forkCheckPostgresRunning = func(dbsu, dataDir string) (bool, int) {
-		return false, 0
-	}
-	forkDBSUCommand = func(dbsu string, args []string) error {
-		t.Fatalf("remove command should not run with mismatched metadata target: %#v", args)
-		return nil
-	}
-
-	_, err := RemoveFork(ForkTargetOptions{DestData: "/tmp/dev-fork", Force: true, Yes: true})
-	if err == nil {
-		t.Fatal("expected mismatched metadata target to be rejected")
-	}
-	if !strings.Contains(err.Error(), "metadata target") {
-		t.Fatalf("error should mention metadata target, got %v", err)
+	for _, tc := range []struct {
+		dir, metadata, want string
+	}{
+		{"/pg/data-dev", `{"kind":"pg_fork","version":1,"name":"dev","managed":true,"target":{"data":"/pg/data-dev","port":15432}}`, "managed fork"},
+		{"/tmp/dev-fork", `{"kind":"pg_fork","version":1,"name":"dev","managed":false,"target":{"data":"/tmp/other-fork","port":15432}}`, "metadata target"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			forkReadFileAsDBSU = func(path, dbsu string) (string, error) {
+				return tc.metadata, nil
+			}
+			forkDBSUCommand = func(dbsu string, args []string) error {
+				t.Fatalf("unexpected removal command: %#v", args)
+				return nil
+			}
+			_, err := RemoveFork(ForkTargetOptions{DestData: tc.dir, Force: true, Yes: true})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected rejection mentioning %q, got %v", tc.want, err)
+			}
+		})
 	}
 }
 
@@ -1555,7 +1527,7 @@ func TestRemoveForkAllowsForcedManagedOrphan(t *testing.T) {
 	if _, err := RemoveFork(ForkTargetOptions{Name: "dev", Force: true, Yes: true}); err != nil {
 		t.Fatalf("RemoveFork returned error: %v", err)
 	}
-	if !containsForkArg(commands, "rm -rf -- /pg/data-dev") {
+	if !slices.Contains(commands, "rm -rf -- /pg/data-dev") {
 		t.Fatalf("remove command not executed: %#v", commands)
 	}
 }
@@ -1954,7 +1926,7 @@ func TestConfigureInstanceUsesDirectCommandsAndRewritesConfigs(t *testing.T) {
 		"mkdir -p /pg/data-dev/pg_replslot",
 		"touch /pg/data-dev/postgresql.auto.conf",
 	} {
-		if !containsForkArg(commands, want) {
+		if !slices.Contains(commands, want) {
 			t.Fatalf("commands missing %q: %#v", want, commands)
 		}
 	}
@@ -2064,33 +2036,6 @@ func TestForkErrorCodes(t *testing.T) {
 			}
 		})
 	}
-}
-
-func containsForkAction(actions []output.Action, text string) bool {
-	for _, action := range actions {
-		if strings.Contains(action.Description, text) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsForkResource(resources []output.Resource, typ, name string) bool {
-	for _, resource := range resources {
-		if resource.Type == typ && resource.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func containsForkArg(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 type fakeForkFileInfo struct {

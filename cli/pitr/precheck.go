@@ -25,12 +25,9 @@ func preCheck(opts *Options) (*SystemState, error) {
 	}
 	managedDataDir := pgbackrest.ResolveDataDir(pbConfig, "")
 	dataDir := pgbackrest.ResolveDataDir(pbConfig, opts.DataDir)
-	sideRestore, err := classifyPITRSideRestore(dataDir, managedDataDir, func(path string) (string, error) {
+	sideRestore := classifyPITRSideRestore(dataDir, managedDataDir, func(path string) (string, error) {
 		return pitrResolvePathAsDBSU(dbsu, path)
 	})
-	if err != nil {
-		return nil, &PITRError{Code: output.CodePITRPrecheckFailed, Err: err}
-	}
 	if !sideRestore {
 		dataDir = managedDataDir
 	}
@@ -164,36 +161,33 @@ func pgbackrestConfigFromPITR(opts *Options) *pgbackrest.Config {
 	return pbConfig
 }
 
-func classifyPITRSideRestore(dataDir string, managedDataDir string, resolver func(string) (string, error)) (bool, error) {
+func classifyPITRSideRestore(dataDir string, managedDataDir string, resolver func(string) (string, error)) bool {
 	if dataDir == "" {
-		return false, nil
+		return false
 	}
 	if managedDataDir == "" {
 		managedDataDir = postgres.DefaultPgData
 	}
 
 	if filepath.Clean(dataDir) == filepath.Clean(managedDataDir) {
-		return false, nil
+		return false
 	}
 	if resolver == nil {
-		return true, nil
+		return true
 	}
 
 	resolvedDataDir, dataErr := resolver(dataDir)
 	resolvedManagedDataDir, managedErr := resolver(managedDataDir)
 	if dataErr != nil || resolvedDataDir == "" {
-		return true, nil
+		return true
 	}
 	if filepath.Clean(resolvedDataDir) == filepath.Clean(managedDataDir) {
-		return false, nil
+		return false
 	}
 	if managedErr != nil || resolvedManagedDataDir == "" {
-		return true, nil
+		return true
 	}
-	if filepath.Clean(resolvedDataDir) == filepath.Clean(resolvedManagedDataDir) {
-		return false, nil
-	}
-	return true, nil
+	return filepath.Clean(resolvedDataDir) != filepath.Clean(resolvedManagedDataDir)
 }
 
 func validatePITRDataDir(dataDir string, explicitCustom bool, exists bool, initialized bool) error {

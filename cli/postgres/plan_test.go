@@ -476,6 +476,15 @@ func containsAction(actions []output.Action, needle string) bool {
 	return false
 }
 
+func containsResource(resources []output.Resource, typ, name string) bool {
+	for _, resource := range resources {
+		if resource.Type == typ && resource.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func containsResourceType(resources []output.Resource, resType string) bool {
 	for _, res := range resources {
 		if res.Type == resType {
