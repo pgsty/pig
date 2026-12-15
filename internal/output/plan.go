@@ -11,6 +11,7 @@ import (
 
 // Action represents a single step in a plan.
 type Action struct {
+	CommandLine bool   `json:"-" yaml:"-"` // keep a copyable command verbatim
 	Step        int    `json:"step" yaml:"step"`
 	Description string `json:"description" yaml:"description"`
 }
@@ -50,6 +51,7 @@ type OperationMeta struct {
 
 // Plan represents an execution plan for a dangerous operation.
 type Plan struct {
+	ScopeFirst    bool         `json:"-" yaml:"-"` // show affected resources and checks first in text previews
 	API           int          `json:"api" yaml:"api"`
 	Command       string       `json:"command" yaml:"command"`
 	Boundary      string       `json:"boundary,omitempty" yaml:"boundary,omitempty"`
@@ -75,6 +77,14 @@ func (p *Plan) Text() string {
 		return ""
 	}
 
+	width := 0
+	if p.ScopeFirst {
+		width = TerminalWidth()
+	}
+	return p.text(width)
+}
+
+func (p *Plan) text(width int) string {
 	var sb strings.Builder
 	sb.WriteString("Execution Plan\n")
 
@@ -84,9 +94,7 @@ func (p *Plan) Text() string {
 		sb.WriteString("\n")
 	}
 	if p.Boundary != "" {
-		sb.WriteString("Boundary: ")
-		sb.WriteString(p.Boundary)
-		sb.WriteString("\n")
+		writePlanProse(&sb, width, "Boundary: ", p.Boundary)
 	}
 	if p.Confirmation != "" {
 		sb.WriteString("Confirmation: ")
@@ -94,18 +102,13 @@ func (p *Plan) Text() string {
 		sb.WriteString("\n")
 	}
 
-	if len(p.Actions) > 0 {
-		sb.WriteString("\nActions:\n")
-		for i, action := range p.Actions {
-			step := action.Step
-			if step <= 0 {
-				step = i + 1
-			}
-			sb.WriteString(fmt.Sprintf("  [%d] %s\n", step, action.Description))
-		}
+	if p.ScopeFirst {
+		sb.WriteString(p.scopeText(width))
+		writePlanChecks(&sb, width, "Preconditions", p.Preconditions)
 	}
+	p.writeActions(&sb, width)
 
-	if len(p.Affects) > 0 {
+	if !p.ScopeFirst && len(p.Affects) > 0 {
 		sb.WriteString("\nAffects:\n")
 		headers := []string{"Type", "Name", "Impact", "Detail"}
 		rows := make([][]string, 0, len(p.Affects))
@@ -117,36 +120,20 @@ func (p *Plan) Text() string {
 
 	if p.Expected != "" {
 		sb.WriteString("\nExpected:\n")
-		sb.WriteString("  ")
-		sb.WriteString(p.Expected)
-		sb.WriteString("\n")
+		writePlanProse(&sb, width, "  ", p.Expected)
 	}
 
 	if len(p.Risks) > 0 {
 		sb.WriteString("\nRisks:\n")
 		for _, risk := range p.Risks {
-			sb.WriteString("  - ")
-			sb.WriteString(risk)
-			sb.WriteString("\n")
+			writePlanProse(&sb, width, "  - ", risk)
 		}
 	}
 
-	writeChecks := func(title string, checks []Check) {
-		if len(checks) == 0 {
-			return
-		}
-		sb.WriteString("\n")
-		sb.WriteString(title)
-		sb.WriteString(":\n")
-		headers := []string{"Name", "Status", "Detail"}
-		rows := make([][]string, 0, len(checks))
-		for _, check := range checks {
-			rows = append(rows, []string{check.Name, check.Status, check.Detail})
-		}
-		sb.WriteString(RenderTable(headers, rows))
+	if !p.ScopeFirst {
+		writePlanChecks(&sb, width, "Preconditions", p.Preconditions)
 	}
-	writeChecks("Preconditions", p.Preconditions)
-	writeChecks("Verifications", p.Verifications)
+	writePlanChecks(&sb, width, "Verifications", p.Verifications)
 
 	if p.DryRunOutput != "" {
 		sb.WriteString("\nDry Run Output:\n")
@@ -168,6 +155,79 @@ func (p *Plan) Text() string {
 	}
 
 	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (p *Plan) writeActions(sb *strings.Builder, width int) {
+	if len(p.Actions) > 0 {
+		sb.WriteString("\nActions:\n")
+		for i, action := range p.Actions {
+			step := action.Step
+			if step <= 0 {
+				step = i + 1
+			}
+			prefix := fmt.Sprintf("  [%d] ", step)
+			if action.CommandLine {
+				if width > 0 && stringWidth(prefix+action.Description) > width {
+					prefix = strings.TrimSpace(prefix) + "\n"
+				}
+				sb.WriteString(prefix + action.Description + "\n")
+			} else {
+				writePlanProse(sb, width, prefix, action.Description)
+			}
+		}
+	}
+}
+
+func writePlanProse(sb *strings.Builder, width int, prefix, body string) {
+	space := 0
+	if width > 0 {
+		space = width - stringWidth(prefix)
+	}
+	for i, line := range wrapWords(body, space) {
+		if i == 0 {
+			sb.WriteString(prefix)
+		} else {
+			sb.WriteString(strings.Repeat(" ", stringWidth(prefix)))
+		}
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+	}
+}
+
+func writePlanChecks(sb *strings.Builder, width int, title string, checks []Check) {
+	if len(checks) == 0 {
+		return
+	}
+	sb.WriteString("\n")
+	sb.WriteString(title)
+	sb.WriteString(":\n")
+	headers := []string{"Name", "Status", "Detail"}
+	rows := make([][]string, 0, len(checks))
+	for _, check := range checks {
+		rows = append(rows, []string{check.Name, check.Status, check.Detail})
+	}
+	sb.WriteString(RenderDescriptionTable(headers, rows, width))
+}
+
+func (p *Plan) scopeText(width int) string {
+	var sb strings.Builder
+	sb.WriteString("\nAffects:\n")
+	for _, res := range p.Affects {
+		line := "  " + res.Type + "  " + res.Name
+		for _, note := range []string{res.Impact, res.Detail} {
+			if note == "" {
+				continue
+			}
+			if width > 0 && stringWidth(line)+3+stringWidth(note) > width {
+				sb.WriteString(line + "\n")
+				line = "    " + note
+			} else {
+				line += " · " + note
+			}
+		}
+		sb.WriteString(line + "\n")
+	}
+	return sb.String()
 }
 
 // YAML serializes the Plan to YAML format.

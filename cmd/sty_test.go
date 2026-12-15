@@ -593,6 +593,7 @@ func TestStyConfMirrorFlagSetsRegionChina(t *testing.T) {
 		t.Fatalf("mkdir conf: %v", err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -644,6 +645,7 @@ func TestStyConfTemplateShorthandUsesNativeRoute(t *testing.T) {
 		t.Fatalf("mkdir conf: %v", err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     home_domain: i.pigsty
@@ -720,7 +722,7 @@ func TestStyConfPreflightIsolationAfterDetectEnvironment(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
 		t.Fatalf("mkdir conf: %v", err)
 	}
-	template := "all:\n  vars:\n    admin_ip: 10.10.10.10\n    region: default\n    node_tune: oltp\n    pg_version: 18\n    pg_conf: oltp.yml\n"
+	template := "all:\n  children: {}\n  vars:\n    admin_ip: 10.10.10.10\n    region: default\n    node_tune: oltp\n    pg_version: 18\n    pg_conf: oltp.yml\n"
 	if err := os.WriteFile(filepath.Join(home, "conf", "meta.yml"), []byte(template), 0o644); err != nil {
 		t.Fatalf("write template: %v", err)
 	}

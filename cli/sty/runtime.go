@@ -25,7 +25,7 @@ type InitOptions struct {
 }
 
 func Init(opts InitOptions) error {
-	version, err := resolveReleaseVersionInput(opts.Version, opts.Args, "latest", output.CodeStyInitInvalidArgs)
+	version, err := resolveReleaseVersionInput(opts.Version, opts.Args, output.CodeStyInitInvalidArgs)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,16 @@ func downloadPigstySource(network get.Network, version, dir string, report func(
 	return srcTarball, version, nil
 }
 
+// ReleaseReport describes the selected upstream metadata. Path is set only
+// after a successful download or verification of a cached archive.
+type ReleaseReport struct {
+	Source   string            `json:"source" yaml:"source"`
+	Releases []get.VersionInfo `json:"releases" yaml:"releases"`
+	Path     string            `json:"path,omitempty" yaml:"path,omitempty"`
+}
+
 type DownloadOptions struct {
+	Report      *ReleaseReport
 	Version     string
 	DownloadDir string
 	Mirror      bool
@@ -105,7 +114,7 @@ type DownloadOptions struct {
 }
 
 func Download(opts DownloadOptions) error {
-	version, err := resolveReleaseVersionInput(opts.Version, opts.Args, "", output.CodeStyReleaseInvalidArgs)
+	version, err := resolveReleaseVersionInput(opts.Version, opts.Args, output.CodeStyReleaseInvalidArgs)
 	if err != nil {
 		return err
 	}
@@ -135,10 +144,13 @@ func Download(opts DownloadOptions) error {
 		logrus.Errorf("failed to download pigsty src: %v", err)
 		return commandFailed(output.CodeStyReleaseDownloadFailed, err)
 	}
+	if opts.Report != nil {
+		*opts.Report = ReleaseReport{Source: network.ListSource, Releases: []get.VersionInfo{*ver}, Path: filepath.Join(opts.DownloadDir, "pigsty-"+version+".tgz")}
+	}
 	return nil
 }
 
-func resolveReleaseVersionInput(flagValue string, args []string, fallback string, code int) (string, error) {
+func resolveReleaseVersionInput(flagValue string, args []string, code int) (string, error) {
 	version := strings.TrimSpace(flagValue)
 	if len(args) > 1 || (len(args) == 1 && version != "") {
 		return "", commandFailedf(code, "specify the Pigsty version either positionally or with --version, not both")
@@ -147,12 +159,13 @@ func resolveReleaseVersionInput(flagValue string, args []string, fallback string
 		version = strings.TrimSpace(args[0])
 	}
 	if version == "" {
-		version = fallback
+		version = "latest"
 	}
 	return version, nil
 }
 
 type ListOptions struct {
+	Report *ReleaseReport
 	Mirror bool
 	Args   []string
 }
@@ -189,7 +202,10 @@ func ListVersionsWithOptions(opts ListOptions) error {
 	}
 	logrus.Debugf("the since version %s given", since)
 
-	logrus.Infof("pigsty versions since %s ,from %s", since, network.Source)
+	logrus.Infof("pigsty versions since %s ,from %s", since, network.ListSource)
+	if opts.Report != nil {
+		*opts.Report = ReleaseReport{Source: network.ListSource, Releases: network.VersionsSince(since)}
+	}
 	network.PrintVersions(since)
 	return nil
 }

@@ -150,6 +150,7 @@ func TestConfigureNativeCarriesSSHPort(t *testing.T) {
 		t.Fatalf("mkdir conf: %v", err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -326,6 +327,7 @@ func TestConfigureNativePrintsKnownValuesBeforeIPPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := `all:
+  children: {}
   hosts: {10.10.10.10: {}}
   vars:
     admin_ip: 10.10.10.10
@@ -653,7 +655,7 @@ func TestCheckSudoAndAnsibleWarnings(t *testing.T) {
 		}
 		return "", exec.ErrNotFound
 	}
-	if warnings := checkSudoWarnings(false); len(warnings) == 0 {
+	if warnings := checkSudoWarnings(); len(warnings) == 0 {
 		t.Fatalf("expected warning when sudo command missing, got: %v", warnings)
 	}
 	if warnings := checkAnsibleWarnings(); len(warnings) == 0 {
@@ -661,7 +663,7 @@ func TestCheckSudoAndAnsibleWarnings(t *testing.T) {
 	}
 
 	currentUserFn = func() string { return "root" }
-	if warnings := checkSudoWarnings(false); len(warnings) != 0 {
+	if warnings := checkSudoWarnings(); len(warnings) != 0 {
 		t.Fatalf("expected no sudo warning for root, got: %v", warnings)
 	}
 }
@@ -801,5 +803,23 @@ func TestResolvePrimaryIPsPipedEOFGivesActionableError(t *testing.T) {
 	_, _, err := resolvePrimaryIPs(ConfigureOptions{}, "meta", nil)
 	if err == nil || !strings.Contains(err.Error(), "specify --ip in non-interactive mode") {
 		t.Fatalf("piped EOF error = %v", err)
+	}
+}
+
+func TestDraftPreflightSkipsLocalAndAdminProbes(t *testing.T) {
+	defer savePreflightHooks()()
+	goosFn = func() string { return "linux" }
+	currentUserFn = func() string { return "user" }
+	lookPathFn = func(name string) (string, error) { return "/mock/" + name, nil }
+	runCommandFn = func(_ time.Duration, name string, _ ...string) error {
+		if name == "sudo" || name == "ssh" {
+			t.Errorf("unexpected %s", name)
+		}
+		return nil
+	}
+	for _, opts := range []ConfigureOptions{{Mode: "meta", Skip: true}, {Mode: "build/oss"}} {
+		if _, err := runPreflightChecks(opts, opts.Mode, "192.0.2.44"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

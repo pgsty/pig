@@ -10,7 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"pig/cli/get"
 	"pig/cli/license"
+	"pig/internal/config"
 	"pig/internal/output"
 )
 
@@ -40,7 +42,9 @@ func TestListVersionsPreservesHighestMatchingCompletion(t *testing.T) {
 			}
 			defer file.Close()
 			os.Stdout = file
-			err = ListVersionsWithOptions(ListOptions{Args: []string{input}})
+			var report ReleaseReport
+			mirror := input == "all"
+			err = ListVersionsWithOptions(ListOptions{Args: []string{input}, Mirror: mirror, Report: &report})
 			os.Stdout = oldStdout
 			if err != nil {
 				t.Fatal(err)
@@ -48,6 +52,16 @@ func TestListVersionsPreservesHighestMatchingCompletion(t *testing.T) {
 			data, err := os.ReadFile(file.Name())
 			if err != nil {
 				t.Fatal(err)
+			}
+			var reported []string
+			for _, release := range report.Releases {
+				if mirror && !strings.HasPrefix(release.DownloadURL, config.RepoPigstyCC+"/") {
+					t.Errorf("wrong archive mirror: %s", release.DownloadURL)
+				}
+				reported = append(reported, release.Version)
+			}
+			if report.Source != get.ViaIO || strings.Join(reported, ",") != want || report.Path != "" {
+				t.Errorf("unexpected list report: %+v", report)
 			}
 			var versions []string
 			for _, line := range strings.Split(string(data), "\n") {

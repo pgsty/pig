@@ -123,10 +123,11 @@ directly. The conf/ prefix and .yml suffix are optional.
 PostgreSQL major versions: %s. Omit --pg to use the template's default.
 PG 19 preserves the template's TimescaleDB and Citus settings.
 Named templates reject unsupported majors. demo/kernel uses per-cluster majors
-and rejects --version. OpenHalo and Mimus require PG 19. Babelfish defaults to PG 18.
+and rejects --pg. OpenHalo and Mimus require PG 19. Babelfish defaults to PG 18.
 
-Use --skip without --ip to keep the placeholder primary IP and skip the admin
-SSH/sudo preflight. The --ip flag accepts up to %d comma-separated IPv4 addresses
+Use --skip without --ip to keep placeholder addresses. Both --skip and build/*
+templates skip SSH and sudo probes on localhost and the admin address.
+The --ip flag accepts up to %d comma-separated IPv4 addresses
 and replaces 10.10.10.10 through 10.10.10.19 in order. --domain replaces the
 exact i.pigsty placeholder.
 
@@ -143,22 +144,34 @@ const styConfigureExample = `
   pig sty conf supabase              # use conf/supabase.yml template (self-hosting)
   pig sty conf rich --pg 19          # use PostgreSQL 19 with TimescaleDB
   pig sty conf -r china -s           # use china mirrors and placeholder primary IP
-  pig sty conf -m -s                 # mirror mode with admin preflight skipped
+  pig sty conf -m -s                 # mirror mode without SSH/sudo probes
   pig sty conf -x                    # write proxy env from environment to config
   pig sty conf ha/trio --ip 10.0.0.10,10.0.0.11,10.0.0.12
   pig sty conf --domain infra.example.com
   pig sty conf full -g -O ha.yml     # full HA template with random passwords to ha.yml
 `
 
+func completeTemplate(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+	if len(args) != 0 || !loadCompletionProject(cmd) {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	pg, _ := cmd.Flags().GetString("pg")
+	if cmd.Name() == "conf" && pg == "" {
+		pg, _ = cmd.Flags().GetString("version")
+	}
+	return stycli.TemplateNames(config.PigstyHome, pg, prefix), cobra.ShellCompDirectiveNoFileComp
+}
+
 func newStyTemplateCommand() *cobra.Command {
 	var major string
 	cmd := &cobra.Command{
-		Use:         "template [name]",
-		Short:       "Compare configuration templates, host counts and playbooks",
-		Long:        "Read this project's conf/ without running Ansible. Before installation, show a short list of built-in examples. IP slots count consecutive host addresses accepted by setup. Use --pg to filter by PostgreSQL major.",
-		Example:     "  pig sty template\n  pig sty template trio\n  pig sty template --pg 17 -H ./pigsty",
-		Annotations: ancsAnn("pig sty template", "query", "stable", "safe", true, "safe", "none", "current", 1000),
-		Args:        projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "pg"),
+		Use:               "template [name]",
+		ValidArgsFunction: completeTemplate,
+		Short:             "Compare configuration templates, host counts and playbooks",
+		Long:              "Read this project's conf/ without running Ansible. Before installation, show a short list of built-in examples. IP slots count consecutive host addresses accepted by setup. Use --pg to filter by PostgreSQL major.",
+		Example:           "  pig sty template\n  pig sty template trio\n  pig sty template --pg 17 -H ./pigsty",
+		Annotations:       ancsAnn("pig sty template", "query", "stable", "safe", true, "safe", "none", "current", 1000),
+		Args:              projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "pg"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
 				return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyConfigureInvalidArgs, "expected a template name")))
@@ -176,8 +189,9 @@ func newPigstySetupCommand() *cobra.Command {
 	var opts stycli.SetupOptions
 	var plan, yes bool
 	cmd := &cobra.Command{
-		Use:   "setup [CONF [IP...]]",
-		Short: "Prepare and verify a Pigsty controller without deploying",
+		Use:               "setup [CONF [IP...]]",
+		ValidArgsFunction: completeTemplate,
+		Short:             "Prepare and verify a Pigsty controller without deploying",
 		Long: `Install or reuse one Pigsty project, bootstrap the controller and prepare
 <Home>/pigsty.yml. The default template is meta. Supply up to ten IPv4
 addresses after the template, separated by spaces or commas. Check the
@@ -212,7 +226,7 @@ conf separately for custom sources, offline packages or output files.`,
 	f.BoolVarP(&opts.Conf.NonInteractive, "non-interactive", "n", false, "disable prompts (execution requires --yes)")
 	f.StringVar(&opts.Conf.SSHPort, "port", "", "SSH port for configuration preflight only")
 	f.BoolVarP(&opts.Conf.UseProxy, "proxy", "x", false, "write proxy environment to a new inventory")
-	f.BoolVarP(&opts.Conf.Skip, "skip", "s", false, "create a draft with placeholder IPs and skip admin SSH/sudo checks")
+	f.BoolVarP(&opts.Conf.Skip, "skip", "s", false, "keep placeholder IPs in a draft and still prepare the controller")
 	f.StringVar(&opts.Progress, "progress", "auto", "progress display: auto, tui or plain")
 	f.BoolVar(&plan, "plan", false, "preview local steps without downloads or system changes")
 	f.BoolVarP(&yes, "yes", "y", false, "confirm project and controller changes")
@@ -275,7 +289,7 @@ var pigstyInitCmd = &cobra.Command{
 	Short:       "Install Pigsty",
 	Annotations: ancsAnn("pig sty init", "action", "volatile", "unsafe", false, "medium", "recommended", "root", 30000),
 	Aliases:     []string{"i"},
-	Args:        projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "path", "dir", "version"),
+	Args:        releaseArgs,
 	Long: `Install a Pigsty release into the target directory.
 
 The version may be supplied positionally or with --version; the default is the
@@ -462,13 +476,14 @@ command.`,
 }
 
 var pigstyConfCmd = &cobra.Command{
-	Use:         "conf [mode]",
-	Short:       "Configure Pigsty",
-	Annotations: ancsAnn("pig sty conf", "action", "volatile", "unsafe", false, "medium", "recommended", "current", 10000),
-	Aliases:     []string{"c", "configure"},
-	Args:        projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "inventory", "ip", "pg", "version", "output-file", "conf", "port"),
-	Long:        styConfigureLong,
-	Example:     styConfigureExample,
+	Use:               "conf [mode]",
+	ValidArgsFunction: completeTemplate,
+	Short:             "Configure Pigsty",
+	Annotations:       ancsAnn("pig sty conf", "action", "volatile", "unsafe", false, "medium", "recommended", "current", 10000),
+	Aliases:           []string{"c", "configure"},
+	Args:              projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "inventory", "ip", "pg", "version", "output-file", "conf", "port"),
+	Long:              styConfigureLong,
+	Example:           styConfigureExample,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
 			return silentRuntimeError(cmd, handleAuxResult(output.Fail(output.CodeStyConfigureInvalidArgs, "expected a template name")))
@@ -749,19 +764,36 @@ func addStyConfigureFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&pigstyConfRegion, "region", "r", "", "upstream repo region")
 	cmd.Flags().BoolVarP(&pigstyConfMirror, "mirror", "m", false, "same as --region china")
 	cmd.Flags().StringVarP(&pigstyConfOutput, "output-file", "O", "", "output config file path")
-	cmd.Flags().BoolVarP(&pigstyConfSkip, "skip", "s", false, "use placeholder IP and skip admin SSH/sudo preflight")
+	cmd.Flags().BoolVarP(&pigstyConfSkip, "skip", "s", false, "use placeholder IPs and skip SSH/sudo preflight")
 	cmd.Flags().BoolVarP(&pigstyConfProxy, "proxy", "x", false, "write proxy env from environment")
 	cmd.Flags().BoolVarP(&pigstyConfNonInteractive, "non-interactive", "n", false, "non-interactive mode")
 	cmd.Flags().StringVarP(&pigstyConfPort, "port", "p", "", "SSH port (only used if set)")
 	cmd.Flags().BoolVarP(&pigstyConfGenerate, "generate", "g", false, "generate random passwords")
 }
 
+// Release selectors may be omitted, but an empty interpolation must not
+// download the latest release or fall back to the current directory.
+func releaseArgs(cmd *cobra.Command, args []string) error {
+	if err := projectArgs(output.MODULE_STY, cobra.MaximumNArgs(1), "home", "path", "dir", "version")(cmd, args); err != nil {
+		return err
+	}
+	if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
+		return projectInputError(cmd, output.MODULE_STY, "expected a version")
+	}
+	if err := config.CheckProjectPaths(args...); err != nil {
+		return projectInputError(cmd, output.MODULE_STY, err.Error())
+	}
+	return nil
+}
+
 var pigstyListcmd = &cobra.Command{
-	Use:         "list [version]",
-	Short:       "List available Pigsty releases",
+	Use:   "list [version]",
+	Short: "List available Pigsty releases",
+	Long: `List available Pigsty releases. Use a version prefix or all.
+JSON and YAML include data.result.source and data.result.releases.`,
 	Annotations: ancsAnn("pig sty list", "query", "volatile", "safe", true, "safe", "none", "current", 5000),
 	Aliases:     []string{"l", "ls"},
-	Args:        cobra.MaximumNArgs(1),
+	Args:        releaseArgs,
 	Example: `
   pig sty list           # list available versions
   pig sty list 3.0.0     # list available versions since 3.0.0
@@ -769,27 +801,33 @@ var pigstyListcmd = &cobra.Command{
   pig sty list all       # list all available versions
 	`,
 	RunE: func(_ *cobra.Command, args []string) error {
-		return runLegacyStructured(output.MODULE_STY, "pig sty list", args, map[string]interface{}{
+		var report stycli.ReleaseReport
+		return runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty list", "", args, map[string]interface{}{
 			"mirror": pigstyListMirror,
-		}, func() error {
-			return pigstyListExec(stycli.ListOptions{Mirror: pigstyListMirror, Args: args})
+		}, nil, legacyStructuredPolicy{Result: &report}, func() error {
+			return pigstyListExec(stycli.ListOptions{Report: &report, Mirror: pigstyListMirror, Args: args})
 		})
 	},
 }
 
 var pigstyGetcmd = &cobra.Command{
-	Use:         "get [version]",
-	Short:       "Download a Pigsty release",
+	Use:   "get [version]",
+	Short: "Download a Pigsty release",
+	Long: `Download a Pigsty archive without extracting it. Omit the version for latest.
+JSON and YAML report the selected release in data.result.releases and the
+local archive in data.result.path.`,
 	Annotations: ancsAnn("pig sty get", "action", "volatile", "restricted", true, "low", "none", "current", 30000),
 	Aliases:     []string{"g", "download"},
-	Args:        cobra.MaximumNArgs(1),
+	Args:        releaseArgs,
 	RunE: func(_ *cobra.Command, args []string) error {
-		return runLegacyStructured(output.MODULE_STY, "pig sty get", args, map[string]interface{}{
+		var report stycli.ReleaseReport
+		return runLegacyStructuredContractWithPolicy(output.MODULE_STY, "pig sty get", "", args, map[string]interface{}{
 			"version": pigstyVersion,
 			"dir":     pigstyDownloadDir,
 			"mirror":  pigstyGetMirror,
-		}, func() error {
+		}, nil, legacyStructuredPolicy{Result: &report}, func() error {
 			return pigstyGetExec(stycli.DownloadOptions{
+				Report:  &report,
 				Version: pigstyVersion, DownloadDir: pigstyDownloadDir, Mirror: pigstyGetMirror, Args: args,
 			})
 		})
@@ -841,7 +879,7 @@ func newStyCheckCommand(path string) *cobra.Command {
 		Aliases:     []string{"ck"},
 		Short:       "Check deployment readiness locally, optionally including target hosts",
 		Annotations: ancsAnn(path, "query", "volatile", "safe", true, "low", "none", "current", 10000),
-		Args:        cobra.NoArgs,
+		Args:        projectArgs(output.MODULE_STY, cobra.NoArgs, "home", "inventory"),
 		Long:        styCheckLong,
 		Example: `  pig sty check
   pig sty ck --profile ansible

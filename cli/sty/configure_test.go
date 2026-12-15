@@ -8,6 +8,7 @@ import (
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
+	"pig/internal/utils"
 	"pig/inventory"
 	"regexp"
 	"slices"
@@ -441,6 +442,9 @@ func TestConfigureCitusKeepsTemplateMajor(t *testing.T) {
 			}
 			source += "    node_repo_modules: pgsql\n    pg_extensions: [citus, timescaledb]\n" +
 				"    pg_libs: 'citus, pg_stat_statements'\n    pg_databases: [{name: db, extensions: [citus]}]\n" + tc.extra
+			if tc.file != "custom" {
+				source += "  children: {}\n"
+			}
 			writeConfigureTemplate(t, home, tc.file, source)
 			opts := ConfigureOptions{PigstyHome: home, Mode: tc.input, Region: "default", Skip: true, DisablePreflight: true}
 			defaults := ConfigureNative(opts)
@@ -491,7 +495,7 @@ func TestConfigurePG19FollowsEffectiveMajor(t *testing.T) {
 		{"meta", 18, 20, "pgsql,beta"},
 		{"meta", 19, 0, "pgsql,beta"},
 	} {
-		input := fmt.Sprintf("all:\n  vars:\n    admin_ip: 10.10.10.10\n    pg_version: %d\n%s", tc.template, fields)
+		input := fmt.Sprintf("all:\n  children: {}\n  vars:\n    admin_ip: 10.10.10.10\n    pg_version: %d\n%s", tc.template, fields)
 		writeConfigureTemplate(t, home, tc.mode, input)
 		result := ConfigureNative(ConfigureOptions{
 			PigstyHome: home, Mode: tc.mode, PGVersion: formatOptionalPGVersion(tc.requested),
@@ -1416,6 +1420,7 @@ func TestConfigureNativeEndToEndAbsoluteOutput(t *testing.T) {
 		t.Fatalf("mkdir conf: %v", err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -1471,6 +1476,7 @@ func TestConfigureNativeMultipleIPsAndDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     second_ip: 10.10.10.11
@@ -1561,6 +1567,7 @@ func TestConfigureNativeReportsAppliedAndDiscardedIPs(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     second_ip: 10.10.10.11
@@ -1620,6 +1627,7 @@ func TestConfigureNativeOutputUsesPrivateFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -1763,6 +1771,7 @@ func TestConfigureNativeBetaPGSuggestsDedicatedTemplate(t *testing.T) {
 		t.Fatalf("mkdir conf: %v", err)
 	}
 	meta := `all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -1825,6 +1834,7 @@ func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 		t.Fatalf("mkdir conf: %v", err)
 	}
 	template := fmt.Sprintf(`all:
+  children: {}
   vars:
     admin_ip: 10.10.10.10
     region: default
@@ -1864,7 +1874,8 @@ func TestConfigureNativePGMajorTemplateSkipsVersionRewrite(t *testing.T) {
 	if data.EffectivePGVersion != strconv.Itoa(pgver.BetaMajor) {
 		t.Fatalf("effective pg_version = %q", data.EffectivePGVersion)
 	}
-	if len(data.Warnings) != 2 || !strings.Contains(data.Warnings[0], "ignored") || !strings.Contains(data.Warnings[1], "no declared IPv4 hosts") {
+	warnings := strings.Join(data.Warnings, "\n")
+	if !strings.Contains(warnings, "ignored") || !strings.Contains(warnings, "no declared IPv4 hosts") || !strings.Contains(warnings, "PIG_INFRA_GROUP_MISSING") {
 		t.Fatalf("expected ignored-version warning: %v", data.Warnings)
 	}
 
@@ -2414,5 +2425,32 @@ func TestPigstyNamedTemplateVersionBoundaries(t *testing.T) {
 				t.Fatalf("accepted %s PG%d: %v", tc.mode, tc.bad, err)
 			}
 		})
+	}
+}
+
+func TestConfigurePublishRespectsInventoryLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := configureOutput{path: path, before: info}
+	lock, err := utils.LockFileForUpdate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := target.publish([]byte("new"))
+	lock.Close()
+	if result == nil || result.Code != output.CodeStyConfigureConflict {
+		t.Fatalf("publish into a locked file = %+v", result)
+	}
+	if body, _ := os.ReadFile(path); string(body) != "old" {
+		t.Fatal("replaced the locked file")
+	}
+	if result := target.publish([]byte("new")); result != nil {
+		t.Fatal(result)
 	}
 }

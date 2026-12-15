@@ -164,3 +164,17 @@ func TestRenderUsesSchemaVersionWithoutChangingThePlan(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeFirstTextKeepsCommandsAndWireValuesIntact(t *testing.T) {
+	p := samplePlan()
+	p.ScopeFirst = true
+	p.Actions = []Action{{Step: 1, CommandLine: true, Description: "ansible-playbook -i '/some project/inventory.yml' deploy.yml"}, {Step: 2, Description: strings.Repeat("prepare the local controller ", 4)}}
+	preview := p.text(60)
+	if strings.Index(preview, "Affects:") > strings.Index(preview, "Actions:") || !strings.Contains(preview, p.Actions[0].Description) || strings.Contains(preview, p.Actions[1].Description) {
+		t.Fatal(preview)
+	}
+	body, err := p.JSON()
+	if err != nil || strings.Contains(string(body), "ScopeFirst") || strings.Contains(string(body), "CommandLine") || !strings.Contains(string(body), p.Actions[0].Description) {
+		t.Fatalf("%s %v", body, err)
+	}
+}

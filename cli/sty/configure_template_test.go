@@ -78,7 +78,7 @@ func TestConfigureNativeResolvedModeControlsBehavior(t *testing.T) {
 		}
 		return nil
 	}
-	const template = "all:\n  vars:\n    admin_ip: 10.10.10.10\n    region: default\n    pg_version: 17\n    pg_packages: [pg17-main]\n"
+	const template = "all:\n  children: {}\n  vars:\n    admin_ip: 10.10.10.10\n    region: default\n    pg_version: 17\n    pg_packages: [pg17-main]\n"
 	for _, test := range []struct {
 		input, canonical string
 		reject, build    bool
@@ -170,5 +170,31 @@ func writeConfigureTemplate(t *testing.T, home, mode, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatalf("write template %s: %v", mode, err)
+	}
+}
+
+func TestConfigureRejectsIncompleteInventoryBeforePublication(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	home := t.TempDir()
+	writeConfigureTemplate(t, home, "bad", `all:
+  vars: {admin_ip: 192.0.2.14, region: default}
+  children:
+    pg-demo:
+      hosts: {192.0.2.14: {pg_seq: 1, pg_role: replica}}
+      vars: {pg_cluster: pg-demo}
+`)
+	target := filepath.Join(home, "pigsty.yml")
+	for _, exists := range []bool{false, true} {
+		if exists {
+			setupFile(t, target, "original")
+		}
+		r := ConfigureNative(ConfigureOptions{PigstyHome: home, Mode: "bad", Region: "default", Skip: true, Force: true, DisablePreflight: true})
+		if r.Success || !strings.Contains(r.Message, "PIG_PG_PRIMARY_COUNT") || len(r.NextActions) != 0 {
+			t.Fatal(r)
+		}
+		body, err := os.ReadFile(target)
+		if exists && (err != nil || string(body) != "original") || !exists && !os.IsNotExist(err) {
+			t.Fatal("published invalid candidate")
+		}
 	}
 }

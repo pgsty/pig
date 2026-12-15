@@ -46,7 +46,7 @@ func (d *TemplateData) Text() string {
 	}
 	var lines []string
 	if len(rows) > 0 {
-		lines = append(lines, strings.TrimSuffix(output.RenderTable([]string{"TEMPLATE", "HOSTS", "IP SLOTS", "PG", "PLAYBOOK", "USE"}, rows), "\n"))
+		lines = append(lines, strings.TrimSuffix(output.RenderDescriptionTable([]string{"TEMPLATE", "HOSTS", "IP SLOTS", "PG", "PLAYBOOK", "USE"}, rows, output.TerminalWidth()), "\n"))
 	}
 	if len(d.Templates) == 1 {
 		t := d.Templates[0]
@@ -56,9 +56,6 @@ func (d *TemplateData) Text() string {
 				majors = append(majors, templateMajorLabel(major))
 			}
 			lines = append(lines, "Selectable PG majors: "+strings.Join(majors, ", "))
-		}
-		if t.Hosts > t.IPSlots {
-			lines = append(lines, "Review remaining addresses in the inventory before deploying.")
 		}
 		lines = append(lines, t.Warnings...)
 		if len(t.FollowUp) > 0 {
@@ -212,6 +209,21 @@ func starterCatalog(name string, pg int) []TemplateInfo {
 	return items
 }
 
+// TemplateNames uses the same local catalog and PG filter as sty template.
+func TemplateNames(home, version, prefix string) []string {
+	result := Templates(home, "", version)
+	if !result.Success {
+		return nil
+	}
+	var names []string
+	for _, item := range result.Data.(*TemplateData).Templates {
+		if strings.HasPrefix(item.Name, prefix) {
+			names = append(names, item.Name)
+		}
+	}
+	return names
+}
+
 func Templates(home, name, version string) *output.Result {
 	if err := config.CheckProjectPaths(home); err != nil {
 		return output.Fail(output.CodeStyConfigureInvalidArgs, err.Error())
@@ -326,6 +338,12 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 	play := templateInfo(home, mode, prepared.Document)
 	play.Hosts, play.IPSlots = len(t.Hosts), templateHostSlots(mode, t)
 	play.PGVersion, play.Purpose = major, templatePurpose(mode, t)
+	if remaining := t.Review.ExampleHosts - play.IPSlots; remaining > 0 {
+		play.Warnings = append(play.Warnings, fmt.Sprintf("After filling all IP slots, review %d remaining example host addresses.", remaining))
+	}
+	if doc.HasCustomTemplatePassword() {
+		play.Warnings = append(play.Warnings, "Custom credentials. For setup, choose --generate or --generate=false.")
+	}
 	if detail {
 		for _, v := range pgver.InstallableAsc() {
 			if candidate, err := preparePGTemplate(doc, mode, v); err == nil && candidate.EffectivePGVersion == v {

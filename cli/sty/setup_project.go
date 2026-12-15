@@ -362,6 +362,9 @@ func (s *Setup) previewScope() error {
 		}
 		doc = candidate
 	}
+	if inventory.HasErrors(doc.ValidateComplete()) {
+		return commandFailedf(output.CodeStyInventoryInvalid, "template produces an invalid inventory. Check with pig inv validate")
+	}
 	t := doc.Topology()
 	if s.opts.Conf.Generate {
 		t.Review.ExampleCredentials = false

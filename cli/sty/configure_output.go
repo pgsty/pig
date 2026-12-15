@@ -100,6 +100,11 @@ func (target configureOutput) publish(body []byte) *output.Result {
 	if target.before == nil {
 		err = os.Link(f.Name(), target.path)
 	} else {
+		lock, lockErr := utils.LockFileForUpdate(target.path)
+		if lockErr != nil {
+			return failure(os.ErrExist)
+		}
+		defer lock.Close()
 		current, statErr := os.Lstat(target.path)
 		if statErr != nil || !utils.SameFileRevision(target.before, current) {
 			return failure(os.ErrExist)

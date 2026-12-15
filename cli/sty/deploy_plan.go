@@ -78,8 +78,8 @@ func (opts DeployOptions) Plan() (*output.Plan, *output.Result) {
 	}
 	args := append([]string{"ansible-playbook"}, opts.arguments(play)...)
 	p := &output.Plan{
-		API: output.APIVersion, Command: "pig sty deploy", Boundary: "Static preview. Ansible resolves hosts, roles and conditions at execution.", Confirmation: "invocation",
-		Actions:  []output.Action{{Step: 1, Description: utils.ShellQuoteArgs(args)}},
+		ScopeFirst: true, API: output.APIVersion, Command: "pig sty deploy", Boundary: "Static preview. Ansible resolves hosts, roles and conditions at execution.", Confirmation: "invocation",
+		Actions:  []output.Action{{Step: 1, CommandLine: true, Description: utils.ShellQuoteArgs(args)}},
 		Affects:  []output.Resource{{Type: "project", Name: opts.PigstyHome, Impact: "working directory"}, {Type: "inventory", Name: opts.PigstyConfig, Impact: "input"}, {Type: "playbook", Name: play, Impact: "run once"}},
 		Expected: "Deploy starts immediately when --plan is omitted.",
 		Risks:    []string{"The playbook can change target hosts and the controller."},
@@ -111,7 +111,7 @@ func (opts DeployOptions) Plan() (*output.Plan, *output.Result) {
 		p.Risks = append(p.Risks, "Inventory validation found errors. Run pig inv validate.")
 	}
 	p.Affects = append(p.Affects, output.Resource{Type: "inventory hosts", Name: hostCount(len(t.Hosts)), Impact: hostPreview(t.Hosts)})
-	p.Preconditions = []output.Check{playScope(filepath.Join(opts.PigstyHome, play), t)}
+	p.Preconditions = []output.Check{playScope(filepath.Join(opts.PigstyHome, play), doc, t)}
 	return p, nil
 }
 
@@ -124,8 +124,11 @@ func hostPreview(hosts []string) string {
 
 // Match only simple play selectors against direct static declarations.
 // Imports, host patterns, nested group expansion and delegation belong to Ansible.
-func playScope(path string, t inventory.Topology) output.Check {
+func playScope(path string, doc *inventory.Document, t inventory.Topology) output.Check {
 	check := output.Check{Name: "direct play targets", Status: "deferred", Detail: "Ansible resolves the play selectors"}
+	if !t.HostsResolved() {
+		return check
+	}
 	body, err := os.ReadFile(path)
 	var plays []struct {
 		Hosts string `yaml:"hosts"`
@@ -144,6 +147,9 @@ func playScope(path string, t inventory.Topology) output.Check {
 		case "infra", "etcd", "vault":
 			if len(hosts) == len(t.Hosts) {
 				continue
+			}
+			if doc.HasGroupChildren(play.Hosts) {
+				return check
 			}
 			for _, g := range t.Groups {
 				if g.Name != play.Hosts {

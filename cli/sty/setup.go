@@ -246,7 +246,7 @@ func (s *Setup) Plan() *output.Plan {
 	tools, repos := s.controllerPlan()
 	conf := s.configurationPlan()
 	plan := &output.Plan{
-		API: output.APIVersion, Command: "pig sty setup", Boundary: "local controller and project only", Confirmation: "required",
+		ScopeFirst: true, API: output.APIVersion, Command: "pig sty setup", Boundary: "local controller and project only", Confirmation: "required",
 		Actions: []output.Action{
 			{Step: 1, Description: project},
 			{Step: 2, Description: tools + ", " + repos},

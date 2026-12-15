@@ -190,7 +190,7 @@ func configurePreludePrinter(prelude *ConfigureData, printed *bool) func() {
 }
 
 func validateConfigureCandidate(candidate *inventory.Document, disableExternal bool) ([]string, *output.Result) {
-	diagnostics := candidate.Validate()
+	diagnostics := candidate.ValidateComplete()
 	if inventory.HasErrors(diagnostics) {
 		return nil, output.Fail(output.CodeStyConfigureFailed, formatInventoryDiagnostics("rendered inventory is invalid", diagnostics))
 	}

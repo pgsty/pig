@@ -268,8 +268,10 @@ func runPreflightChecks(opts ConfigureOptions, mode, primaryIP string) ([]string
 	}
 	warnings = append(warnings, packageWarnings...)
 	warnings = append(warnings, checkVendorVersionWarnings()...)
-	warnings = append(warnings, checkSudoWarnings(opts.Skip)...)
-	warnings = append(warnings, checkLocalSSHWarnings(opts.SSHPort)...)
+	if !opts.Skip && !strings.HasPrefix(mode, "build/") {
+		warnings = append(warnings, checkSudoWarnings()...)
+		warnings = append(warnings, checkLocalSSHWarnings(opts.SSHPort)...)
+	}
 	warnings = append(warnings, checkAdminWarnings(mode, primaryIP, opts.Skip, opts.SSHPort)...)
 	warnings = append(warnings, checkAnsibleWarnings()...)
 	return warnings, nil
@@ -364,7 +366,7 @@ func checkVendorVersionWarnings() []string {
 	return nil
 }
 
-func checkSudoWarnings(skip bool) []string {
+func checkSudoWarnings() []string {
 	if goosFn() == "darwin" {
 		return nil
 	}
@@ -379,9 +381,6 @@ func checkSudoWarnings(skip bool) []string {
 		return []string{"sudo command not found, nopasswd sudo check skipped"}
 	}
 	if err := runCommandFn(2*time.Second, "sudo", "-n", "ls"); err != nil {
-		if skip {
-			return []string{fmt.Sprintf("sudo=%s may require password", currentUser)}
-		}
 		return []string{fmt.Sprintf("sudo=%s missing nopasswd, configure sudoers for deployment", currentUser)}
 	}
 	return nil

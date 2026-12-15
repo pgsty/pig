@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,8 +14,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"pig/cli/ext"
+	"pig/internal/output"
 )
 
 // Exercise Cobra, source selection and the real exit code in a fresh process.
@@ -37,12 +41,18 @@ func projectCLI(t *testing.T, dir string, exit int, args ...string) string {
 	return out
 }
 
-func projectCLIStreams(t *testing.T, dir string, exit int, input string, args ...string) (string, string) {
+func projectTestCommand(t *testing.T, dir string, args ...string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestProjectCommandProcess$", "--"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestProjectCommandProcess$", "--"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = cleanSubprocessEnv(t, "PIG_TEST_PROJECT_CLI=1", "PATH="+dir, "HOME="+dir, "PWD="+dir,
 		"PIGSTY_CONFIG=", "PIGSTY_HOME=", "PIGSTY_INVENTORY=", "PIG_NON_INTERACTIVE=1", "PIG_NO_SUDO=1")
+	return cmd
+}
+
+func projectCLIStreams(t *testing.T, dir string, exit int, input string, args ...string) (string, string) {
+	t.Helper()
+	cmd := projectTestCommand(t, dir, args...)
 	cmd.Stdin = strings.NewReader(input)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -159,7 +169,7 @@ func TestInventoryDescCLI(t *testing.T) {
 	if !strings.Contains(table, "│ NODE PGSQL INFRA ETCD MINIO │") ||
 		!strings.Contains(table, "│ 192.0.2.1 pg-meta-1 (primary) infra-1 etcd-2 minio-3 │") ||
 		!strings.Contains(table, "│ 10.10.10.21 pg-meta-2 (replica) - - - │") ||
-		strings.Count(plain, "192.0.2.1") != 1 || strings.Contains(plain, "Draft") ||
+		strings.Count(plain, "192.0.2.1") != 1 || !strings.Contains(plain, "Draft · 1 example host address") ||
 		strings.Contains(plain, "Review before deployment") || strings.Contains(plain, "\x1b") {
 		t.Fatal(plain)
 	}
@@ -263,7 +273,7 @@ func TestProjectSelectionAndOverwriteCLI(t *testing.T) {
 	for _, tool := range []string{"dpkg", "apt", "apt-get", "dnf", "rpm"} {
 		projectFile(t, dir, tool, "#!/bin/sh\nexit 0\n", 0700)
 	}
-	projectFile(t, dir, "custom home/conf/meta.yml", "all:\n  hosts: {10.10.10.10: {}}\n  vars: {admin_ip: 10.10.10.10, region: default, pg_version: 18}\n", 0600)
+	projectFile(t, dir, "custom home/conf/meta.yml", "all:\n  children: {}\n  hosts: {10.10.10.10: {}}\n  vars: {admin_ip: 10.10.10.10, region: default, pg_version: 18}\n", 0600)
 	projectFile(t, dir, "custom home/ansible.cfg", "[defaults]\ninventory=pigsty.yml\n", 0600)
 	for _, name := range []string{"pigsty.yml", "candidate.yml"} {
 		projectFile(t, dir, "custom home/"+name, "all: {vars: {key: PRIVATE_SENTINEL}}\n", 0600)
@@ -355,5 +365,143 @@ func TestProjectArgumentDiagnostics(t *testing.T) {
 			t.Fatal(out)
 		}
 		projectCLI(t, dir, 2, args...)
+	}
+}
+
+func TestProjectRejectsEmptyTargetsAndUnsafePaths(t *testing.T) {
+	dir := t.TempDir()
+	const uri = "postgresql://PRIVATE_SENTINEL@invalid/db"
+	for _, args := range [][]string{
+		{"inv", "edit", "--inventory=", "vars", "--from", "-"},
+		{"inv", "edit", "--home= ", "vars", "--from", "-"},
+		{"inv", "edit", "", "--from", "-"},
+		{"sty", "deploy", "-i", " \t"},
+		{"sty", "check", "-H", " "},
+		{"sty", "get", "--dir="}, {"sty", "get", " "}, {"sty", "list", ""},
+		{"sty", "init", " "}, {"sty", "get", "--dir", uri}, {"sty", "get", "-v", uri},
+		{"inv", "edit", "vars", "--from", uri},
+		{"inv", "c", "init", "--database=", "--plan"},
+		{"inv", "c", "load", "-d", " ", "--yes"},
+		{"inv", "c", "load", "", "--plan"},
+		{"inv", "c", "dump", uri},
+		{"inv", "info", "-i", uri}, {"inv", "v", uri}, {"inv", "ls", "-i", uri},
+		{"sty", "check", "-i", uri}, {"inv", "df", uri},
+	} {
+		projectCLI(t, dir, 2, append([]string{"-o", "json"}, args...)...)
+	}
+}
+
+func TestLocalProjectCompletion(t *testing.T) {
+	dir := t.TempDir()
+	const body = `all:
+  vars: {admin_ip: 192.0.2.1, pg_admin_password: PRIVATE_SENTINEL, ports: {1: {}, "1": {}, other: {}}}
+  children:
+    db:
+      vars: {pg_cluster: pg-meta}
+      hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}}
+`
+	projectFile(t, dir, "my project/conf/meta.yml", body, 0600)
+	projectFile(t, dir, "selected.yml", body, 0600)
+	projectFile(t, dir, "dynamic.sh", "#!/bin/sh\necho PRIVATE_SENTINEL > ran\n", 0700)
+	got := projectCLI(t, dir, 0, "__complete", "inv", "edit", "-i", "selected.yml", "vars.ports.")
+	if !strings.Contains(got, "vars.ports.other\n") || strings.Contains(got, "vars.ports.1\n") {
+		t.Fatalf("unexpected completion for typed keys: %s", got)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"sty", "conf", "-H", "my project", "me"}, "meta"},
+		{[]string{"sty", "setup", "--path", "my project", "me"}, "meta"},
+		{[]string{"inv", "d", "-i", "selected.yml", "pg-"}, "pg-meta"},
+		{[]string{"inv", "d", "-i", "dynamic.sh", "PG"}, "PGSQL"},
+		{[]string{"inv", "e", "-i", "selected.yml", "db.v"}, "db.vars"},
+		{[]string{"inv", "e", "-i", "selected.yml", "vars.admin"}, "vars.admin_ip"},
+	} {
+		got := projectCLI(t, dir, 0, append([]string{"__complete"}, tc.args...)...)
+		if !strings.Contains(got, tc.want+"\n") {
+			t.Fatalf("%v: %q", tc.args, got)
+		}
+	}
+	for _, name := range []string{".pig", "ran"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("completion created %s", name)
+		}
+	}
+	if got, errOut := projectCLIStreams(t, dir, 2, "", "inv", "d", "pg-mtea", "-i", "selected.yml"); !strings.Contains(got+errOut, "did you mean pg-meta?") {
+		t.Fatal(got, errOut)
+	}
+}
+
+// Both CLI processes must have read the original revision before either can
+// receive its replacement. Wait for their private copies, not a fixed delay.
+func TestConcurrentInventoryEditsCLI(t *testing.T) {
+	dir := t.TempDir()
+	const file = "pigsty.yml"
+	projectFile(t, dir, file, "all:\n  vars:\n    admin_ip: 192.0.2.1\n    first: 0\n    second: 0\n  children: {}\n", 0600)
+	var children [2]*exec.Cmd
+	var inputs [2]io.WriteCloser
+	var results [2]bytes.Buffer
+	keys := []string{"first", "second"}
+	for i, key := range keys {
+		cmd := projectTestCommand(t, dir, "-o", "json", "inv", "edit", "vars."+key, "--from", "-", "-i", file)
+		cmd.Env = append(cmd.Env, "TMPDIR="+dir)
+		cmd.Stdout = &results[i]
+		pipe, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		children[i], inputs[i] = cmd, pipe
+		t.Cleanup(func() {
+			if cmd.ProcessState == nil {
+				pipe.Close()
+				_ = cmd.Wait()
+			}
+		})
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		matches, err := filepath.Glob(filepath.Join(dir, "pig-sty-edit-*", "fragment.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) == len(keys) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("editors did not open the original inventory")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, input := range inputs {
+		if _, err := io.WriteString(input, "1\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := input.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	winner := ""
+	for i, cmd := range children {
+		err := cmd.Wait()
+		var result struct {
+			Success bool
+			Code    int
+		}
+		if parseErr := json.Unmarshal(results[i].Bytes(), &result); parseErr != nil {
+			t.Fatalf("editor %d: %v, %v", i, err, parseErr)
+		}
+		if err == nil && result.Success && winner == "" {
+			winner = keys[i]
+		} else if err == nil || result.Success || result.Code != output.CodeInventoryEditConflict {
+			t.Fatalf("editor %d: expected one success and one conflict, got %+v", i, result)
+		}
+	}
+	body, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil || winner == "" || !strings.Contains(string(body), winner+": 1") {
+		t.Fatal("acknowledged change missing")
 	}
 }

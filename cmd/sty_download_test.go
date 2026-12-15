@@ -74,8 +74,13 @@ func TestStyDownloadLegacyWrapperStreams(t *testing.T) {
 					pigstyGetExec = func(opts stycli.DownloadOptions) error { chatter(); return stycli.Download(opts) }
 				}
 
+				args := []string{"v4.6.0"}
+				if command == pigstyGetcmd && scenario.name == "json" {
+					args = nil
+					pigstyGetMirror = true
+				}
 				stdout, stderr, runErr := captureCommandStreams(t, func() error {
-					return command.RunE(command, []string{"v4.6.0"})
+					return command.RunE(command, args)
 				})
 				if (runErr != nil) != scenario.corrupt || downloads.Load() != 1 {
 					t.Fatalf("error=%v downloads=%d, want corrupt=%v and one download", runErr, downloads.Load(), scenario.corrupt)
@@ -103,6 +108,23 @@ func TestStyDownloadLegacyWrapperStreams(t *testing.T) {
 					}
 					if result.Success == scenario.corrupt || result.Data.Command != "pig sty "+command.Name() || stderr != "" {
 						t.Fatalf("result success=%v command=%q stderr=%q", result.Success, result.Data.Command, stderr)
+					}
+					if command == pigstyGetcmd && !scenario.corrupt {
+						var report struct {
+							Data struct{ Result stycli.ReleaseReport }
+						}
+						if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+							t.Fatal(err)
+						}
+						download := report.Data.Result
+						want := get.VersionInfo{Version: "v4.6.0", Checksum: checksum, DownloadURL: config.RepoPigstyCC + "/src/pigsty-v4.6.0.tgz"}
+						if download.Source != get.ViaIO || len(download.Releases) != 1 || download.Releases[0] != want ||
+							download.Path != filepath.Join(pigstyDownloadDir, "pigsty-v4.6.0.tgz") {
+							t.Fatalf("unexpected mirrored download report: %+v", download)
+						}
+					}
+					if scenario.corrupt && result.Data.Result != nil {
+						t.Fatal("reported a failed download as complete")
 					}
 					if strings.ContainsAny(result.Data.CapturedOutput, "\r\x1b") || strings.Contains(result.Data.CapturedOutput, "download pigsty-v4.6.0.tgz [") {
 						t.Fatal("transient progress entered captured_output")

@@ -984,3 +984,60 @@ func TestDeployAnsibleDisplayFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDeployPlanSiblingHostsAndNestedScope(t *testing.T) {
+	home := t.TempDir()
+	opts := DeployOptions{PigstyHome: home, PigstyConfig: filepath.Join(home, "inventory.yml")}
+	const body = `all:
+  children:
+    infra:
+      hosts: {192.0.2.1: {}}
+      children:
+        edge: {}
+edge:
+  hosts: {192.0.2.1: {}, 192.0.2.2: {}}
+`
+	if err := os.WriteFile(opts.PigstyConfig, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ play, want string }{
+		{"- hosts: all\n- hosts: localhost\n", "2 hosts + localhost"},
+		{"- hosts: infra\n", "deferred"},
+	} {
+		if err := os.WriteFile(filepath.Join(home, "deploy.yml"), []byte(tt.play), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, failure := opts.Plan()
+		if failure != nil || len(p.Preconditions) != 1 || p.Preconditions[0].Status != tt.want || len(p.Affects) != 4 || p.Affects[3].Impact != "192.0.2.1, 192.0.2.2" {
+			t.Fatalf("scope for %q = %+v, failure = %+v", tt.play, p, failure)
+		}
+	}
+}
+
+func TestDeployPlanDefersOpaqueMembership(t *testing.T) {
+	home := t.TempDir()
+	opts := DeployOptions{PigstyHome: home, PigstyConfig: filepath.Join(home, "inventory.yml")}
+	setupFile(t, filepath.Join(home, "deploy.yml"), "- hosts: all\n")
+	const base = `all:
+  vars:
+    admin_ip: 192.0.2.1
+    nodes: &nodes {192.0.2.2: {}}
+    group: &group {hosts: *nodes}
+    groups: &groups {db: *group}
+  children:
+    infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+`
+	for _, body := range []string{
+		base + "edge: {hosts: *nodes}",
+		base + "edge: *group",
+		base + "edge: {children: *groups}",
+		base + "edge: {<<: *group}",
+		"edge: {hosts: {192.0.2.2: {}}}",
+	} {
+		setupFile(t, opts.PigstyConfig, body+"\n")
+		p, failure := opts.Plan()
+		if failure != nil || len(p.Preconditions) != 1 || p.Preconditions[0].Status != "deferred" {
+			t.Errorf("%s: incomplete target estimate: %+v, failure: %+v", body, p, failure)
+		}
+	}
+}

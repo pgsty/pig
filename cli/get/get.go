@@ -26,16 +26,17 @@ type ProbeOptions struct {
 
 // Network contains the observations and the release list from one probe.
 type Network struct {
-	Source         string
+	Source         string // effective download mirror
+	ListSource     string // checksum list selected before any mirror override
 	Region         string
 	InternetAccess bool
 	Versions       []VersionInfo
 }
 
 type VersionInfo struct {
-	Version     string
-	Checksum    string
-	DownloadURL string
+	Version     string `json:"version" yaml:"version"`
+	Checksum    string `json:"checksum,omitempty" yaml:"checksum,omitempty"`
+	DownloadURL string `json:"download_url" yaml:"download_url"`
 }
 
 type probeResult struct {
@@ -130,6 +131,7 @@ collect:
 		}
 	}
 	network.InternetAccess = network.Source != ViaNA || seen[googleProbe].ok
+	network.ListSource = network.Source
 	if network.InternetAccess && !seen[googleProbe].ok {
 		network.Region = "china"
 	}
@@ -162,13 +164,22 @@ func (n Network) latestVersion() string {
 	return config.PigstyVersion
 }
 
+// VersionsSince selects the same ordered releases for text and structured output.
+func (n Network) VersionsSince(since string) []VersionInfo {
+	versions := make([]VersionInfo, 0, len(n.Versions))
+	for _, v := range n.Versions {
+		if CompareVersions(v.Version, since) >= 0 {
+			versions = append(versions, v)
+		}
+	}
+	return versions
+}
+
 func (n Network) PrintVersions(since string) {
 	const format = "%-10s\t%-36s\t%s\n"
 	fmt.Printf(format, "VERSION", "CHECKSUM", "DOWNLOAD URL")
 	fmt.Println(strings.Repeat("-", 90))
-	for _, v := range n.Versions {
-		if CompareVersions(v.Version, since) >= 0 {
-			fmt.Printf(format, v.Version, v.Checksum, v.DownloadURL)
-		}
+	for _, v := range n.VersionsSince(since) {
+		fmt.Printf(format, v.Version, v.Checksum, v.DownloadURL)
 	}
 }

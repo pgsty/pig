@@ -197,3 +197,15 @@ func TestTemplateGuidanceStaysSeparateFromDeployment(t *testing.T) {
 		})
 	}
 }
+
+func TestTemplateDescribesInputsBeforeSetup(t *testing.T) {
+	home := t.TempDir()
+	source := strings.Replace(setupTemplate, "DBUser.DBA", "PRIVATE_SENTINEL", 1)
+	source = strings.Replace(source, "10.10.10.10: {}", "10.10.10.10: {}\n        10.10.10.15: {}\n        10.10.10.16: {}", 1)
+	writeConfigureTemplate(t, home, "review", source)
+	result := Templates(home, "review", "")
+	body, _ := json.Marshal(result)
+	if !result.Success || !strings.Contains(result.Text(), "2 remaining example") || !strings.Contains(result.Text(), "--generate=false") || strings.Contains(string(body), "PRIVATE_SENTINEL") {
+		t.Fatal(result.Text())
+	}
+}

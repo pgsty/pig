@@ -16,6 +16,7 @@ import (
 	invcli "pig/cli/inventory"
 	"pig/internal/output"
 	"pig/internal/utils"
+	"pig/inventory"
 )
 
 const SetupBootWorkerCommand = "__setup-boot"
@@ -235,6 +236,9 @@ func (s *Setup) render() ([]byte, error) {
 	rendered, err := renderConfiguredInventory(opts, s.prepared, s.data.Mode, s.ips, opts.Domain, s.data.Region, s.pg)
 	if err != nil {
 		return nil, commandFailedf(output.CodeStyConfigureFailed, "could not render a valid inventory")
+	}
+	if inventory.HasErrors(rendered.Document.ValidateComplete()) {
+		return nil, commandFailedf(output.CodeStyInventoryInvalid, "rendered inventory failed complete validation")
 	}
 	if len(rendered.Warnings) > 0 {
 		s.data.Warnings = append(s.data.Warnings, "Review template settings and PostgreSQL version constraints.")

@@ -1,7 +1,6 @@
 package sty
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,16 +8,16 @@ import (
 	"pig/inventory"
 )
 
-func TestConfigureNativeRegionPrecedencePigsty46(t *testing.T) {
+func TestConfigureNativeRegionPrecedence(t *testing.T) {
 	for _, test := range []struct {
-		name, mode, requested, detected, want string
+		name, mode, initial, requested, detected, want string
 	}{
-		{"explicit default overrides china", "build/oss", "default", "china", "default"},
-		{"detected default overrides china", "build/oss", "", "default", "default"},
-		{"explicit europe overrides china", "build/oss", "europe", "china", "europe"},
-		{"explicit china overrides default", "slim", "china", "default", "china"},
-		{"detected china overrides default", "slim", "", "china", "china"},
-		{"explicit region wins over detection", "slim", "default", "china", "default"},
+		{"explicit default overrides china", "build/oss", "china", "default", "china", "default"},
+		{"detected default overrides china", "build/oss", "china", "", "default", "default"},
+		{"explicit europe overrides china", "build/oss", "china", "europe", "china", "europe"},
+		{"explicit china overrides default", "slim", "default", "china", "default", "china"},
+		{"detected china overrides default", "slim", "default", "", "china", "china"},
+		{"explicit region wins over detection", "slim", "default", "default", "china", "default"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Cleanup(savePreflightHooks())
@@ -29,17 +28,8 @@ func TestConfigureNativeRegionPrecedencePigsty46(t *testing.T) {
 				return test.detected
 			}
 			home := t.TempDir()
-			templatePath := filepath.Join(home, "conf", test.mode+".yml")
-			source, err := os.ReadFile(filepath.Join("testdata", "pigsty-4.6", "conf", test.mode+".yml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Dir(templatePath), 0755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(templatePath, source, 0644); err != nil {
-				t.Fatal(err)
-			}
+			source := "all:\n  children: {}\n  vars:\n    admin_ip: 10.10.10.10\n    region: " + test.initial + "\n"
+			writeConfigureTemplate(t, home, test.mode, source)
 			localeAvailable := true
 			result := ConfigureNative(ConfigureOptions{
 				PigstyHome: home, Mode: test.mode, Region: test.requested,
@@ -65,8 +55,8 @@ func TestConfigureNativeRegionPrecedencePigsty46(t *testing.T) {
 			if !ok || region.Scalar == nil || region.Scalar.Value != data.Region {
 				t.Fatalf("generated region = %+v, reported region = %q", region, data.Region)
 			}
-			unchanged, err := os.ReadFile(templatePath)
-			if err != nil || !bytes.Equal(unchanged, source) {
+			unchanged, err := os.ReadFile(filepath.Join(home, "conf", test.mode+".yml"))
+			if err != nil || string(unchanged) != source {
 				t.Fatalf("source template changed: %v", err)
 			}
 			wantDetections := 0
