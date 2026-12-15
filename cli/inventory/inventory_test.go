@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const validEditInventory = `all:
@@ -39,6 +41,12 @@ func TestInventoryStatusIsValueFreeAndObservable(t *testing.T) {
 	}
 	if text := data.Text(); !strings.Contains(text, "static_yaml") || strings.Contains(text, "secret") {
 		t.Fatalf("status text = %q", text)
+	}
+
+	static.Tier, static.Readable, static.Path = config.InventorySourceFlag, false, "/srv/other file.yml"
+	result = InventoryStatus(static)
+	if len(result.NextActions) != 1 || result.NextActions[0].Command != "pig inventory info -H /srv/pigsty -i '/srv/other file.yml'" {
+		t.Fatalf("retry should inspect the same file: %+v", result.NextActions)
 	}
 
 	missing := config.InventorySourceDescriptor{
@@ -851,5 +859,52 @@ func TestPrimaryCountAcrossNestedGroupsAndAliases(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestEditHonorsCompetingWriterAndChangedInode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pigsty.yml")
+	if err := os.WriteFile(path, []byte(validEditInventory), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fd.Close()
+	if err := unix.Flock(int(fd.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	opts := EditOptions{Path: path, Selector: "vars.region", From: "-", Stdin: strings.NewReader("china\n")}
+	result := Edit(opts)
+	if result.Code != output.CodeInventoryEditConflict {
+		t.Fatalf("competing writer: %+v", result)
+	}
+	retained, ok := strings.CutPrefix(result.Detail, "edited fragment retained at ")
+	if !ok || filepath.Base(retained) != "fragment.yml" {
+		t.Fatal("missing recovery path")
+	}
+	defer os.RemoveAll(filepath.Dir(retained))
+	if b, err := os.ReadFile(retained); err != nil || strings.TrimSpace(string(b)) != "china" {
+		t.Fatal("lost fragment")
+	}
+	ctx, fail := prepareInventoryEdit(opts)
+	if fail != nil {
+		t.Fatal(fail)
+	}
+	next := filepath.Join(dir, "new.yml")
+	if err := os.WriteFile(next, []byte(validEditInventory), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+	result, keep := finishInventoryEdit(ctx, []byte("europe\n"), retained)
+	if result.Code != output.CodeInventoryEditConflict || !keep {
+		t.Fatalf("changed identity: %+v", result)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != validEditInventory {
+		t.Fatal("overwrote another writer")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"pig/internal/utils"
+
+	"golang.org/x/term"
 )
 
 // Texter is an interface for data objects that can render themselves as text.
@@ -148,6 +150,68 @@ func renderDataText(data interface{}) string {
 // IsColorEnabled checks if terminal color output should be enabled.
 // Returns false if NO_COLOR is set, TERM=dumb, or stdout is not a TTY.
 func IsColorEnabled() bool { return utils.ColorEnabled(os.Stdout) }
+
+// TerminalWidth returns zero for pipes and redirected output.
+func TerminalWidth() int {
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil {
+		return 0
+	}
+	return width
+}
+
+// wrapWords keeps long tokens intact. Only apply it to prose, never to a
+// command, user-supplied path or native output.
+func wrapWords(text string, width int) []string {
+	if width <= 0 || stringWidth(text) <= width {
+		return []string{text}
+	}
+	var lines []string
+	for _, word := range strings.Fields(text) {
+		i := len(lines) - 1
+		if i < 0 || stringWidth(lines[i])+1+stringWidth(word) > width {
+			lines = append(lines, word)
+		} else {
+			lines[i] += " " + word
+		}
+	}
+	return lines
+}
+
+// RenderDescriptionTable wraps the final prose column when a terminal is
+// too narrow. Keep the other cells and the caller's rows unchanged.
+func RenderDescriptionTable(headers []string, rows [][]string, width int) string {
+	last := len(headers) - 1
+	if width <= 0 || last < 1 {
+		return RenderTable(headers, rows)
+	}
+	available := width - 2*last
+	for i, header := range headers[:last] {
+		size := stringWidth(header)
+		for _, row := range rows {
+			if len(row) != len(headers) {
+				return RenderTable(headers, rows)
+			}
+			size = max(size, stringWidth(row[i]))
+		}
+		available -= size
+	}
+	if available < 10 {
+		return RenderTable(headers, rows)
+	}
+	var wrapped [][]string
+	for _, row := range rows {
+		for i, line := range wrapWords(row[last], available) {
+			cells := make([]string, len(headers))
+			if i == 0 {
+				copy(cells, row)
+			}
+			cells[last] = line
+			wrapped = append(wrapped, cells)
+		}
+	}
+	return RenderTable(headers, wrapped)
+}
 
 // RenderTable formats headers and rows into a simple text table.
 // Returns an empty string if headers are empty.

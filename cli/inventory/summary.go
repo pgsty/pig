@@ -3,15 +3,12 @@ package inventorycli
 import (
 	"cmp"
 	"fmt"
-	"os"
 	"strings"
 
 	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
 	"pig/inventory"
-
-	"golang.org/x/sys/unix"
 )
 
 // SummaryData never contains raw variables or Ansible's effective state.
@@ -48,17 +45,14 @@ func Summary(path string, selectors ...string) *output.Result {
 }
 
 func (d *SummaryData) Text() string {
-	return d.Inventory + "\n" + d.table(output.IsColorEnabled(), summaryWidth())
+	header := d.Inventory
+	if d.Draft {
+		header += "\nDraft · " + d.ReviewReason()
+	}
+	return header + "\n" + d.table(output.IsColorEnabled(), output.TerminalWidth())
 }
 
 const summaryDim = "\033[2m"
-
-func summaryWidth() int {
-	if size, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ); err == nil && size.Col > 0 {
-		return int(size.Col)
-	}
-	return 0
-}
 
 func summaryPaint(color bool, style, text string) string {
 	if !color || style == "" {

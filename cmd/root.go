@@ -53,8 +53,8 @@ func commandModulePreRun(cmd *cobra.Command, args []string) error {
 		target, _, err := cmd.Root().Find(args[:len(args)-1])
 		if err == nil && target.Parent() != nil {
 			switch target.Parent().Name() {
-			case "pgsql", "node", "infra", "etcd", "redis":
-				return nil // Module completion resolves only the selected static inventory.
+			case "pgsql", "node", "infra", "etcd", "redis", "inventory", "sty":
+				return nil // Complete only after Cobra has parsed the target's project flags.
 			}
 		}
 	}

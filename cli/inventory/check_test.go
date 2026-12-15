@@ -509,3 +509,40 @@ func TestDraftCheckDefersRemoteProbes(t *testing.T) {
 		t.Fatal("draft masked controller failure", result.Text())
 	}
 }
+
+func TestCheckDefersProbesForOpaqueMembership(t *testing.T) {
+	source := strings.Replace(validCheckInventory("192.0.2.1"), "  vars:\n", "  vars:\n    nodes: &nodes {192.0.2.2: {}}\n", 1)
+	home, path := makeCheckFixtureWithSource(t, source+"edge: {hosts: *nodes}\n")
+	rt := fakeCheckRuntime()
+	rt.dial = func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("probed an incomplete inventory")
+		return nil, nil
+	}
+	r := checkWithRuntime(CheckOptions{Home: home, Path: path, Profiles: []string{"network"}}, rt)
+	if r.Code != output.CodeInventoryDraft || !strings.Contains(r.Text(), "unresolved host declarations") {
+		t.Fatal(r.Text())
+	}
+}
+
+func TestCheckAdditionalGroupAndDraftNextActions(t *testing.T) {
+	home, path := makeCheckFixtureWithSource(t, validCheckInventory("192.0.2.1")+"edge:\n  hosts: {192.0.2.88: {}}\n")
+	result := checkWithRuntime(CheckOptions{Home: home, Path: path}, fakeCheckRuntime())
+	if !result.Success || strings.Join(result.Data.(*CheckData).Targets, ",") != "192.0.2.1,192.0.2.88" {
+		t.Fatal(result)
+	}
+	draft := filepath.Join(home, "other file.yml")
+	if err := os.WriteFile(draft, []byte(validCheckInventory("10.10.10.10")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rt := fakeCheckRuntime()
+	rt.validateAnsible = func(context.Context, string, *inventory.Document) []inventory.Diagnostic { return nil }
+	r := checkWithRuntime(CheckOptions{Home: home, Path: draft, Profiles: []string{"ansible", "ssh"}}, rt)
+	if r.Code != output.CodeInventoryDraft || len(r.NextActions) != 3 || !strings.Contains(r.Text(), "example host address") {
+		t.Fatal(r.Text())
+	}
+	for _, a := range r.NextActions {
+		if !strings.Contains(a.Command, " -H ") || !strings.Contains(a.Command, " -i '"+draft+"'") || strings.Contains(a.Command, "ssh") || !strings.Contains(r.Text(), a.Command) {
+			t.Fatal(a)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"pig/internal/cmdb"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 	"pig/inventory"
 )
 
@@ -159,6 +160,28 @@ func TestManagedLocalSourceCheckRejectsPasswordAndUnmanagedShape(t *testing.T) {
 	}
 }
 
+func TestCMDBDumpPreservesConcurrentlyCreatedFile(t *testing.T) {
+	dir := t.TempDir()
+	path, tmp := filepath.Join(dir, "dump.yml"), filepath.Join(dir, "candidate")
+	candidate := []byte("all: {}\n")
+	snapshot, state, err := inspectCMDBDumpDestination(path, candidate)
+	if err != nil || state != cmdbDumpMissing {
+		t.Fatalf("initial state = %v, %v", state, err)
+	}
+	if err := os.WriteFile(tmp, candidate, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("other writer\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishCMDBDump(tmp, path, snapshot, state); !cmdb.IsCode(err, cmdb.CodeSourceChanged) {
+		t.Fatalf("expected a conflict, got %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "other writer\n" {
+		t.Fatal("concurrent write was lost")
+	}
+}
+
 func TestCMDBDumpDestinationRefusalAndIdempotence(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "dump.yml")
@@ -194,6 +217,18 @@ func TestCMDBDumpDestinationRefusalAndIdempotence(t *testing.T) {
 	}
 	if body, _ := os.ReadFile(path); string(body) != "different\n" {
 		t.Fatal("unforced dump changed the destination")
+	}
+	lock, err := utils.LockFileForUpdate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = commitCMDBDumpDestination(path, candidate, true)
+	lock.Close()
+	if !cmdb.IsCode(err, cmdb.CodeSourceChanged) {
+		t.Fatalf("forced dump into a locked file = %v", err)
+	}
+	if body, _ := os.ReadFile(path); string(body) != "different\n" {
+		t.Fatal("forced dump changed the locked destination")
 	}
 	commit, err = commitCMDBDumpDestination(path, candidate, true)
 	if err != nil || !commit.Changed || commit.Noop {
@@ -269,5 +304,18 @@ func TestCMDBValueFreeChangesRespectCanonicalNumericEquivalence(t *testing.T) {
 	}
 	if changes := cmdbValueFreeChanges(doc, source, current); len(changes) != 0 {
 		t.Fatalf("canonical no-op changes = %+v", changes)
+	}
+}
+
+func TestCMDBFollowupKeepsProjectAndOmitsDatabase(t *testing.T) {
+	data := &InventoryCMDBData{home: "/tmp/test project", Changed: true, SourcePath: "/tmp/in.yml"}
+	for _, plan := range []*output.Plan{buildCMDBInitPlan(data, 1), buildCMDBLoadPlan(data), buildCMDBSourcePlan(data, "enable"), buildCMDBSourcePlan(data, "disable")} {
+		if len(plan.NextActions) != 1 || !strings.Contains(plan.NextActions[0].Command, "-H '/tmp/test project'") {
+			t.Fatalf("lost project in %s: %+v", plan.Command, plan.NextActions)
+		}
+	}
+	data.ConnectionSource = cmdb.ConnectionArgSource
+	if a := buildCMDBInitPlan(data, 1).NextActions[0]; a.Command != "" || !strings.Contains(a.Reason, "same explicit -d") {
+		t.Fatal(a)
 	}
 }

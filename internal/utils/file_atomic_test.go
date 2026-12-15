@@ -10,6 +10,23 @@ import (
 	"pig/internal/config"
 )
 
+func TestLockFileForUpdateRequiresRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	path, link := filepath.Join(dir, "inventory"), filepath.Join(dir, "link")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{dir, link} {
+		if lock, err := LockFileForUpdate(name); err == nil {
+			lock.Close()
+			t.Errorf("unexpected lock on %s", name)
+		}
+	}
+}
+
 func TestAtomicWritePreservesPreviousFileOnFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog")
 	if err := os.WriteFile(path, []byte("previous"), 0644); err != nil {

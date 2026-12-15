@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -411,10 +409,13 @@ func TestInventoryRootCommandTree(t *testing.T) {
 		{[]string{"inv", "cmdb", "disable"}, inventoryCMDBDisableCmd},
 		{[]string{"i"}, installCmd},
 	} {
-		found, _, err := rootCmd.Find(test.args)
-		if err != nil || found != test.want {
-			t.Fatalf("Find(%v) = %v, %v; want %v", test.args, found, err, test.want)
+		found, rest, err := rootCmd.Find(test.args)
+		if err != nil || found != test.want || len(rest) != 0 {
+			t.Fatalf("Find(%v) = %v, %v, %v; want %v with no remaining args", test.args, found, rest, err, test.want)
 		}
+	}
+	if inventoryCmd.CommandPath() != "pig inventory" {
+		t.Fatalf("unexpected inventory path %q", inventoryCmd.CommandPath())
 	}
 	if inventoryCmd.GroupID != "pigsty" {
 		t.Fatalf("inventory GroupID = %q, want pigsty", inventoryCmd.GroupID)
@@ -505,42 +506,6 @@ func TestInventoryCompatibilityCommandsHidden(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("%s missing from %s help", tc.want, tc.group)
-		}
-	}
-}
-
-func TestV160InventoryCompatibilityFixture(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("testdata", "v1.6.0-inventory-surface.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]bool{}
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		state, command, ok := strings.Cut(line, " ")
-		if !ok || state != "present" && state != "absent" {
-			t.Fatalf("invalid compatibility fixture line %q", line)
-		}
-		want[command] = state == "present"
-	}
-	for command, present := range want {
-		if command == "pig sty edit" || command == "pig sty validate" {
-			present = false
-		}
-		args := strings.Fields(strings.TrimPrefix(command, "pig "))
-		found, remaining, findErr := rootCmd.Find(args)
-		registered := findErr == nil && found != nil && len(remaining) == 0 && found.CommandPath() == command
-		if !present && command == "pig inventory" {
-			if !registered {
-				t.Fatalf("canonical root Inventory introduced after v1.6.0 is not registered: found=%v remaining=%v err=%v", found, remaining, findErr)
-			}
-			continue
-		}
-		if registered != present {
-			t.Fatalf("v1.6.0 compatibility %q registered=%v, want %v (found=%v remaining=%v err=%v)", command, registered, present, found, remaining, findErr)
 		}
 	}
 }

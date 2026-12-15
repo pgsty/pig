@@ -1,6 +1,7 @@
 package inventorycli
 
 import (
+	"fmt"
 	"pig/internal/output"
 	"pig/inventory"
 	"strings"
@@ -28,14 +29,20 @@ type InventoryDiffData struct {
 }
 
 func (d *InventoryDiffData) Text() string {
-	if d == nil || len(d.Changes) == 0 {
+	if d == nil {
 		return ""
 	}
+	if len(d.Changes) == 0 {
+		return "0 changes"
+	}
+	counts := make(map[string]int)
 	rows := make([][]string, 0, len(d.Changes))
 	for _, change := range d.Changes {
+		counts[change.Operation]++
 		rows = append(rows, []string{change.Operation, change.Path, change.Object, string(change.ValueKind)})
 	}
-	return strings.TrimSuffix(output.RenderTable([]string{"OPERATION", "PATH", "OBJECT", "VALUE KIND"}, rows), "\n")
+	summary := fmt.Sprintf("%d added, %d removed, %d changed\n", counts["add"], counts["remove"], counts["replace"])
+	return summary + strings.TrimSuffix(output.RenderTable([]string{"OPERATION", "PATH", "OBJECT", "VALUE KIND"}, rows), "\n")
 }
 
 func DiffInventory(opts DiffOptions) *output.Result {

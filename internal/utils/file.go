@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sys/unix"
 )
 
 // AtomicWrite writes a file through a temporary sibling and atomically replaces
@@ -120,6 +121,31 @@ func AtomicWriteFilePreserveMode(path string, content []byte, fallback os.FileMo
 func IsRegularFileNoFollow(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+}
+
+// LockFileForUpdate coordinates writers replacing an existing regular file.
+// Recheck the path and revision under the lock and close the file only after
+// publishing. A waiter may have opened the old inode before a rename.
+func LockFileForUpdate(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		return nil, err
+	}
+	locked, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !locked.Mode().IsRegular() || !os.SameFile(locked, current) {
+		f.Close()
+		return nil, errors.New("cannot lock the current regular file")
+	}
+	return f, nil
 }
 
 // SameFileRevision reports whether two FileInfo values represent the same

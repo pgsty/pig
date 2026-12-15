@@ -54,6 +54,11 @@ func readRegularCMDBSnapshot(path, code string, allowSymlink bool) (*cmdbSourceS
 	if err != nil {
 		return nil, &cmdb.Error{Code: code, Message: "source symlink could not be inspected"}
 	}
+	if linkBefore.Mode()&os.ModeSymlink != 0 {
+		if target, statErr := os.Stat(absolute); statErr != nil || !target.Mode().IsRegular() {
+			return nil, &cmdb.Error{Code: code, Message: "source must point to a regular file"}
+		}
+	}
 	file, err := os.Open(absolute)
 	if err != nil {
 		return nil, &cmdb.Error{Code: code, Message: "source could not be opened"}
@@ -291,7 +296,9 @@ func safeCMDBNextAction(data *InventoryCMDBData, command, reason string, require
 	action := output.NextAction{Command: command, Reason: reason, Required: required}
 	if data != nil && data.ConnectionSource == cmdb.ConnectionArgSource {
 		action.Command = ""
-		action.Reason = reason + "; rerun the original command with the same explicit -d target"
+		action.Reason = reason + ". Rerun the original command with the same explicit -d target"
+	} else if data != nil {
+		action.Command += inventoryHomeFlag(data.home)
 	}
 	return action
 }
@@ -471,11 +478,8 @@ func commitCMDBDumpDestination(path string, candidate []byte, force bool) (*cmdb
 		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	closed = true
-	if !cmdbDumpDestinationCurrent(absolute, snapshot, state) {
-		return nil, &cmdb.Error{Code: cmdb.CodeSourceChanged}
-	}
-	if err := os.Rename(temporaryPath, absolute); err != nil {
-		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
+	if err := publishCMDBDump(temporaryPath, absolute, snapshot, state); err != nil {
+		return nil, err
 	}
 	warning := ""
 	if err := utils.SyncDirectory(parent); err != nil {
@@ -490,6 +494,31 @@ func commitCMDBDumpDestination(path string, candidate []byte, force bool) (*cmdb
 		return nil, &cmdb.Error{Code: cmdb.CodeOutputFailed}
 	}
 	return &cmdbDumpCommit{Path: absolute, Changed: true, Warning: warning}, nil
+}
+
+func publishCMDBDump(temporaryPath, absolute string, snapshot *cmdbDumpSnapshot, state cmdbDumpState) error {
+	var err error
+	if state == cmdbDumpMissing {
+		// Never replace a file created after the initial destination check.
+		err = os.Link(temporaryPath, absolute)
+		if errors.Is(err, os.ErrExist) {
+			return &cmdb.Error{Code: cmdb.CodeSourceChanged}
+		}
+	} else {
+		lock, lockErr := utils.LockFileForUpdate(absolute)
+		if lockErr != nil {
+			return &cmdb.Error{Code: cmdb.CodeSourceChanged}
+		}
+		defer lock.Close()
+		if !cmdbDumpDestinationCurrent(absolute, snapshot, state) {
+			return &cmdb.Error{Code: cmdb.CodeSourceChanged}
+		}
+		err = os.Rename(temporaryPath, absolute)
+	}
+	if err != nil {
+		return &cmdb.Error{Code: cmdb.CodeOutputFailed}
+	}
+	return nil
 }
 
 func inspectCMDBDumpDestination(path string, candidate []byte) (*cmdbDumpSnapshot, cmdbDumpState, error) {
@@ -539,7 +568,7 @@ func cmdbSourceGuardFailure(message string, err error, data *InventoryCMDBData, 
 		})
 	case cmdb.CodeInventoryDirectiveUnmanaged:
 		result.WithNextActions(output.NextAction{
-			Command: "pig inventory info", Reason: "inspect and manually reconcile the user-owned ansible.cfg Inventory directive", Required: true,
+			Command: "pig inventory info" + inventoryHomeFlag(home), Reason: "inspect and manually reconcile the user-owned ansible.cfg Inventory directive", Required: true,
 		})
 	}
 	return result

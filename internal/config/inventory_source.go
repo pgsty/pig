@@ -159,6 +159,13 @@ func (p *ansibleInventoryDirectiveParser) result() (AnsibleInventoryDirective, e
 }
 
 func ReadAnsibleInventoryDirective(path string) (AnsibleInventoryDirective, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return AnsibleInventoryDirective{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return AnsibleInventoryDirective{}, errors.New("expected a regular ansible.cfg file")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return AnsibleInventoryDirective{}, err
@@ -541,9 +548,12 @@ func inspectResolvedInventoryPath(base InventorySourceDescriptor, path string, t
 		}
 	}
 	base.Executable = info.Mode().Perm()&0111 != 0
-	if file, openErr := os.Open(path); openErr == nil {
-		base.Readable = true
-		_ = file.Close()
+	// A FIFO open may block indefinitely before the caller can reject it.
+	if info.Mode().IsRegular() || info.IsDir() {
+		if file, openErr := os.Open(path); openErr == nil {
+			base.Readable = true
+			_ = file.Close()
+		}
 	}
 	classifyInventorySource(&base, info, path, tier)
 	if !base.Readable {

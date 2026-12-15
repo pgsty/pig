@@ -50,6 +50,23 @@ var inventoryCmd = &cobra.Command{
 	RunE:        showCommandHelp,
 }
 
+// An omitted selector can name the entire inventory or the default database.
+// Never give an explicitly blank argument that meaning.
+func inventoryArgs(count cobra.PositionalArgs) cobra.PositionalArgs {
+	return cobra.MatchAll(projectArgs(output.MODULE_INVENTORY, count, "home", "inventory", "database", "from"),
+		func(cmd *cobra.Command, args []string) error {
+			for _, arg := range args {
+				if strings.TrimSpace(arg) == "" {
+					return projectInputError(cmd, output.MODULE_INVENTORY, "empty inventory argument")
+				}
+			}
+			if err := config.CheckProjectPaths(args...); err != nil {
+				return projectInputError(cmd, output.MODULE_INVENTORY, err.Error())
+			}
+			return nil
+		})
+}
+
 var inventoryInfoCmd = &cobra.Command{
 	Use:     "info",
 	Aliases: []string{"i"},
@@ -59,17 +76,25 @@ This reports missing sources too. It never runs a dynamic Inventory.
 Use pig inv desc for declared instances or pig inv validate for file checks.`,
 	Example:     "  pig inv i\n  pig inv info -H /srv/pigsty -o json",
 	Annotations: ancsAnn("pig inventory info", "query", "stable", "safe", true, "safe", "none", "current", 100),
-	Args:        cobra.NoArgs,
+	Args:        inventoryArgs(cobra.NoArgs),
 	RunE: func(_ *cobra.Command, _ []string) error {
 		return handleAuxResult(inventoryInfoExec(config.PigstyInventorySource))
 	},
 }
 
+func completeInventory(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+	summary := cmd.Name() == "desc"
+	if !summary && len(args) != 0 || !loadCompletionProject(cmd) {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return inventorycli.Complete(config.PigstyInventorySource, summary, prefix), cobra.ShellCompDirectiveNoFileComp
+}
+
 var inventoryDescCmd = &cobra.Command{
-	Use:       "desc [MODULE|CLUSTER]...",
-	Aliases:   []string{"d", "de"},
-	ValidArgs: inventorycli.SummaryModuleNames(),
-	Short:     "Describe declared instances by node, module or cluster",
+	Use:               "desc [MODULE|CLUSTER]...",
+	Aliases:           []string{"d", "de"},
+	ValidArgsFunction: completeInventory,
+	Short:             "Describe declared instances by node, module or cluster",
 	Long: `Read a static Inventory without running Ansible or contacting hosts.
 The node table always shows PGSQL, INFRA, ETCD and MINIO. Other modules
 appear when declared. PostgreSQL primaries are orange and replicas green.
@@ -113,11 +138,12 @@ JSON and YAML omit variable values. Use pig sty check for deployment readiness.`
 }
 
 var inventoryListCmd = &cobra.Command{
-	Use:         "list [selector]",
-	Aliases:     []string{"ls"},
-	Short:       "List YAML paths and types without displaying values",
-	Annotations: ancsAnn("pig inventory list", "query", "stable", "safe", true, "safe", "none", "current", 500),
-	Args:        cobra.MaximumNArgs(1),
+	ValidArgsFunction: completeInventory,
+	Use:               "list [selector]",
+	Aliases:           []string{"ls"},
+	Short:             "List YAML paths and types without displaying values",
+	Annotations:       ancsAnn("pig inventory list", "query", "stable", "safe", true, "safe", "none", "current", 500),
+	Args:              inventoryArgs(cobra.MaximumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var depth *int
 		if cmd.Flags().Changed("depth") {
@@ -131,11 +157,12 @@ var inventoryListCmd = &cobra.Command{
 }
 
 var inventoryShowCmd = &cobra.Command{
-	Use:         "show [selector]",
-	Aliases:     []string{"s"},
-	Short:       "Show verbatim Inventory YAML (may contain secrets)",
-	Annotations: ancsAnn("pig inventory show", "query", "stable", "safe", true, "low", "none", "current", 500),
-	Args:        cobra.MaximumNArgs(1),
+	ValidArgsFunction: completeInventory,
+	Use:               "show [selector]",
+	Aliases:           []string{"s"},
+	Short:             "Show verbatim Inventory YAML (may contain secrets)",
+	Annotations:       ancsAnn("pig inventory show", "query", "stable", "safe", true, "low", "none", "current", 500),
+	Args:              inventoryArgs(cobra.MaximumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		body, failure := inventoryShowExec(inventorycli.InventoryOptions{
 			Path: config.PigstyConfig, Selector: firstArg(args),
@@ -156,12 +183,13 @@ The committed file is replaced atomically and is owned by the user running Pig.
 Group/other permissions are removed; stricter owner-only permissions are kept.`
 
 var inventoryEditCmd = &cobra.Command{
-	Use:         "edit [selector]",
-	Aliases:     []string{"e"},
-	Short:       "Edit Inventory or one selected YAML fragment",
-	Annotations: ancsAnn("pig inventory edit", "action", "volatile", "unsafe", false, "medium", "none", "current", 30000),
-	Args:        cobra.MaximumNArgs(1),
-	Long:        inventoryEditLong,
+	ValidArgsFunction: completeInventory,
+	Use:               "edit [selector]",
+	Aliases:           []string{"e"},
+	Short:             "Edit Inventory or one selected YAML fragment",
+	Annotations:       ancsAnn("pig inventory edit", "action", "volatile", "unsafe", false, "medium", "none", "current", 30000),
+	Args:              inventoryArgs(cobra.MaximumNArgs(1)),
+	Long:              inventoryEditLong,
 	Example: `  pig inventory edit
   pig inv e vars
   pig inv e pg-meta
@@ -185,7 +213,7 @@ var inventoryValidateCmd = &cobra.Command{
 	Aliases:     []string{"v"},
 	Short:       "Validate one complete static Pigsty Inventory",
 	Annotations: ancsAnn("pig inventory validate", "query", "stable", "safe", true, "safe", "none", "current", 1000),
-	Args:        cobra.MaximumNArgs(1),
+	Args:        inventoryArgs(cobra.MaximumNArgs(1)),
 	Long:        inventoryValidateLong,
 	Example: `  pig inventory validate
   pig inv v ./pigsty.yml
@@ -219,7 +247,7 @@ var inventoryDiffCmd = &cobra.Command{
 	Short:       "Compare declarations without emitting Inventory values",
 	Example:     "  pig inv diff other.yml\n  pig inv df -i current.yml candidate.yml -o json",
 	Annotations: ancsAnn("pig inventory diff", "query", "stable", "safe", true, "safe", "none", "current", 1000),
-	Args:        cobra.ExactArgs(1),
+	Args:        inventoryArgs(cobra.ExactArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return silentRuntimeError(cmd, handleAuxResult(inventoryDiffExec(inventorycli.DiffOptions{Path: config.PigstyConfig, OtherPath: args[0]})))
 	},
@@ -251,7 +279,7 @@ var inventoryCMDBCheckCmd = &cobra.Command{
 	Aliases:     []string{"ck"},
 	Short:       "Verify CMDB projections and optional Inventory equivalence",
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb check", "query", "stable", "restricted", true, "low", "none", 10000),
-	Args:        cobra.MaximumNArgs(1),
+	Args:        inventoryArgs(cobra.MaximumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		options := inventoryCMDBOptions("")
 		if len(args) == 1 {
@@ -265,7 +293,7 @@ var inventoryCMDBInitCmd = &cobra.Command{
 	Use:         "init",
 	Short:       "Apply the version-matched Pigsty files/cmdb.sql",
 	Annotations: mergeAnn(inventoryCMDBAnnotations("pig inventory cmdb init", "action", "volatile", "unsafe", false, "critical", "required", 30000), map[string]string{"plan": "reports replacement scope before confirmation"}),
-	Args:        cobra.NoArgs,
+	Args:        inventoryArgs(cobra.NoArgs),
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		options := inventoryCMDBOptions("")
 		options.Yes, options.Plan = inventoryCMDBInitYes, inventoryCMDBInitPlan
@@ -278,7 +306,7 @@ var inventoryCMDBLoadCmd = &cobra.Command{
 	Use:         "load [file]",
 	Short:       "Replace existing CMDB declaration rows from static Inventory",
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb load", "action", "volatile", "unsafe", false, "high", "required", 30000),
-	Args:        cobra.MaximumNArgs(1),
+	Args:        inventoryArgs(cobra.MaximumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := config.PigstyConfig
 		explicit := false
@@ -296,8 +324,8 @@ var inventoryCMDBLoadCmd = &cobra.Command{
 var inventoryCMDBDumpCmd = &cobra.Command{
 	Use:         "dump [file]",
 	Short:       "Generate canonical YAML from pigsty.raw_config",
-	Annotations: inventoryCMDBAnnotations("pig inventory cmdb dump", "query", "stable", "restricted", true, "low", "none", 30000),
-	Args:        cobra.MaximumNArgs(1),
+	Annotations: inventoryCMDBAnnotations("pig inventory cmdb dump", "action", "volatile", "restricted", true, "medium", "none", 30000),
+	Args:        inventoryArgs(cobra.MaximumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		options := inventoryCMDBOptions(firstArg(args))
 		options.Force = inventoryCMDBDumpForce
@@ -309,7 +337,7 @@ var inventoryCMDBEnableCmd = &cobra.Command{
 	Use:         "enable",
 	Short:       "Activate inventory.sh backed by pigsty.inventory",
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb enable", "action", "volatile", "unsafe", true, "medium", "none", 10000),
-	Args:        cobra.NoArgs,
+	Args:        inventoryArgs(cobra.NoArgs),
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		options := inventoryCMDBOptions("")
 		options.Plan = inventoryCMDBEnablePlan
@@ -321,7 +349,7 @@ var inventoryCMDBDisableCmd = &cobra.Command{
 	Use:         "disable",
 	Short:       "Restore the ansible.cfg Inventory source to pigsty.yml",
 	Annotations: inventoryCMDBAnnotations("pig inventory cmdb disable", "action", "volatile", "unsafe", true, "medium", "none", 10000),
-	Args:        cobra.NoArgs,
+	Args:        inventoryArgs(cobra.NoArgs),
 	RunE: func(_ *cobra.Command, _ []string) error {
 		options := inventoryCMDBOptions("")
 		options.Plan = inventoryCMDBDisablePlan

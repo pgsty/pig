@@ -56,6 +56,7 @@ func (d *CMDBValidationData) Text() string {
 // InventoryCMDBData is the shared value-free result metadata for the six
 // thin operations. It never contains SQL, a DSN, or Inventory values.
 type InventoryCMDBData struct {
+	home                 string                // selected project for follow-up commands only
 	Kind                 string                `json:"kind" yaml:"kind"`
 	Operation            string                `json:"operation" yaml:"operation"`
 	CMDBCode             string                `json:"cmdb_code,omitempty" yaml:"cmdb_code,omitempty"`

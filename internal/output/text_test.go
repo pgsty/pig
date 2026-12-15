@@ -517,3 +517,16 @@ func TestResult_Text_TexterWithDetail(t *testing.T) {
 		t.Errorf("Data text should appear before detail in Text(), got %q", got)
 	}
 }
+
+func TestDescriptionTableWrapsOnlyProse(t *testing.T) {
+	rows := [][]string{{"ha/citus", "13", "infra, etcd, pgsql, minio, redis"}}
+	out := RenderDescriptionTable([]string{"TEMPLATE", "HOSTS", "USE"}, rows, 36)
+	for _, line := range strings.Split(out, "\n") {
+		if stringWidth(line) > 36 {
+			t.Fatal(out)
+		}
+	}
+	if strings.Count(out, "ha/citus") != 1 || !strings.Contains(out, "redis") || !strings.Contains(rows[0][2], "etcd, pgsql") {
+		t.Fatal(out)
+	}
+}

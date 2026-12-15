@@ -103,6 +103,7 @@ func Edit(opts EditOptions) *output.Result {
 
 type inventoryEditContext struct {
 	path           string
+	info           os.FileInfo
 	source         []byte
 	doc            *inventory.Document
 	selected       inventory.Path
@@ -124,7 +125,7 @@ func prepareInventoryEdit(opts EditOptions) (*inventoryEditContext, *output.Resu
 	if config.IsStructuredOutput() && !nonInteractive {
 		return nil, output.Fail(output.CodeInventoryEditInvalidArgs, "interactive inventory edit requires text output")
 	}
-	path, source, failure := readStaticInventoryFile(path, true, output.CodeInventoryEditInvalidArgs, output.CodeInventoryEditFailed)
+	path, source, info, failure := readStaticInventoryFile(path, true, output.CodeInventoryEditInvalidArgs, output.CodeInventoryEditFailed)
 	if failure != nil {
 		return nil, failure
 	}
@@ -145,7 +146,7 @@ func prepareInventoryEdit(opts EditOptions) (*inventoryEditContext, *output.Resu
 		return nil, failure
 	}
 	return &inventoryEditContext{
-		path: path, source: source, doc: doc, selected: selected, selector: strings.TrimSpace(opts.Selector), fragment: fragment,
+		path: path, info: info, source: source, doc: doc, selected: selected, selector: strings.TrimSpace(opts.Selector), fragment: fragment,
 		nonInteractive: nonInteractive, editorCommand: editorCommand,
 	}, nil
 }
@@ -208,11 +209,18 @@ func finishInventoryEdit(ctx *inventoryEditContext, edited []byte, tempPath stri
 			WithData(editFailureData(data, diagnostics))
 		return failure, true
 	}
-	latestInfo, err := os.Lstat(ctx.path)
-	if err != nil || latestInfo.Mode()&os.ModeSymlink != 0 || !latestInfo.Mode().IsRegular() {
-		return retainedEditFailure(output.CodeInventoryEditConflict, "inventory source changed shape while the editor was open; no file was written", tempPath), true
+	// Use the same inode lock as ops. Do not hold it while the editor is open.
+	// Another writer may have renamed the file between open and flock.
+	lock, err := utils.LockFileForUpdate(ctx.path)
+	if err != nil {
+		return retainedEditFailure(output.CodeInventoryEditConflict, "cannot lock inventory for editing; no file was written", tempPath), true
 	}
-	latest, err := os.ReadFile(ctx.path)
+	defer lock.Close()
+	latestInfo, err := os.Lstat(ctx.path)
+	if err != nil || !os.SameFile(ctx.info, latestInfo) || latestInfo.Mode().Perm()&0111 != 0 {
+		return retainedEditFailure(output.CodeInventoryEditConflict, "inventory source changed while the editor was open; no file was written", tempPath), true
+	}
+	latest, err := io.ReadAll(lock)
 	if err != nil || !bytes.Equal(latest, ctx.source) {
 		return retainedEditFailure(output.CodeInventoryEditConflict, "inventory changed while the editor was open; no file was written", tempPath), true
 	}

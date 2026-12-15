@@ -30,6 +30,7 @@ func InventoryCMDBCheck(ctx context.Context, options InventoryCMDBOptions) *outp
 	}
 	defer store.Close()
 	data := &InventoryCMDBData{
+		home: options.Home,
 		Kind: InventoryCMDBCheckKind, Operation: "check", ConnectionSource: store.Source(), DatabaseTargetDigest: store.TargetFingerprint(),
 	}
 	inspection, err := store.InspectPigstyCMDB(ctx)
@@ -63,6 +64,7 @@ func InventoryCMDBCheck(ctx context.Context, options InventoryCMDBOptions) *outp
 			data.Findings = append(data.Findings, CMDBFinding{Code: "CMDB_DECLARATIONS_EQUIVALENT", Status: "pass", Path: prepared.Path})
 		} else {
 			data.Findings = append(data.Findings, CMDBFinding{Code: "CMDB_DECLARATIONS_DIFFER", Status: "warn", Path: prepared.Path})
+			return output.OK("Pigsty CMDB health check passed, inventory declarations differ", data)
 		}
 	}
 	return output.OK("Pigsty CMDB check passed", data)
@@ -86,6 +88,7 @@ func InventoryCMDBInit(ctx context.Context, options InventoryCMDBOptions) *outpu
 	}
 	defer store.Close()
 	data := &InventoryCMDBData{
+		home: options.Home,
 		Kind: InventoryCMDBInitKind, Operation: "init", ConnectionSource: store.Source(),
 		DatabaseTargetDigest: store.TargetFingerprint(), SourcePath: snapshot.Path,
 		SourceDigest: snapshot.Digest, SourceRevision: snapshot.Digest, Changed: true,
@@ -129,9 +132,14 @@ func InventoryCMDBLoad(ctx context.Context, options InventoryCMDBOptions) *outpu
 		return cmdbFailureResult("--plan and --yes are mutually exclusive", &cmdb.Error{Code: cmdb.CodeParameterInvalid})
 	}
 	if !options.ExplicitPath && options.Source.Type != "" && options.Source.Type != config.InventorySourceStaticYAML {
+		next := output.NextAction{Command: "pig inventory cmdb load <file>" + inventoryHomeFlag(options.Home), Reason: "provide an explicit static Inventory file", Required: true}
+		if options.Database != "" {
+			next.Command = ""
+			next.Reason = "provide an explicit static Inventory file with the same explicit -d target"
+		}
 		return output.Fail(output.CodeInventoryCMDBConfigInvalid, "active Inventory source is not one static YAML file").
 			WithData(&CMDBFailureData{Kind: CMDBFailureKind, CMDBCode: cmdb.CodeSourceInvalid}).
-			WithNextActions(output.NextAction{Command: "pig inventory cmdb load <file>", Reason: "provide an explicit static Inventory file", Required: true})
+			WithNextActions(next)
 	}
 	prepared, failure := preparePigstyInventory(options.Path, options.Strict)
 	if failure != nil {
@@ -147,6 +155,7 @@ func InventoryCMDBLoad(ctx context.Context, options InventoryCMDBOptions) *outpu
 		return inventoryCMDBFailure("CMDB target could not be inspected", err, nil)
 	}
 	data := &InventoryCMDBData{
+		home: options.Home,
 		Kind: InventoryCMDBLoadKind, Operation: "load", ConnectionSource: store.Source(),
 		DatabaseTargetDigest: store.TargetFingerprint(), Strict: options.Strict,
 	}
@@ -214,6 +223,7 @@ func InventoryCMDBDump(ctx context.Context, options InventoryCMDBOptions) ([]byt
 	defer store.Close()
 	raw, err := store.RawConfig(ctx)
 	data := &InventoryCMDBData{
+		home: options.Home,
 		Kind: InventoryCMDBDumpKind, Operation: "dump", ConnectionSource: store.Source(), DatabaseTargetDigest: store.TargetFingerprint(),
 	}
 	if err != nil {
@@ -255,6 +265,7 @@ func InventoryCMDBEnable(ctx context.Context, options InventoryCMDBOptions) *out
 	}
 	defer store.Close()
 	data := &InventoryCMDBData{
+		home: options.Home,
 		Kind: InventoryCMDBEnableKind, Operation: "enable", ConnectionSource: store.Source(), DatabaseTargetDigest: store.TargetFingerprint(),
 	}
 	plan, err := store.PlanEnablePigstyInventory(ctx, options.Home)
@@ -278,7 +289,7 @@ func InventoryCMDBEnable(ctx context.Context, options InventoryCMDBOptions) *out
 }
 
 func InventoryCMDBDisable(options InventoryCMDBOptions) *output.Result {
-	data := &InventoryCMDBData{Kind: InventoryCMDBDisableKind, Operation: "disable"}
+	data := &InventoryCMDBData{home: options.Home, Kind: InventoryCMDBDisableKind, Operation: "disable"}
 	plan, err := cmdb.PlanDisablePigstyInventory(options.Home)
 	if err != nil {
 		return cmdbSourceGuardFailure("static Pigsty Inventory could not be restored", err, data, options.Home, "disable")

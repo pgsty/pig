@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/utils"
 	"pig/inventory"
@@ -84,29 +85,64 @@ type CheckTool struct {
 
 // CheckData is the stable structured Check payload.
 type CheckData struct {
-	Kind      string      `json:"kind" yaml:"kind"`
-	Ready     bool        `json:"ready" yaml:"ready"`
-	Inventory string      `json:"inventory" yaml:"inventory"`
-	Home      string      `json:"home" yaml:"home"`
-	Profiles  []string    `json:"profiles" yaml:"profiles"`
-	Targets   []string    `json:"targets" yaml:"targets"`
-	Tools     []CheckTool `json:"tools" yaml:"tools"`
-	Findings  []Finding   `json:"findings" yaml:"findings"`
+	draftActions []output.NextAction
+	Kind         string      `json:"kind" yaml:"kind"`
+	Ready        bool        `json:"ready" yaml:"ready"`
+	Inventory    string      `json:"inventory" yaml:"inventory"`
+	Home         string      `json:"home" yaml:"home"`
+	Profiles     []string    `json:"profiles" yaml:"profiles"`
+	Targets      []string    `json:"targets" yaml:"targets"`
+	Tools        []CheckTool `json:"tools" yaml:"tools"`
+	Findings     []Finding   `json:"findings" yaml:"findings"`
+}
+
+// Review the exact file that failed. Retrying a draft is local by default,
+// even if the original request included remote probes.
+func draftActions(data *CheckData, ansible bool) []output.NextAction {
+	suffix := inventoryHomeFlag(data.Home)
+	suffix += " -i " + utils.ShellQuoteArg(data.Inventory)
+	retry := "pig sty check"
+	if ansible {
+		retry += " -p ansible"
+	}
+	return []output.NextAction{
+		{Command: "pig inv desc" + suffix, Reason: "review declared hosts"},
+		{Command: "pig inv edit" + suffix, Reason: "edit the draft"},
+		{Command: retry + suffix, Reason: "recheck locally"},
+	}
 }
 
 func (d *CheckData) Text() string {
 	if d == nil || len(d.Findings) == 0 {
 		return ""
 	}
+	var lines []string
 	rows := make([][]string, 0, len(d.Findings))
 	for _, finding := range d.Findings {
+		if finding.Code == "CHECK_DRAFT" && len(d.draftActions) > 0 {
+			lines = append(lines, fmt.Sprintf("  Hosts %d · %s", len(d.Targets), finding.Message))
+			continue
+		}
 		location := finding.Path
 		if finding.Target != "" {
 			location = finding.Target
 		}
 		rows = append(rows, []string{strings.ToUpper(string(finding.Severity)), string(finding.Stage), finding.Code, location, finding.Message})
 	}
-	return strings.TrimSuffix(output.RenderTable([]string{"SEVERITY", "STAGE", "CODE", "PATH/TARGET", "MESSAGE"}, rows), "\n")
+	if len(rows) > 0 {
+		lines = append(lines, strings.TrimSuffix(output.RenderDescriptionTable([]string{"SEVERITY", "STAGE", "CODE", "PATH/TARGET", "MESSAGE"}, rows, output.TerminalWidth()), "\n"))
+	}
+	width := output.TerminalWidth()
+	for _, action := range d.draftActions {
+		command := action.Command
+		if width > 0 && len(command)+4 > width {
+			// Break at a known argument boundary, never inside a quoted path.
+			file := "-i " + utils.ShellQuoteArg(d.Inventory)
+			command = strings.TrimSuffix(command, file) + "\\\n      " + file
+		}
+		lines = append(lines, "  → "+command)
+	}
+	return strings.Join(lines, "\n")
 }
 
 type checkTimeouts struct {
@@ -177,6 +213,9 @@ func Check(opts CheckOptions) *output.Result {
 }
 
 func checkWithRuntime(opts CheckOptions, runtime checkRuntime) *output.Result {
+	if err := config.CheckProjectPaths(opts.Home, opts.Path); err != nil {
+		return output.Fail(output.CodeInventoryCheckInvalidArgs, err.Error())
+	}
 	profiles, enabled, failure := normalizeCheckOptions(&opts)
 	if failure != nil {
 		return failure
@@ -223,7 +262,8 @@ func checkWithRuntime(opts CheckOptions, runtime checkRuntime) *output.Result {
 	data.Findings = deduplicateCheckFindings(data.Findings)
 	selected := selectCheckFailure(data.Findings)
 	if selected == nil && draft != "" {
-		return output.Fail(output.CodeInventoryDraft, "draft inventory, review with pig inv desc").WithData(data)
+		data.draftActions = draftActions(data, enabled[checkProfileAnsible])
+		return output.Fail(output.CodeInventoryDraft, "draft inventory").WithData(data).WithNextActions(data.draftActions...)
 	}
 	data.Ready = selected == nil
 	if selected == nil {

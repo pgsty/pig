@@ -57,10 +57,13 @@ type legacyCommandData struct {
 	CapturedOutput  string                 `json:"captured_output,omitempty" yaml:"captured_output,omitempty"`
 	OutputRedacted  bool                   `json:"output_redacted,omitempty" yaml:"output_redacted,omitempty"`
 	OutputTruncated bool                   `json:"output_truncated,omitempty" yaml:"output_truncated,omitempty"`
+	Result          any                    `json:"result,omitempty" yaml:"result,omitempty"`
 }
 
 type legacyStructuredPolicy struct {
 	RedactCapturedOutput bool
+	// Result is filled by the native executor and published only on success.
+	Result any
 	// Constant diagnostics selected by code, never from a subprocess.
 	FailureHints map[int]string
 }
@@ -211,7 +214,7 @@ func handleCodedCommandError[T output.StatusCoder](cmd *cobra.Command, err error
 // silently select a different target.
 func emptySelector(cmd *cobra.Command, names []string) string {
 	for _, name := range names {
-		if flag := cmd.Flag(name); flag != nil && flag.Changed && flag.Value.String() == "" {
+		if flag := cmd.Flag(name); flag != nil && flag.Changed && strings.TrimSpace(flag.Value.String()) == "" {
 			return name
 		}
 	}
@@ -236,6 +239,13 @@ func projectArgs(module int, count cobra.PositionalArgs, selectors ...string) co
 		}
 		if name := emptySelector(cmd, selectors); name != "" {
 			return projectInputError(cmd, module, "--"+name+" must not be empty")
+		}
+		for _, name := range []string{"home", "inventory", "path", "dir", "from", "version"} {
+			if flag := cmd.Flag(name); flag != nil && flag.Changed {
+				if err := config.CheckProjectPaths(flag.Value.String()); err != nil {
+					return projectInputError(cmd, module, err.Error())
+				}
+			}
 		}
 		return nil
 	}
@@ -338,6 +348,7 @@ func runLegacyStructuredContractWithPolicy(module int, command, kind string, arg
 		}
 		return handleAuxResult(result)
 	}
+	data.Result = policy.Result
 	result := output.OK(command+" completed", data)
 	if nextActions != nil {
 		result.WithNextActions(nextActions()...)
@@ -910,6 +921,20 @@ func opsLeaf(parent *cobra.Command, use, short, example string, change bool) *co
 	_ = c.RegisterFlagCompletionFunc("limit", complete(true))
 	parent.AddCommand(c)
 	return c
+}
+
+// Completion must not create a config, probe the controller or run a dynamic
+// inventory. Cobra parses the selected command's flags before this hook.
+func loadCompletionProject(cmd *cobra.Command) bool {
+	if emptySelector(cmd, []string{"home", "inventory", "path"}) != "" {
+		return false
+	}
+	home := pigstyHome
+	if cmd.Name() == "setup" && cmd.Flags().Changed("path") && !cmd.Flags().Changed("home") {
+		home = cmd.Flag("path").Value.String()
+	}
+	return config.CheckProjectPaths(home, inventory) == nil &&
+		config.InitConfigWithOptions(inventory, home, config.InitOptions{SkipEnvironment: true}) == nil
 }
 
 func opsSource(cmd *cobra.Command) (ops.Request, *output.Result) {

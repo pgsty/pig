@@ -2,6 +2,7 @@ package inventorycli
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -109,7 +110,13 @@ func summaryTargets(doc *inventory.Document, selectors []string) ([]summaryTarge
 			}
 		}
 		if !known {
-			return nil, fmt.Errorf("pig inventory desc argument %d matches no module or declared cluster", i+1)
+			message := fmt.Sprintf("pig inventory desc argument %d matches no module or declared cluster", i+1)
+			if !config.IsStructuredOutput() {
+				if name := suggestSummaryName(arg, index); name != "" {
+					message += ", did you mean " + name + "?"
+				}
+			}
+			return nil, errors.New(message)
 		}
 		if upper == "JUICEFS" {
 			upper = "JUICE"
@@ -220,7 +227,7 @@ func summaryCount(n int, what string) string {
 }
 
 func (d *selectionData) Text() string {
-	color, width := output.IsColorEnabled(), cmp.Or(summaryWidth(), 80)
+	color, width := output.IsColorEnabled(), cmp.Or(output.TerminalWidth(), 80)
 	var out strings.Builder
 	out.WriteString(d.Inventory)
 	for _, result := range d.Results {
@@ -239,7 +246,7 @@ func (d *selectionData) Text() string {
 }
 
 func (d *moduleData) Text() string {
-	return d.detail(output.IsColorEnabled(), cmp.Or(summaryWidth(), 80))
+	return d.detail(output.IsColorEnabled(), cmp.Or(output.TerminalWidth(), 80))
 }
 
 func (d *moduleData) detail(color bool, width int) string {

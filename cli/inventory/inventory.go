@@ -6,6 +6,7 @@ import (
 	"os"
 	"pig/internal/config"
 	"pig/internal/output"
+	"pig/internal/utils"
 	"pig/inventory"
 	"strconv"
 	"strings"
@@ -64,28 +65,42 @@ func emptyInventoryStatusValue(value string) string {
 // sources are observable states rather than a failed observation; the stable
 // finding codes and required next actions tell automation how to proceed.
 func InventoryStatus(source config.InventorySourceDescriptor) *output.Result {
+	if err := config.CheckProjectPaths(source.Home, source.Path, source.OriginPath); err != nil {
+		return output.Fail(output.CodeInventoryListInvalidArgs, err.Error())
+	}
 	data := &InventoryStatusData{Kind: InventoryStatusKind, Source: source}
 	result := output.OK("inventory source inspected", data)
 	switch source.Type {
 	case config.InventorySourceStaticYAML:
 		if !source.Readable {
 			result.Message = "inventory source is not readable"
+			command := "pig inventory info" + inventoryHomeFlag(source.Home)
+			if source.Tier == config.InventorySourceFlag && source.Path != "" {
+				command += " -i " + utils.ShellQuoteArg(source.Path)
+			}
 			result.WithNextActions(output.NextAction{
-				Command: "pig inventory info", Reason: "fix read permission and inspect the source again", Required: true,
+				Command: command, Reason: "fix read permission and inspect the source again", Required: true,
 			})
 		}
 	case config.InventorySourceManagedCMDB:
 		result.Message = "managed CMDB inventory source is active"
 		result.WithNextActions(output.NextAction{
-			Command: "pig inventory cmdb check", Reason: "verify the database projection and managed local files",
+			Command: "pig inventory cmdb check" + inventoryHomeFlag(source.Home), Reason: "verify the database projection and managed local files",
 		})
 	default:
 		result.Message = "static inventory source is unavailable"
 		result.WithNextActions(output.NextAction{
-			Command: "pig --inventory <static-yaml> inventory info", Reason: "select one static YAML Inventory", Required: true,
+			Command: "pig --inventory <static-yaml> inventory info" + inventoryHomeFlag(source.Home), Reason: "select one static YAML Inventory", Required: true,
 		})
 	}
 	return result
+}
+
+func inventoryHomeFlag(home string) string {
+	if home == "" || config.CheckProjectPaths(home) != nil {
+		return ""
+	}
+	return " -H " + utils.ShellQuoteArg(home)
 }
 
 // InventoryOptions identifies one static Inventory and an optional selector.
@@ -187,13 +202,17 @@ func loadStaticInventory(path string, invalidCode int) (*inventory.Document, *ou
 }
 
 func readStaticInventorySource(path string, invalidCode int) (string, []byte, *output.Result) {
-	return readStaticInventoryFile(path, false, invalidCode, output.CodeInventoryReadFailed)
+	path, source, _, failure := readStaticInventoryFile(path, false, invalidCode, output.CodeInventoryReadFailed)
+	return path, source, failure
 }
 
-func readStaticInventoryFile(path string, rejectSymlink bool, invalidCode, readCode int) (string, []byte, *output.Result) {
+func readStaticInventoryFile(path string, rejectSymlink bool, invalidCode, readCode int) (string, []byte, os.FileInfo, *output.Result) {
+	if err := config.CheckProjectPaths(path); err != nil {
+		return "", nil, nil, output.Fail(invalidCode, err.Error())
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return path, nil, output.Fail(output.CodeInventoryNotFound, "inventory path is not configured")
+		return path, nil, nil, output.Fail(output.CodeInventoryNotFound, "inventory path is not configured")
 	}
 	statFn := os.Stat
 	if rejectSymlink {
@@ -201,22 +220,22 @@ func readStaticInventoryFile(path string, rejectSymlink bool, invalidCode, readC
 	}
 	info, err := statFn(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return path, nil, output.Fail(output.CodeInventoryNotFound, fmt.Sprintf("inventory not found: %s", path))
+		return path, nil, nil, output.Fail(output.CodeInventoryNotFound, fmt.Sprintf("inventory not found: %s", path))
 	}
 	if err != nil {
-		return path, nil, output.Fail(readCode, fmt.Sprintf("failed to inspect inventory: %v", err))
+		return path, nil, nil, output.Fail(readCode, fmt.Sprintf("failed to inspect inventory: %v", err))
 	}
 	if rejectSymlink && info.Mode()&os.ModeSymlink != 0 {
-		return path, nil, output.Fail(invalidCode, "refusing to edit an inventory symlink")
+		return path, nil, nil, output.Fail(invalidCode, "refusing to edit an inventory symlink")
 	}
 	if failure := staticInventorySourceFailure(info, invalidCode); failure != nil {
-		return path, nil, failure
+		return path, nil, nil, failure
 	}
 	source, err := os.ReadFile(path)
 	if err != nil {
-		return path, nil, output.Fail(readCode, fmt.Sprintf("failed to read inventory: %v", err))
+		return path, nil, nil, output.Fail(readCode, fmt.Sprintf("failed to read inventory: %v", err))
 	}
-	return path, source, nil
+	return path, source, info, nil
 }
 
 func staticInventorySourceFailure(info os.FileInfo, invalidCode int) *output.Result {

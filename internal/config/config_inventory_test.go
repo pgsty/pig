@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
+	"golang.org/x/sys/unix"
 )
 
 func TestResolveInventorySourcePrecedenceAndConcreteExplicitSource(t *testing.T) {
@@ -433,5 +435,26 @@ func TestInventoryConnectionHasPasswordMultiHostAndSSLPassword(t *testing.T) {
 		if InventoryConnectionHasPassword(withoutSecret) {
 			t.Errorf("InventoryConnectionHasPassword(%q) = true, want false", withoutSecret)
 		}
+	}
+}
+
+func TestInventoryDiscoveryDoesNotOpenFIFO(t *testing.T) {
+	dir := t.TempDir()
+	pipe := filepath.Join(dir, "input")
+	if err := unix.Mkfifo(pipe, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan InventorySourceDescriptor, 1)
+	go func() { ch <- resolveInventorySource(pipe, dir) }()
+	select {
+	case source := <-ch:
+		if source.Type != InventorySourceUnsupported || source.Readable {
+			t.Fatalf("unexpected pipe source: %+v", source)
+		}
+	case <-time.After(2 * time.Second):
+		if fd, err := unix.Open(pipe, unix.O_WRONLY|unix.O_NONBLOCK, 0); err == nil {
+			unix.Close(fd)
+		}
+		t.Fatal("inventory inspection blocked on a pipe")
 	}
 }
