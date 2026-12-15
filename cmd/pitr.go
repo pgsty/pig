@@ -54,7 +54,7 @@ Recovery Targets (at least one required):
   --time, -t         Recover to specific timestamp
   --name             Recover to named restore point
   --lsn              Recover to specific LSN
-  --xid              Recover to specific transaction ID
+  --xid              Recover to a decimal transaction ID without leading zeros
 
 Backup and Target Options:
   --set, -b          Select backup set to start recovery from
@@ -176,7 +176,7 @@ func init() {
 	pitrCmd.Flags().StringVarP(&pitrOpts.Time, "time", "t", "", "recover to specific timestamp")
 	pitrCmd.Flags().StringVar(&pitrOpts.Name, "name", "", "recover to named restore point")
 	pitrCmd.Flags().StringVar(&pitrOpts.LSN, "lsn", "", "recover to specific LSN")
-	pitrCmd.Flags().StringVar(&pitrOpts.XID, "xid", "", "recover to specific transaction ID")
+	pitrCmd.Flags().StringVar(&pitrOpts.XID, "xid", "", "recover to a decimal transaction ID without leading zeros")
 
 	// Backup selection
 	pitrCmd.Flags().StringVarP(&pitrOpts.Set, "set", "b", "", "select backup set to start recovery from")

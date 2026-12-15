@@ -135,7 +135,7 @@ func registerPbFlags() {
 	pbRestoreCmd.Flags().StringVarP(&pbRestoreTime, "time", "t", "", "recover to specific timestamp")
 	pbRestoreCmd.Flags().StringVar(&pbRestoreName, "name", "", "recover to named restore point")
 	pbRestoreCmd.Flags().StringVar(&pbRestoreLSN, "lsn", "", "recover to specific LSN")
-	pbRestoreCmd.Flags().StringVar(&pbRestoreXID, "xid", "", "recover to specific transaction ID")
+	pbRestoreCmd.Flags().StringVar(&pbRestoreXID, "xid", "", "recover to a decimal transaction ID without leading zeros")
 	pbRestoreCmd.Flags().StringVarP(&pbRestoreSet, "set", "b", "", "select backup set to start recovery from")
 
 	// Restore command flags - options
@@ -336,7 +336,7 @@ Recovery Targets (mutually exclusive, at least one required):
   --time, -t         Recover to specific timestamp
   --name             Recover to named restore point
   --lsn              Recover to specific LSN
-  --xid              Recover to specific transaction ID
+  --xid              Recover to a decimal transaction ID without leading zeros
 
 Backup Set Selection (can be combined with targets):
   --set, -b          Select backup set to start recovery from

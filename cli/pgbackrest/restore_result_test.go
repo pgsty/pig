@@ -70,6 +70,20 @@ func TestDetermineTargetType(t *testing.T) {
 	}
 }
 
+func TestValidateRestoreOptionsXID(t *testing.T) {
+	for _, xid := range []string{"1", "8", "2000", "4294967295"} {
+		if err := ValidateRestoreOptions(&RestoreOptions{XID: xid}); err != nil {
+			t.Errorf("--xid %q: %v", xid, err)
+		}
+	}
+	for _, xid := range []string{"0", "00", "01", "02000", "08", "00189", "0x10", "+1", "-1", " 1", "1a", "4294967296"} {
+		err := ValidateRestoreOptions(&RestoreOptions{XID: xid})
+		if err == nil || !strings.Contains(err.Error(), "invalid XID") {
+			t.Errorf("--xid %q: expected invalid XID, got %v", xid, err)
+		}
+	}
+}
+
 func TestValidateRestoreOptionsRejectsInvalidTime(t *testing.T) {
 	tests := []string{
 		"2025-13-01",

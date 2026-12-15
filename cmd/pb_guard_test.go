@@ -283,6 +283,29 @@ func TestPbDeleteStructuredGatePinsSingleStanza(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsLeadingZeroXID(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		code    int
+	}{
+		{"pb restore", output.CodePbInvalidRestoreParams},
+		{"pitr", output.CodePITRInvalidArgs},
+	} {
+		for _, mode := range []string{"--plan", "--yes"} {
+			t.Run(tc.command+"/"+mode, func(t *testing.T) {
+				// Target validation must precede even the first config lookup.
+				args := append([]string{"-o", "json"}, strings.Fields(tc.command)...)
+				args = append(args, "-c", "missing.conf", "--xid", "02000", mode)
+				raw := projectCLI(t, t.TempDir(), 2, args...)
+				result := checkResult(t, "json", raw, tc.code)
+				if !strings.Contains(result.Detail, "leading zero") || len(result.NextActions) != 0 {
+					t.Fatalf("expected XID rejection without replay commands, got %s", raw)
+				}
+			})
+		}
+	}
+}
+
 func TestPbRestoreExplicitEmptyDataDirRejected(t *testing.T) {
 	origFormat := config.OutputFormat
 	origDefault := pbRestoreDefault

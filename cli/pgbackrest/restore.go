@@ -114,9 +114,10 @@ func ValidateRestoreOptions(opts *RestoreOptions) error {
 	}
 
 	if opts.XID != "" {
-		n, err := strconv.ParseUint(opts.XID, 10, 32)
-		if err != nil || n == 0 {
-			return fmt.Errorf("invalid XID: %s (must be a positive integer)", opts.XID)
+		// pgBackRest passes the original text to recovery_target_xid, where
+		// PostgreSQL can interpret a leading zero as octal (02000 = 1024).
+		if _, err := strconv.ParseUint(opts.XID, 10, 32); err != nil || opts.XID[0] == '0' {
+			return fmt.Errorf("invalid XID: use a decimal integer from 1 to 4294967295 without leading zeros")
 		}
 	}
 
