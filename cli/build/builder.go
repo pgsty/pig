@@ -651,9 +651,9 @@ func (b *ExtensionBuilder) buildForPGVersion(pgVer int) {
 	var metadata []string
 	switch b.OSType {
 	case config.DistroEL:
-		cmd, metadata = b.createRPMBuildCommand(pgVer, task)
+		cmd, metadata = b.createRPMBuildCommand(pgVer)
 	case config.DistroDEB:
-		cmd, metadata = b.createDEBBuildCommand(pgVer, task)
+		cmd, metadata = b.createDEBBuildCommand(pgVer)
 	default:
 		task.Error = fmt.Sprintf("unsupported OS type: %s", b.OSType)
 		task.EndTime = time.Now()
@@ -728,7 +728,7 @@ func (b *ExtensionBuilder) buildForAll() {
 }
 
 // createRPMBuildCommand creates the rpmbuild command
-func (b *ExtensionBuilder) createRPMBuildCommand(pgVer int, task *BuildTask) (*exec.Cmd, []string) {
+func (b *ExtensionBuilder) createRPMBuildCommand(pgVer int) (*exec.Cmd, []string) {
 	args := []string{
 		"rpmbuild", "-ba",
 		"--define", fmt.Sprintf("pgmajorversion %d", pgVer),
@@ -767,7 +767,7 @@ func (b *ExtensionBuilder) createRPMBuildCommand(pgVer int, task *BuildTask) (*e
 }
 
 // createDEBBuildCommand creates the make command for DEB build
-func (b *ExtensionBuilder) createDEBBuildCommand(pgVer int, task *BuildTask) (*exec.Cmd, []string) {
+func (b *ExtensionBuilder) createDEBBuildCommand(pgVer int) (*exec.Cmd, []string) {
 	// Build in the extension directory
 	buildDir := filepath.Join(b.HomeDir, "debbuild", b.Extension.Pkg)
 
@@ -790,7 +790,7 @@ func (b *ExtensionBuilder) createDEBBuildCommand(pgVer int, task *BuildTask) (*e
 }
 
 // executeBuildCommand executes the build command and captures output
-func (b *ExtensionBuilder) executeBuildCommand(cmd *exec.Cmd, pgVer int, task *BuildTask) error {
+func (b *ExtensionBuilder) executeBuildCommand(cmd *exec.Cmd, pgVer int) error {
 	// Create pipes
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1124,7 +1124,7 @@ func (b *ExtensionBuilder) runBuildTask(task *BuildTask, pgVer int, cmd *exec.Cm
 		b.writeLog(metadata...)
 		b.writeLog(strings.Repeat("=", b.HeaderWidth))
 	}
-	if err := b.executeBuildCommand(cmd, pgVer, task); err != nil {
+	if err := b.executeBuildCommand(cmd, pgVer); err != nil {
 		task.Error = err.Error()
 	} else if err := findArtifact(task); err != nil {
 		task.Error = err.Error()

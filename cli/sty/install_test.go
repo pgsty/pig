@@ -42,12 +42,7 @@ func TestInstallTargetPreservesPathWhitespace(t *testing.T) {
 }
 
 func TestInstallPigsty(t *testing.T) {
-	// Create a temporary directory for testing
-	tmpDir, err := os.MkdirTemp("", "pigsty-test-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	tests := []struct {
 		name       string
@@ -294,11 +289,7 @@ func TestCommitStagedInstallRollsBackFailedReplacement(t *testing.T) {
 }
 
 func TestExtractPigstyRejectsPathTraversal(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "pigsty-traversal-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	dst := filepath.Join(tmpDir, "install")
 	if err := os.MkdirAll(dst, 0755); err != nil {
@@ -306,8 +297,7 @@ func TestExtractPigstyRejectsPathTraversal(t *testing.T) {
 	}
 
 	payload := createCustomTarball(t, "pigsty/../../escape.txt", []byte("pwned"))
-	err = extractPigsty(payload, dst)
-	if err == nil {
+	if err := extractPigsty(payload, dst); err == nil {
 		t.Fatalf("extractPigsty() expected path traversal error, got nil")
 	}
 
@@ -448,143 +438,67 @@ func TestExtractPigstyRejectsAbsoluteSymlinkTarget(t *testing.T) {
 	}
 }
 
-func createTestPigstyTarball(t *testing.T) []byte {
+type pigstyTarEntry struct {
+	header tar.Header
+	body   []byte
+}
+
+func pigstyTarball(t *testing.T, entries ...pigstyTarEntry) []byte {
 	t.Helper()
-
-	buf := new(bytes.Buffer)
-	gw := gzip.NewWriter(buf)
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gw)
-
-	addDir := func(name string) {
-		hdr := &tar.Header{
-			Name:     name,
-			Mode:     0755,
-			Typeflag: tar.TypeDir,
+	if err := tw.WriteHeader(&tar.Header{Name: "pigsty", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		entry.header.Size = int64(len(entry.body))
+		if err := tw.WriteHeader(&entry.header); err != nil {
+			t.Fatalf("write header %s: %v", entry.header.Name, err)
 		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatalf("failed to write dir header %s: %v", name, err)
+		if _, err := tw.Write(entry.body); err != nil {
+			t.Fatalf("write body %s: %v", entry.header.Name, err)
 		}
 	}
-
-	addFile := func(name string, data []byte, mode int64) {
-		hdr := &tar.Header{
-			Name:     name,
-			Mode:     mode,
-			Size:     int64(len(data)),
-			Typeflag: tar.TypeReg,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatalf("failed to write file header %s: %v", name, err)
-		}
-		if _, err := tw.Write(data); err != nil {
-			t.Fatalf("failed to write file body %s: %v", name, err)
-		}
-	}
-
-	addDir("pigsty")
-	addDir("pigsty/files")
-	addDir("pigsty/files/pki")
-	addFile("pigsty/pigsty.yml", []byte("all:\n  children:\n    pg-meta:\n"), 0644)
-	addFile("pigsty/files/pki/ca.key", []byte("new-key"), 0600)
-
 	if err := tw.Close(); err != nil {
-		t.Fatalf("failed to close tar writer: %v", err)
+		t.Fatal(err)
 	}
 	if err := gw.Close(); err != nil {
-		t.Fatalf("failed to close gzip writer: %v", err)
+		t.Fatal(err)
 	}
-
 	return buf.Bytes()
+}
+
+func pigstyTarFile(name string, mode int64, body []byte) pigstyTarEntry {
+	return pigstyTarEntry{header: tar.Header{Name: name, Mode: mode, Typeflag: tar.TypeReg}, body: body}
+}
+
+func createTestPigstyTarball(t *testing.T) []byte {
+	t.Helper()
+	return pigstyTarball(t,
+		pigstyTarEntry{header: tar.Header{Name: "pigsty/files", Mode: 0o755, Typeflag: tar.TypeDir}},
+		pigstyTarEntry{header: tar.Header{Name: "pigsty/files/pki", Mode: 0o755, Typeflag: tar.TypeDir}},
+		pigstyTarFile("pigsty/pigsty.yml", 0o644, []byte("all:\n  children:\n    pg-meta:\n")),
+		pigstyTarFile("pigsty/files/pki/ca.key", 0o600, []byte("new-key")),
+	)
 }
 
 func createCustomTarball(t *testing.T, filePath string, content []byte) []byte {
 	t.Helper()
-
-	buf := new(bytes.Buffer)
-	gw := gzip.NewWriter(buf)
-	tw := tar.NewWriter(gw)
-
-	root := &tar.Header{
-		Name:     "pigsty",
-		Mode:     0755,
-		Typeflag: tar.TypeDir,
+	if filePath == "" {
+		return pigstyTarball(t)
 	}
-	if err := tw.WriteHeader(root); err != nil {
-		t.Fatalf("failed to write root dir header: %v", err)
-	}
-
-	if filePath != "" {
-		hdr := &tar.Header{
-			Name:     filePath,
-			Mode:     0644,
-			Size:     int64(len(content)),
-			Typeflag: tar.TypeReg,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatalf("failed to write custom file header %s: %v", filePath, err)
-		}
-		if _, err := tw.Write(content); err != nil {
-			t.Fatalf("failed to write custom file content %s: %v", filePath, err)
-		}
-	}
-
-	if err := tw.Close(); err != nil {
-		t.Fatalf("failed to close tar writer: %v", err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatalf("failed to close gzip writer: %v", err)
-	}
-	return buf.Bytes()
+	return pigstyTarball(t, pigstyTarFile(filePath, 0o644, content))
 }
 
 func createSymlinkTarball(t *testing.T, linkPath, linkTarget string, files map[string][]byte) []byte {
 	t.Helper()
-
-	buf := new(bytes.Buffer)
-	gw := gzip.NewWriter(buf)
-	tw := tar.NewWriter(gw)
-
-	root := &tar.Header{
-		Name:     "pigsty",
-		Mode:     0755,
-		Typeflag: tar.TypeDir,
+	entries := make([]pigstyTarEntry, 0, len(files)+1)
+	for path, content := range files {
+		entries = append(entries, pigstyTarFile(path, 0o644, content))
 	}
-	if err := tw.WriteHeader(root); err != nil {
-		t.Fatalf("failed to write root dir header: %v", err)
-	}
-
-	for filePath, content := range files {
-		hdr := &tar.Header{
-			Name:     filePath,
-			Mode:     0644,
-			Size:     int64(len(content)),
-			Typeflag: tar.TypeReg,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatalf("failed to write file header %s: %v", filePath, err)
-		}
-		if _, err := tw.Write(content); err != nil {
-			t.Fatalf("failed to write file content %s: %v", filePath, err)
-		}
-	}
-
-	linkHeader := &tar.Header{
-		Name:     linkPath,
-		Mode:     0777,
-		Typeflag: tar.TypeSymlink,
-		Linkname: linkTarget,
-	}
-	if err := tw.WriteHeader(linkHeader); err != nil {
-		t.Fatalf("failed to write symlink header %s -> %s: %v", linkPath, linkTarget, err)
-	}
-
-	if err := tw.Close(); err != nil {
-		t.Fatalf("failed to close tar writer: %v", err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatalf("failed to close gzip writer: %v", err)
-	}
-	return buf.Bytes()
+	link := tar.Header{Name: linkPath, Mode: 0o777, Typeflag: tar.TypeSymlink, Linkname: linkTarget}
+	return pigstyTarball(t, append(entries, pigstyTarEntry{header: link})...)
 }
 
 func TestStyInitRequiresOverlayContent(t *testing.T) {

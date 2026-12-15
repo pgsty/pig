@@ -184,7 +184,7 @@ func RmRepos(requestedModules []string, doUpdate bool) *output.Result {
 	}
 
 	data.DurationMs = time.Since(startTime).Milliseconds()
-	return buildRmReposResult(data, len(modules))
+	return buildRmReposResult(data)
 }
 
 func retainedDeb822Warning(m *Manager, module string) string {
@@ -264,7 +264,7 @@ func backupAllReposResult(manager *Manager, data *RepoRmData, doUpdate bool, sta
 }
 
 // buildRmReposResult computes the final RmRepos result from collected operation data.
-func buildRmReposResult(data *RepoRmData, _ int) *output.Result {
+func buildRmReposResult(data *RepoRmData) *output.Result {
 	successCount := 0
 	failCount := 0
 	for _, item := range data.RemovedRepos {

@@ -12,43 +12,18 @@ import (
 
 func makeTarGz(t *testing.T, names ...string) string {
 	t.Helper()
-	filename := filepath.Join(t.TempDir(), "pkg.tgz")
-	f, err := os.Create(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
+	entries := make([]tarGzEntry, 0, len(names))
 	for _, name := range names {
+		header := &tar.Header{Name: name, Mode: 0o644, Typeflag: tar.TypeReg}
 		body := []byte("ok")
 		if strings.HasSuffix(name, "/") {
+			header.Typeflag, header.Mode = tar.TypeDir, 0o755
 			body = nil
 		}
-		hdr := &tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}
-		if body == nil {
-			hdr.Typeflag, hdr.Mode = tar.TypeDir, 0o755
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
-		}
+		header.Size = int64(len(body))
+		entries = append(entries, tarGzEntry{header: header, body: body})
 	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return filename
-}
-
-func makeTarGzHeader(t *testing.T, hdr *tar.Header, body []byte) string {
-	return makeTarGzEntries(t, tarGzEntry{header: hdr, body: body})
+	return makeTarGzEntries(t, entries...)
 }
 
 type tarGzEntry struct {
@@ -106,16 +81,6 @@ func TestExtractTarGzAllowsMultipleSafeRoots(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dst, path)); err != nil {
 			t.Fatalf("missing extracted %s: %v", path, err)
 		}
-	}
-}
-
-func TestExtractTarGzStillRejectsTraversalAndLinks(t *testing.T) {
-	if err := ExtractTarGz(makeTarGz(t, "../escape"), t.TempDir()); err == nil {
-		t.Fatal("multi-root extraction accepted traversal")
-	}
-	hdr := &tar.Header{Name: "pigsty/link", Linkname: "pigsty/target", Mode: 0o777, Typeflag: tar.TypeSymlink}
-	if err := ExtractTarGz(makeTarGzHeader(t, hdr, nil), t.TempDir()); err == nil {
-		t.Fatal("multi-root extraction accepted symlink")
 	}
 }
 
@@ -238,7 +203,7 @@ func TestExtractTarGzRootRejectsDirectoryFileConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	header := &tar.Header{Name: "rpmbuild/SPECS/", Mode: 0o755, Typeflag: tar.TypeDir}
-	if err := ExtractTarGzRoot(makeTarGzHeader(t, header, nil), dst, "rpmbuild"); err == nil {
+	if err := ExtractTarGzRoot(makeTarGzEntries(t, tarGzEntry{header: header}), dst, "rpmbuild"); err == nil {
 		t.Fatal("archive directory replaced an existing regular file")
 	}
 }
@@ -247,14 +212,14 @@ func TestExtractTarGzRootRejectsLinkEntries(t *testing.T) {
 	for name, kind := range map[string]byte{"symlink": tar.TypeSymlink, "hardlink": tar.TypeLink} {
 		t.Run(name, func(t *testing.T) {
 			header := &tar.Header{Name: "rpmbuild/link", Linkname: "rpmbuild/target", Mode: 0o777, Typeflag: kind}
-			if err := ExtractTarGzRoot(makeTarGzHeader(t, header, nil), t.TempDir(), "rpmbuild"); err == nil {
+			if err := ExtractTarGzRoot(makeTarGzEntries(t, tarGzEntry{header: header}), t.TempDir(), "rpmbuild"); err == nil {
 				t.Fatalf("%s entry was accepted", name)
 			}
 		})
 	}
 }
 
-func TestExtractTarGzRejectsTraversalAndLinks(t *testing.T) {
+func TestExtractTarGzRejectsUnsafePaths(t *testing.T) {
 	for _, name := range []string{"../escape", "/absolute"} {
 		t.Run(name, func(t *testing.T) {
 			err := ExtractTarGz(makeTarGz(t, name), t.TempDir())
@@ -269,7 +234,7 @@ func TestExtractTarGzRejectsLinkEntries(t *testing.T) {
 	for name, kind := range map[string]byte{"symlink": tar.TypeSymlink, "hardlink": tar.TypeLink} {
 		t.Run(name, func(t *testing.T) {
 			hdr := &tar.Header{Name: "pigsty/link", Linkname: "pigsty/target", Mode: 0o777, Typeflag: kind}
-			if err := ExtractTarGz(makeTarGzHeader(t, hdr, nil), t.TempDir()); err == nil {
+			if err := ExtractTarGz(makeTarGzEntries(t, tarGzEntry{header: hdr}), t.TempDir()); err == nil {
 				t.Fatalf("%s entry was accepted", name)
 			}
 		})

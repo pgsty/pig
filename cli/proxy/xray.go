@@ -262,10 +262,10 @@ func (r proxyRuntime) validateConfig(binary, path string) error {
 	return nil
 }
 
-func prepareXrayClient(r proxyRuntime, opts ProxyClientOptions, stdin io.Reader) (ProxyConnection, string, []byte, error) {
+func prepareXrayClient(r proxyRuntime, opts ProxyClientOptions, stdin io.Reader) (string, []byte, error) {
 	c, err := clientConnection(opts, stdin)
 	if err != nil {
-		return c, "", nil, err
+		return "", nil, err
 	}
 	listen := DefaultProxyListen
 	if opts.ListenSet {
@@ -273,7 +273,7 @@ func prepareXrayClient(r proxyRuntime, opts ProxyClientOptions, stdin io.Reader)
 	}
 	old, err := readProxyFile(r.config)
 	if err != nil {
-		return c, "", nil, err
+		return "", nil, err
 	}
 	if old != nil {
 		previous, oldListen, inspectErr := inspectXrayClient(old)
@@ -282,19 +282,14 @@ func prepareXrayClient(r proxyRuntime, opts ProxyClientOptions, stdin io.Reader)
 		}
 		if inspectErr != nil || previous != c {
 			if !opts.Replace {
-				return c, "", nil, fmt.Errorf("existing client configuration differs or is unsupported; replacement requires --replace --yes")
+				return "", nil, fmt.Errorf("existing client configuration differs or is unsupported; replacement requires --replace --yes")
 			}
-		} else {
-			if !opts.ListenSet {
-				listen = oldListen
-			}
-			if listen == oldListen {
-				return c, listen, old, nil
-			}
+		} else if listen == oldListen {
+			return listen, old, nil
 		}
 	}
 	b, err := renderXrayClient(c, listen)
-	return c, listen, b, err
+	return listen, b, err
 }
 
 func normalizeServerOptions(opts ProxyServerOptions) (ProxyServerOptions, error) {
@@ -434,7 +429,7 @@ func PlanXrayClient(opts ProxyClientOptions, stdin io.Reader) (*output.Plan, err
 	if err != nil {
 		return nil, err
 	}
-	_, listen, _, err := prepareXrayClient(r, opts, stdin)
+	listen, _, err := prepareXrayClient(r, opts, stdin)
 	if err != nil {
 		return nil, err
 	}
@@ -635,7 +630,7 @@ func SetupXrayClient(opts ProxyClientOptions, stdin io.Reader) (*ProxySetupResul
 	}
 	// Canonicalize once so file/stdin input is not consumed by a second read.
 	opts.URI, opts.From, opts.Server, opts.ID, opts.SNI, opts.PublicKey, opts.ShortID, opts.PQV = c.URI(), "", "", "", "", "", "", ""
-	if _, _, _, err := prepareXrayClient(r, opts, strings.NewReader("")); err != nil {
+	if _, _, err := prepareXrayClient(r, opts, strings.NewReader("")); err != nil {
 		return nil, err
 	}
 	if opts.Replace && !opts.Yes {
@@ -653,7 +648,7 @@ func setupPreparedXrayClient(r proxyRuntime, opts ProxyClientOptions) (*ProxySet
 		return nil, err
 	}
 	defer unlock()
-	_, listen, candidate, err := prepareXrayClient(r, opts, os.Stdin)
+	listen, candidate, err := prepareXrayClient(r, opts, os.Stdin)
 	if err != nil {
 		return nil, err
 	}

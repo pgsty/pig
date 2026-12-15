@@ -141,14 +141,13 @@ func PrintStatus(logLevel, logPath string) {
 	if logPath != "" {
 		logPathStr = logPath
 	}
-	const padding = 50
-	fmt.Println(padHeader("Configuration", padding))
+	fmt.Println(padHeader("Configuration"))
 	padKV("Pig Version", config.PigVersion)
 	padKV("Pig Config", config.ConfigFile)
 	padKV("Log Level", logLevel)
 	padKV("Log Path", logPathStr)
 
-	fmt.Println("\n" + padHeader("OS Environment", padding))
+	fmt.Println("\n" + padHeader("OS Environment"))
 	padKV("OS Distro Code", config.OSCode)
 	padKV("OS OSArch", config.OSArch)
 	padKV("OS Package Type", config.OSType)
@@ -157,10 +156,10 @@ func PrintStatus(logLevel, logPath string) {
 	padKV("OS Version Full", config.OSVersionFull)
 	padKV("OS Version Code", config.OSVersionCode)
 
-	fmt.Println("\n" + padHeader("PG Environment", padding))
+	fmt.Println("\n" + padHeader("PG Environment"))
 	ext.PostgresInstallSummary()
 
-	fmt.Println("\n" + padHeader("Pigsty Environment", padding))
+	fmt.Println("\n" + padHeader("Pigsty Environment"))
 	if config.PigstyConfig != "" {
 		padKV("Inventory Path", config.PigstyConfig)
 	} else {
@@ -176,7 +175,7 @@ func PrintStatus(logLevel, logPath string) {
 		license.Manager.DescribeDefault()
 	}
 
-	fmt.Println("\n" + padHeader("Network Conditions", padding))
+	fmt.Println("\n" + padHeader("Network Conditions"))
 	get.ProbeNetwork(get.ProbeOptions{Details: os.Stdout})
 }
 
@@ -184,20 +183,11 @@ func padKV(key string, value string) {
 	fmt.Printf("%-16s : %s\n", key, value)
 }
 
-func padHeader(str string, length int) string {
-	var buf strings.Builder
-	buf.WriteByte('#')
-	buf.WriteByte(' ')
-	buf.WriteByte('[')
-	buf.WriteString(str)
-	buf.WriteByte(']')
-	if buf.Len() >= length {
-		return buf.String()
+func padHeader(title string) string {
+	const width = 50
+	header := "# [" + title + "]"
+	if len(header) >= width {
+		return header
 	}
-	pad := length - buf.Len() - 1
-	buf.WriteByte(' ')
-	for i := 0; i < pad; i++ {
-		buf.WriteByte('=')
-	}
-	return buf.String()
+	return header + " " + strings.Repeat("=", width-len(header)-1)
 }

@@ -147,16 +147,16 @@ func TestXrayClientRepeatedSetupPreservesExistingListener(t *testing.T) {
 	if err := os.WriteFile(r.config, b, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, listen, got, err := prepareXrayClient(r, ProxyClientOptions{URI: c.URI()}, strings.NewReader(""))
+	listen, got, err := prepareXrayClient(r, ProxyClientOptions{URI: c.URI()}, strings.NewReader(""))
 	if err != nil || listen != "127.0.0.1:8888" || !bytes.Equal(b, got) {
 		t.Fatalf("client listener was replaced by a default: %v", err)
 	}
-	_, listen, _, err = prepareXrayClient(r, ProxyClientOptions{URI: c.URI(), ListenSet: true, Listen: DefaultProxyListen}, strings.NewReader(""))
+	listen, _, err = prepareXrayClient(r, ProxyClientOptions{URI: c.URI(), ListenSet: true, Listen: DefaultProxyListen}, strings.NewReader(""))
 	if err != nil || listen != DefaultProxyListen {
 		t.Fatalf("explicit listener override failed: %v", err)
 	}
 	c.ShortID = "0102030405060708"
-	_, listen, _, err = prepareXrayClient(r, ProxyClientOptions{URI: c.URI(), Replace: true}, strings.NewReader(""))
+	listen, _, err = prepareXrayClient(r, ProxyClientOptions{URI: c.URI(), Replace: true}, strings.NewReader(""))
 	if err != nil || listen != "127.0.0.1:8888" {
 		t.Fatalf("credential replacement lost the existing listener: %v", err)
 	}

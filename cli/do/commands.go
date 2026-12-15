@@ -119,21 +119,21 @@ func BuildPgsqlExtCommands(args []string) ([][]string, error) {
 }
 
 func BuildPgsqlHBACommands(args []string) ([][]string, error) {
-	if err := requireExactArgs(args, 1, "exactly one pgsql selector is required"); err != nil {
+	if err := requireSingleArg(args, "exactly one pgsql selector is required"); err != nil {
 		return nil, err
 	}
 	return singleCommand([]string{"pgsql.yml", "-l", args[0], "-t", "pg_hba,pg_reload,pgbouncer_hba,pgbouncer_reload"}), nil
 }
 
 func BuildPgsqlServiceCommands(args []string) ([][]string, error) {
-	if err := requireExactArgs(args, 1, "exactly one pgsql selector is required"); err != nil {
+	if err := requireSingleArg(args, "exactly one pgsql selector is required"); err != nil {
 		return nil, err
 	}
 	return singleCommand([]string{"pgsql.yml", "-l", args[0], "-t", "pg_service"}), nil
 }
 
 func BuildPgmonAddCommands(args []string) ([][]string, error) {
-	if err := requireExactArgs(args, 1, "exactly one pgsql cluster is required"); err != nil {
+	if err := requireSingleArg(args, "exactly one pgsql cluster is required"); err != nil {
 		return nil, err
 	}
 	if !validClusterName(args[0]) {
@@ -147,7 +147,7 @@ func BuildPgmonAddCommands(args []string) ([][]string, error) {
 }
 
 func buildPgmonRmCommands(args []string) ([][]string, error) {
-	if err := requireExactArgs(args, 1, "exactly one pgsql cluster is required"); err != nil {
+	if err := requireSingleArg(args, "exactly one pgsql cluster is required"); err != nil {
 		return nil, err
 	}
 	if !validClusterName(args[0]) {
@@ -322,11 +322,11 @@ func requireArgs(args []string, count int, message string) error {
 	return nil
 }
 
-func requireExactArgs(args []string, count int, message string) error {
-	if len(args) != count {
+func requireSingleArg(args []string, message string) error {
+	if len(args) != 1 || args[0] == "" {
 		return errors.New(message)
 	}
-	return requireArgs(args, count, message)
+	return nil
 }
 
 func buildPgsqlInstancePatterns(cluster string, ips []string) (string, string, error) {

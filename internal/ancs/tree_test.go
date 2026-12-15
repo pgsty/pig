@@ -363,7 +363,7 @@ func TestBuildCapabilityMap_SchemaNamePopulated(t *testing.T) {
 	}
 }
 
-func TestCapabilityMapAndNodeNilReceivers(t *testing.T) {
+func TestCapabilityMapNilReceiver(t *testing.T) {
 	var nilMap *CapabilityMap
 	if _, err := nilMap.YAML(); err == nil {
 		t.Error("CapabilityMap.YAML() on nil should return error")
@@ -374,26 +374,9 @@ func TestCapabilityMapAndNodeNilReceivers(t *testing.T) {
 	if _, err := nilMap.JSONPretty(); err == nil {
 		t.Error("CapabilityMap.JSONPretty() on nil should return error")
 	}
-
-	var nilNode *CommandNode
-	if _, err := nilNode.YAML(); err == nil {
-		t.Error("CommandNode.YAML() on nil should return error")
-	}
-	if _, err := nilNode.JSON(); err == nil {
-		t.Error("CommandNode.JSON() on nil should return error")
-	}
-	if _, err := nilNode.JSONPretty(); err == nil {
-		t.Error("CommandNode.JSONPretty() on nil should return error")
-	}
 }
 
 func TestCapabilityMapSerialization(t *testing.T) {
-	node := &CommandNode{Name: "test", FullName: "pig test", Short: "Test command"}
-	nodePretty, err := node.JSONPretty()
-	if err != nil || !strings.Contains(string(nodePretty), "\n") || !strings.Contains(string(nodePretty), "  ") {
-		t.Fatalf("CommandNode.JSONPretty() unexpected: err=%v out=%s", err, nodePretty)
-	}
-
 	capMap := BuildCapabilityMap(createTestCommandTree())
 
 	yamlBytes, err := capMap.YAML()
@@ -406,11 +389,6 @@ func TestCapabilityMapSerialization(t *testing.T) {
 	}
 	if parsedYAML.Name != "pig" || len(parsedYAML.Commands) == 0 {
 		t.Fatalf("unexpected YAML CapabilityMap: %+v", parsedYAML)
-	}
-	for _, field := range []string{"name:", "version:", "description:", "schema:", "commands:", "full_name:", "short:", "sub_commands:"} {
-		if !strings.Contains(string(yamlBytes), field) {
-			t.Errorf("YAML output missing %q", field)
-		}
 	}
 	for _, cmd := range parsedYAML.Commands {
 		if cmd.Name == "status" && len(cmd.SubCommands) != 0 {
@@ -431,19 +409,12 @@ func TestCapabilityMapSerialization(t *testing.T) {
 	if err != nil || !strings.Contains(string(prettyBytes), "\n") || !strings.Contains(string(prettyBytes), "  ") {
 		t.Fatalf("CapabilityMap.JSONPretty() unexpected: err=%v", err)
 	}
-	for _, field := range []string{`"name"`, `"version"`, `"description"`, `"schema"`, `"commands"`, `"full_name"`, `"short"`, `"sub_commands"`} {
-		if !strings.Contains(string(prettyBytes), field) {
-			t.Errorf("JSON output missing %s", field)
+	for _, field := range []string{
+		"name", "version", "description", "schema", "commands", "full_name", "short", "sub_commands",
+		"type", "risk", "os_user", "volatility", "parallel", "idempotent", "confirm", "cost",
+	} {
+		if !strings.Contains(string(yamlBytes), field+":") || !strings.Contains(string(prettyBytes), `"`+field+`":`) {
+			t.Errorf("missing capability map field %q in YAML or JSON", field)
 		}
-	}
-}
-
-// BenchmarkBuildCapabilityMap measures the performance of building the capability map
-func BenchmarkBuildCapabilityMap(b *testing.B) {
-	root := createTestCommandTree()
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		BuildCapabilityMap(root)
 	}
 }

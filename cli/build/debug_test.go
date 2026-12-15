@@ -17,13 +17,13 @@ func TestRPMDebugPackagesDefaultAndOptOut(t *testing.T) {
 		},
 	}
 
-	cmd, _ := builder.createRPMBuildCommand(17, nil)
+	cmd, _ := builder.createRPMBuildCommand(17)
 	if got := strings.Join(cmd.Args, " "); strings.Contains(got, "debug_package %{nil}") {
 		t.Fatalf("default RPM command disables debug packages: %s", got)
 	}
 
 	builder.NoDebug = true
-	cmd, _ = builder.createRPMBuildCommand(17, nil)
+	cmd, _ = builder.createRPMBuildCommand(17)
 	if got := strings.Join(cmd.Args, " "); !strings.Contains(got, "--define debug_package %{nil}") {
 		t.Fatalf("--nodbg RPM command does not disable debug packages: %s", got)
 	}

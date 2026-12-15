@@ -132,30 +132,3 @@ func (c *CapabilityMap) JSONPretty() ([]byte, error) {
 	}
 	return json.MarshalIndent(c, "", "  ")
 }
-
-// YAML serializes the CommandNode to YAML format.
-// Returns an error if the receiver is nil.
-func (n *CommandNode) YAML() ([]byte, error) {
-	if n == nil {
-		return nil, fmt.Errorf("cannot serialize nil CommandNode to YAML")
-	}
-	return yaml.Marshal(n)
-}
-
-// JSON serializes the CommandNode to JSON format.
-// Returns an error if the receiver is nil.
-func (n *CommandNode) JSON() ([]byte, error) {
-	if n == nil {
-		return nil, fmt.Errorf("cannot serialize nil CommandNode to JSON")
-	}
-	return json.Marshal(n)
-}
-
-// JSONPretty serializes the CommandNode to pretty-printed JSON format.
-// Returns an error if the receiver is nil.
-func (n *CommandNode) JSONPretty() ([]byte, error) {
-	if n == nil {
-		return nil, fmt.Errorf("cannot serialize nil CommandNode to JSON")
-	}
-	return json.MarshalIndent(n, "", "  ")
-}

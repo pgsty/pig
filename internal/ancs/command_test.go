@@ -179,6 +179,7 @@ func TestParseArgsFromUse(t *testing.T) {
 		{"set <key=value>...", []Argument{{Name: "key=value", Required: true, Variadic: true}}},
 		{"fork <name>|<command>", []Argument{{Name: "name|command", Required: true, Variadic: false}}},
 		{"info <name>", []Argument{{Name: "name", Required: true, Variadic: false}}},
+		{"setup [CONF [IP...]]", []Argument{{Name: "CONF"}, {Name: "IP", Variadic: true}}},
 		{"list [query]", []Argument{{Name: "query", Required: false, Variadic: false}}},
 		{"status", []Argument{}},
 		{"get [name...]", []Argument{{Name: "name", Required: false, Variadic: true}}},

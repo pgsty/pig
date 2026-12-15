@@ -4,12 +4,8 @@
 package ancs
 
 import (
-	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
-
-	"go.yaml.in/yaml/v4"
 )
 
 // CommandType constants define whether a command reads or modifies state
@@ -155,52 +151,6 @@ func FromAnnotations(annotations map[string]string) *Schema {
 	}
 
 	return s
-}
-
-// IsEmpty returns true if the Schema is nil or has no meaningful data.
-// A Schema with default values (from FromAnnotations with empty input)
-// is NOT considered empty.
-func (s *Schema) IsEmpty() bool {
-	if s == nil {
-		return true
-	}
-	// Empty schema has all zero values
-	return s.Name == "" &&
-		s.Type == "" &&
-		s.Volatility == "" &&
-		s.Parallel == "" &&
-		!s.Idempotent &&
-		s.Risk == "" &&
-		s.Confirm == "" &&
-		s.OSUser == "" &&
-		s.Cost == 0
-}
-
-// String returns a human-readable representation of the Schema for debugging.
-func (s *Schema) String() string {
-	if s == nil {
-		return "Schema{nil}"
-	}
-	return fmt.Sprintf("Schema{name=%q, type=%q, volatility=%q, parallel=%q, idempotent=%v, risk=%q, confirm=%q, os_user=%q, cost=%d}",
-		s.Name, s.Type, s.Volatility, s.Parallel, s.Idempotent, s.Risk, s.Confirm, s.OSUser, s.Cost)
-}
-
-// YAML serializes the Schema to YAML format.
-// Returns an error if the receiver is nil.
-func (s *Schema) YAML() ([]byte, error) {
-	if s == nil {
-		return nil, fmt.Errorf("cannot serialize nil Schema to YAML")
-	}
-	return yaml.Marshal(s)
-}
-
-// JSON serializes the Schema to JSON format.
-// Returns an error if the receiver is nil.
-func (s *Schema) JSON() ([]byte, error) {
-	if s == nil {
-		return nil, fmt.Errorf("cannot serialize nil Schema to JSON")
-	}
-	return json.Marshal(s)
 }
 
 // Validation helpers

@@ -71,7 +71,7 @@ func TestBuildRmReposResultUpdateFailureReturnsFailure(t *testing.T) {
 		},
 	}
 
-	result := buildRmReposResult(data, 1)
+	result := buildRmReposResult(data)
 	if result.Success {
 		t.Fatal("expected rm result to fail when cache update fails")
 	}
@@ -95,7 +95,7 @@ func TestBuildRmReposResultRemoveFailureTakesPriority(t *testing.T) {
 		},
 	}
 
-	result := buildRmReposResult(data, 1)
+	result := buildRmReposResult(data)
 	if result.Success {
 		t.Fatal("expected rm result to fail when nothing is removed")
 	}
@@ -109,7 +109,7 @@ func TestBuildRmReposResultPartialFailureIsNonzero(t *testing.T) {
 		{Module: "pgdg", Success: true},
 		{Module: "missing", Success: false, Error: "rm failed"},
 	}}
-	result := buildRmReposResult(data, 2)
+	result := buildRmReposResult(data)
 	if result.Success || result.Code != output.CodeRepoRemoveFailed || !strings.Contains(result.Message, "1 requested") {
 		t.Fatalf("partial remove result = %+v", result)
 	}

@@ -123,6 +123,7 @@ func FromCommand(cmd *cobra.Command) *CommandSchema {
 //   - <a>|<b>           → single alternation argument (a|b)
 //
 // Arguments are returned in their original order as they appear in the Use string.
+var nestedOptionalPattern = regexp.MustCompile(`\[([^\[\]]+) +\[`)
 var useArgPattern = regexp.MustCompile(`<([^>]+)>(\.\.\.)?|\[([^\]]+)\](\.\.\.)?`)
 
 func parseArgsFromUse(use string) []Argument {
@@ -136,6 +137,9 @@ func parseArgsFromUse(use string) []Argument {
 
 	argPart := strings.ReplaceAll(strings.Join(parts[1:], " "), ">|<", "|")
 
+	// Flatten nested optionals such as [CONF [IP...]] for the argument
+	// list. Use retains the original dependency between the two positions.
+	argPart = nestedOptionalPattern.ReplaceAllString(argPart, "[$1] [")
 	// Find all arguments in order
 	for _, match := range useArgPattern.FindAllStringSubmatch(argPart, -1) {
 		name, trailingDots := match[1], match[2]

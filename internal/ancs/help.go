@@ -4,10 +4,8 @@ package ancs
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"reflect"
-	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -64,33 +62,15 @@ func HelpFunc(cmd *cobra.Command, args []string) {
 	callOriginalHelp(cmd, args, true)
 }
 
-// getOutputFormat retrieves the output format from the command's flags.
-// It traverses up to the root command to find the flag.
+// Help runs before PersistentPreRunE, so prefer the root flag over config.
 func getOutputFormat(cmd *cobra.Command) string {
-	// Otherwise, get directly from flag (help runs before PersistentPreRunE)
-	root := cmd.Root()
-	if root == nil {
-		if valid := validateOutputFormat(config.OutputFormat); valid != "" {
-			return valid
+	if flag := cmd.Root().PersistentFlags().Lookup("output"); flag != nil {
+		if format, ok := config.NormalizeOutputFormat(flag.Value.String()); ok {
+			return format
 		}
-		return config.OUTPUT_TEXT
 	}
-
-	flag := root.PersistentFlags().Lookup("output")
-	if flag == nil {
-		if valid := validateOutputFormat(config.OutputFormat); valid != "" {
-			return valid
-		}
-		return config.OUTPUT_TEXT
-	}
-
-	format := strings.ToLower(strings.TrimSpace(flag.Value.String()))
-	if valid := validateOutputFormat(format); valid != "" {
-		return valid
-	}
-
-	if valid := validateOutputFormat(config.OutputFormat); valid != "" {
-		return valid
+	if format, ok := config.NormalizeOutputFormat(config.OutputFormat); ok {
+		return format
 	}
 	return config.OUTPUT_TEXT
 }
@@ -101,22 +81,12 @@ func callOriginalHelp(cmd *cobra.Command, args []string, withHint bool) {
 	originalHelpFuncsMu.Lock()
 	originalHelpFunc, ok := originalHelpFuncs[cmd]
 	originalHelpFuncsMu.Unlock()
-	if ok && originalHelpFunc != nil {
-		// Guard against recursive help func (e.g., if originalHelpFunc == HelpFunc)
-		if sameHelpFunc(originalHelpFunc, HelpFunc) {
-			defaultHelp := (&cobra.Command{}).HelpFunc()
-			defaultHelp(cmd, args)
-		} else {
-			originalHelpFunc(cmd, args)
-		}
-	} else {
-		// Fallback to cobra's default help behavior (avoid recursion)
-		defaultHelp := (&cobra.Command{}).HelpFunc()
-		defaultHelp(cmd, args)
+	if !ok || originalHelpFunc == nil || sameHelpFunc(originalHelpFunc, HelpFunc) {
+		originalHelpFunc = (&cobra.Command{}).HelpFunc()
 	}
-	// Append agent hint after help output (text mode only)
+	originalHelpFunc(cmd, args)
 	if withHint {
-		printAgentHint(cmd.OutOrStdout())
+		fmt.Fprintln(cmd.OutOrStdout(), "\n"+AgentHintText)
 	}
 }
 
@@ -125,24 +95,6 @@ func sameHelpFunc(a, b func(*cobra.Command, []string)) bool {
 		return false
 	}
 	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
-}
-
-// printAgentHint outputs the agent hint message with proper visual separation.
-// This is only called in text mode to inform users about machine-readable options.
-func printAgentHint(w io.Writer) {
-	if w == nil {
-		w = os.Stdout
-	}
-	fmt.Fprintln(w) // Blank line for visual separation
-	fmt.Fprintln(w, AgentHintText)
-}
-
-func validateOutputFormat(format string) string {
-	normalized, valid := config.NormalizeOutputFormat(format)
-	if !valid {
-		return ""
-	}
-	return normalized
 }
 
 func walkCommands(root *cobra.Command, fn func(*cobra.Command)) {

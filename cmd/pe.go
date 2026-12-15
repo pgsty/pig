@@ -46,20 +46,20 @@ pg_exporter is the Prometheus exporter for PostgreSQL metrics.
 		return err
 	})
 	cmd.AddCommand(
-		newExporterSubcommand("get", "Get all PostgreSQL metrics", "query", "safe", true, "safe", 5000, opts, pe.GetMetrics),
-		newExporterSubcommand("list", "List metric types", "query", "safe", true, "safe", 5000, opts, pe.ListMetrics),
-		newExporterSubcommand("reload", "Reload pg_exporter configuration", "action", "restricted", true, "low", 1000, opts, pe.Reload),
-		newExporterSubcommand("stat", "Show pg_exporter statistics", "query", "safe", true, "safe", 5000, opts, pe.Stat),
+		newExporterSubcommand("get", "Get all PostgreSQL metrics", "query", "safe", "safe", 5000, opts, pe.GetMetrics),
+		newExporterSubcommand("list", "List metric types", "query", "safe", "safe", 5000, opts, pe.ListMetrics),
+		newExporterSubcommand("reload", "Reload pg_exporter configuration", "action", "restricted", "low", 1000, opts, pe.Reload),
+		newExporterSubcommand("stat", "Show pg_exporter statistics", "query", "safe", "safe", 5000, opts, pe.Stat),
 	)
 	return cmd
 }
 
-func newExporterSubcommand(use, short, typ, parallel string, idempotent bool, risk string, cost int, opts *pe.Options, fn func(*pe.Options) error) *cobra.Command {
+func newExporterSubcommand(use, short, typ, parallel, risk string, cost int, opts *pe.Options, fn func(*pe.Options) error) *cobra.Command {
 	command := "pig pg_exporter " + use
 	return &cobra.Command{
 		Use:         use,
 		Short:       short,
-		Annotations: ancsAnn(command, typ, "volatile", parallel, idempotent, risk, "none", "current", cost),
+		Annotations: ancsAnn(command, typ, "volatile", parallel, true, risk, "none", "current", cost),
 		Args: cobra.MatchAll(cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 			if err := opts.ValidatePort(); err != nil {
 				return preRunParamError(output.MODULE_PE, cmd, "invalid exporter port", err.Error())
