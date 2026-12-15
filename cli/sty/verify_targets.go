@@ -122,7 +122,7 @@ func declaredHosts(doc *inventory.Document, t inventory.Topology) map[string]*pr
 		}
 	}
 	if len(hosts) > 0 {
-		visit(doc.Inventory().All, nil)
+		visit(doc.Inventory().TraversalRoot(), nil)
 	}
 	return hosts
 }

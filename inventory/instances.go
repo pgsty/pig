@@ -120,7 +120,7 @@ func (d *Document) instanceSources(view instanceView) (map[netip.Addr][]instance
 		}
 	}
 	if d != nil && d.inventory != nil {
-		visit(d.inventory.All, nil)
+		visit(d.inventory.TraversalRoot(), nil)
 	}
 	return sources, empty
 }

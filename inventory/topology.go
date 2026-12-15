@@ -40,6 +40,12 @@ type Review struct {
 
 func (t Topology) Draft() bool { return len(t.Hosts) == 0 || t.Review != (Review{}) }
 
+// HostsResolved reports whether the static inventory declares at least one
+// host and all host membership can be read without evaluating Ansible.
+func (t Topology) HostsResolved() bool {
+	return len(t.Hosts) > 0 && t.Review.UnresolvedHosts == 0
+}
+
 func (t Topology) ReviewReason() string {
 	var reasons []string
 	r := t.Review
@@ -64,6 +70,20 @@ func (t Topology) ReviewReason() string {
 
 var groupLabel = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
 
+// HasGroupChildren reports whether direct membership alone can omit hosts
+// selected through a named group's children, including split declarations.
+func (d *Document) HasGroupChildren(name string) bool {
+	if d == nil || d.inventory == nil {
+		return false
+	}
+	for _, g := range d.inventory.Groups {
+		if g.Name == name && len(g.Children) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Topology summarizes direct membership in declaration order, including
 // nested groups and all.hosts. Only a known PostgreSQL role may be surfaced
 // from a value. Opaque or malformed declarations never become targets.
@@ -73,7 +93,7 @@ func (d *Document) Topology() Topology {
 		return t
 	}
 	seen := make(map[string]bool)
-	t.visit(d.inventory.All, "", seen)
+	t.visit(d, d.inventory.TraversalRoot(), "", seen)
 	t.Hosts = slices.Sorted(maps.Keys(seen))
 	if t.Hosts == nil {
 		t.Hosts = []string{}
@@ -92,7 +112,27 @@ func (d *Document) Topology() Topology {
 	return t
 }
 
-func (t *Topology) visit(group *Group, inheritedRole string, seen map[string]bool) {
+// buildGroup deliberately leaves aliases and merge keys unexpanded. An
+// opaque membership declaration can add hosts, unlike opaque host vars.
+func unresolvedMembership(group *Value) bool {
+	if isOpaqueValue(group) {
+		return true
+	}
+	if _, merged := group.LookupKey("<<"); merged {
+		return true
+	}
+	for _, key := range []string{"hosts", "children"} {
+		if v, ok := group.LookupKey(key); ok && (isOpaqueValue(v) || v.Kind != MappingValue && v.Kind != NullValue) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *Topology) visit(doc *Document, group *Group, inheritedRole string, seen map[string]bool) {
+	if unresolvedMembership(doc.values[pathKey(group.Path)]) {
+		t.Review.UnresolvedHosts++
+	}
 	name := group.Name
 	if !groupLabel.MatchString(name) {
 		name = "<group>"
@@ -119,7 +159,7 @@ func (t *Topology) visit(group *Group, inheritedRole string, seen map[string]boo
 		t.Groups = append(t.Groups, g)
 	}
 	for _, child := range group.Children {
-		t.visit(child, role, seen)
+		t.visit(doc, child, role, seen)
 	}
 }
 

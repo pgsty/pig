@@ -50,15 +50,11 @@ func validatePigsty(doc *Document) []Diagnostic {
 	if allValue, exists := doc.Lookup(Keys("all")); exists && v.unverifiable(allValue, "all group") {
 		return v.diagnostics
 	}
-	v.validateGlobal(doc.inventory.All)
-	v.validateObjectScopes(doc.inventory.All)
-	for _, group := range doc.inventory.Groups {
-		if len(group.Path) == 1 {
-			v.validateObjectScopes(group)
-		}
-	}
-	v.visitGroup(doc.inventory.All, pgHostDefaults{})
-	v.validateScopedModuleIdentities(doc.inventory.All)
+	all := doc.inventory.TraversalRoot()
+	v.validateGlobal(all)
+	v.validateObjectScopes(all)
+	v.visitGroup(all, pgHostDefaults{})
+	v.validateScopedModuleIdentities(all)
 	return v.diagnostics
 }
 
@@ -70,7 +66,7 @@ func validatePigstyCompleteness(doc *Document) []Diagnostic {
 		doc: doc, seenSeq: make(map[string]map[uint64]string),
 		memberships: make(map[string]map[string]string), modulePresent: make(map[string]bool),
 	}
-	all := doc.inventory.All
+	all := doc.inventory.TraversalRoot()
 	if !isOpaqueValue(all.Vars) {
 		vars := mappingValues(all.Vars)
 		if _, exists := vars["version"]; !exists {

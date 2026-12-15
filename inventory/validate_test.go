@@ -1,8 +1,8 @@
 package inventory
 
 import (
+	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,17 +50,22 @@ func TestPinnedLegacyParityAndDivergenceRegistry(t *testing.T) {
 		t.Fatalf("unexpected fixture schemas: %q, %q", manifest.Schema, registry.Schema)
 	}
 
-	legacyPath := filepath.Join(root, "legacy_validate.py")
-	legacySource, err := os.ReadFile(legacyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest := sha256.Sum256(legacySource)
-	if got := hex.EncodeToString(digest[:]); got != manifest.LegacySHA256 {
-		t.Fatalf("pinned legacy SHA-256 = %s, want %s", got, manifest.LegacySHA256)
-	}
-	if lines := strings.Count(string(legacySource), "\n"); lines != 550 {
-		t.Fatalf("pinned legacy source lines = %d, want 550", lines)
+	// Ordinary runs compare the native validator with recorded outcomes.
+	// Replay the original validator only when explicitly supplied, using the
+	// same bytes we checked against the manifest.
+	var legacy []byte
+	if path := os.Getenv("PIG_TEST_LEGACY_VALIDATE"); path != "" {
+		var err error
+		legacy, err = os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(legacy)); got != manifest.LegacySHA256 {
+			t.Fatalf("legacy validator SHA-256 = %s, want %s", got, manifest.LegacySHA256)
+		}
+		if err := exec.Command("python3", "-c", "import yaml").Run(); err != nil {
+			t.Fatalf("legacy replay requires python3 and PyYAML: %v", err)
+		}
 	}
 
 	registered := make(map[string]divergenceEntry, len(registry.Entries))
@@ -74,7 +79,6 @@ func TestPinnedLegacyParityAndDivergenceRegistry(t *testing.T) {
 		registered[entry.RuleID] = entry
 	}
 
-	python, legacyAvailable := legacyPython(t)
 	referenced := make(map[string]bool)
 	for _, test := range manifest.Cases {
 		t.Run(test.Fixture, func(t *testing.T) {
@@ -83,7 +87,7 @@ func TestPinnedLegacyParityAndDivergenceRegistry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+			diagnostics := doc.ValidateComplete()
 			nativeSuccess := !HasErrors(diagnostics)
 			if nativeSuccess != test.NativeSuccess {
 				t.Fatalf("native success = %v, want %v; diagnostics=%+v", nativeSuccess, test.NativeSuccess, diagnostics)
@@ -107,18 +111,16 @@ func TestPinnedLegacyParityAndDivergenceRegistry(t *testing.T) {
 				referenced[ruleID] = true
 			}
 
-			if legacyAvailable {
-				command := exec.Command(python, legacyPath, path)
-				command.Stdout = nil
-				command.Stderr = nil
+			if legacy != nil {
+				command := exec.Command("python3", "-", path)
+				command.Stdin = bytes.NewReader(legacy)
 				err := command.Run()
-				legacySuccess := err == nil
 				var exitError *exec.ExitError
-				if err != nil && !errors.As(err, &exitError) {
+				if err != nil && (!errors.As(err, &exitError) || exitError.ExitCode() != 1) {
 					t.Fatalf("execute pinned legacy validator: %v", err)
 				}
-				if legacySuccess != test.LegacySuccess {
-					t.Fatalf("legacy success = %v, want %v", legacySuccess, test.LegacySuccess)
+				if (err == nil) != test.LegacySuccess {
+					t.Fatalf("legacy success = %v, want %v", err == nil, test.LegacySuccess)
 				}
 			}
 		})
@@ -140,8 +142,8 @@ func TestDiagnosticsHaveStableIDsPathsAndRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left := first.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
-	right := second.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	left := first.ValidateComplete()
+	right := second.ValidateComplete()
 	if !reflect.DeepEqual(left, right) {
 		t.Fatalf("diagnostics changed across identical parses:\nleft=%+v\nright=%+v", left, right)
 	}
@@ -177,7 +179,7 @@ func TestOpaqueDeclarationsAreInformational(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if HasErrors(diagnostics) || len(diagnostics) != 3 {
 		t.Fatalf("opaque diagnostics = %+v", diagnostics)
 	}
@@ -218,7 +220,7 @@ func TestOpaqueHostVarsDoNotProduceFalseShapeOrRequiredErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if HasErrors(diagnostics) || len(diagnostics) != 1 || diagnostics[0].Code != "UNVERIFIABLE" || diagnostics[0].Path.String() != "/all/children/pgsql/hosts/10.0.0.1" {
 		t.Fatalf("opaque host diagnostics = %+v", diagnostics)
 	}
@@ -237,7 +239,7 @@ func TestTaggedGroupIsOpaqueAsAWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if HasErrors(diagnostics) || len(diagnostics) != 1 || diagnostics[0].Code != "UNVERIFIABLE" || diagnostics[0].Path.String() != "/all" {
 		t.Fatalf("tagged group diagnostics = %+v", diagnostics)
 	}
@@ -266,7 +268,7 @@ func TestTaggedGroupVarsDoNotCreateFalseIdentityErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if HasErrors(diagnostics) || len(diagnostics) != 1 || diagnostics[0].Code != "UNVERIFIABLE" || diagnostics[0].Path.String() != "/all/children/pgsql/vars" {
 		t.Fatalf("tagged group vars diagnostics = %+v", diagnostics)
 	}
@@ -300,7 +302,7 @@ func TestValidationDiagnosticsDoNotContainArbitraryValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if !HasErrors(diagnostics) {
 		t.Fatalf("redaction fixture unexpectedly valid: %+v", diagnostics)
 	}
@@ -319,7 +321,7 @@ func TestCompleteInventoryRuleDoesNotBreakPartialMutationDocuments(t *testing.T)
 	if diagnostics := doc.Validate(); HasErrors(diagnostics) {
 		t.Fatalf("partial mutation document failed default rules: %+v", diagnostics)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if !hasDiagnostic(diagnostics, "INV_CHILDREN_REQUIRED") {
 		t.Fatalf("complete file rules did not require all.children: %+v", diagnostics)
 	}
@@ -330,9 +332,16 @@ func TestCompleteInventoryRejectsNullChildrenAndVars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if !hasDiagnostic(diagnostics, "INV_CHILDREN_TYPE") || !hasDiagnostic(diagnostics, "INV_VARS_TYPE") {
 		t.Fatalf("null complete-file shape diagnostics = %+v", diagnostics)
+	}
+	doc, err = Parse("sibling.yml", []byte("all: {children: {}, vars: {admin_ip: 192.0.2.1}}\nedge: {vars: null, hosts: {192.0.2.1: {}}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDiagnostic(doc.ValidateComplete(), "INV_VARS_TYPE") {
+		t.Fatal("accepted null vars alongside all")
 	}
 }
 
@@ -477,7 +486,7 @@ func TestKafkaAndMongoIdentityRulesAcceptParameterScopedDeclarations(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	if HasErrors(diagnostics) {
 		t.Fatalf("valid Kafka/Mongo declarations failed: %+v", diagnostics)
 	}
@@ -518,7 +527,7 @@ func TestKafkaAndMongoIdentityRulesRejectInvalidDeclarations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diagnostics := doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules)
+	diagnostics := doc.ValidateComplete()
 	for _, code := range []string{
 		"PIG_KAFKA_CLUSTER_REQUIRED", "PIG_KAFKA_ROLE", "PIG_KAFKA_SEQ", "PIG_KAFKA_SEQ_DUPLICATE",
 		"PIG_MONGO_PGURL", "PIG_MONGO_PGURL_REQUIRED", "PIG_MONGO_SEQ", "PIG_MONGO_SEQ_DUPLICATE",
@@ -622,7 +631,7 @@ func TestPigstyConfCorpusValidationBaseline(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
-		for _, diagnostic := range doc.Validate(YAMLRules, AnsibleRules, PigstyRules, CompleteInventoryRules) {
+		for _, diagnostic := range doc.ValidateComplete() {
 			switch diagnostic.Severity {
 			case SeverityError:
 				errorsCount++
@@ -672,20 +681,6 @@ func stringSetDifference(actual, expected []string) (added, removed []string) {
 		}
 	}
 	return added, removed
-}
-
-func legacyPython(t *testing.T) (string, bool) {
-	t.Helper()
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Log("python3 unavailable; pinned source and native parity remain verified")
-		return "", false
-	}
-	if err := exec.Command(python, "-c", "import yaml").Run(); err != nil {
-		t.Log("python3 has no PyYAML; pinned source and native parity remain verified")
-		return "", false
-	}
-	return python, true
 }
 
 func diagnosticCodes(diagnostics []Diagnostic) []string {

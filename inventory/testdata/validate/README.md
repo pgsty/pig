@@ -1,17 +1,22 @@
-# Validate parity fixtures
+# Inventory validation fixtures
 
-`legacy_validate.py` is the reviewed Pigsty `bin/validate` snapshot from
-2026-02-04. Its SHA-256 is
-`bb54927a945d11e0c60ca114579157bebbc6e1bbd4e36294ea77eea9b2a405d6`.
-Parity tests execute this pinned file, never a mutable adjacent checkout.
+`parity.json` records the expected diagnostic codes and pass/fail outcomes
+for the native validator and the pinned Pigsty `bin/validate`.
+`divergences.json` explains intentional differences. Use placeholders only.
 
-`parity.json` records representative legacy/native outcomes and requires every
-intentional outcome mismatch to reference an entry in `divergences.json`.
-Fixtures contain placeholders only; validator output must not contain arbitrary
-Inventory values.
+Normal tests run offline with Go alone. To replay the historical validator
+from a PIG checkout with Git history, Python 3 and PyYAML, run from the root.
 
-`corpus-baseline.json` records the adjacent Pigsty config corpus observed on
-2026-07-17. The 49 logical Inventory paths comprise 48 regular YAML files and
-the `conf/app/supa.yml` symlink. Native validation has zero errors; warnings are
-recorded by stable rule ID. The corpus check is enabled with `PIGSTY_CONF_DIR`
-and never resolves Ansible effective variables.
+```bash
+(
+  set -e
+  validator=$(mktemp)
+  trap 'rm -f "$validator"' EXIT
+  git show e1a2da91bdcd0be1fb8605cade1805a59b74af7b:inventory/testdata/validate/legacy_validate.py > "$validator"
+  PIG_TEST_LEGACY_VALIDATE="$validator" go test ./inventory -run '^TestPinnedLegacyParityAndDivergenceRegistry$' -count=1
+)
+```
+
+The test verifies the SHA-256 in `parity.json` before running the script.
+`corpus-baseline.json` records the Pigsty revision, file list, diagnostic counts
+and verification command for the separate `PIGSTY_CONF_DIR` corpus test.

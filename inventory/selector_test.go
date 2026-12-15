@@ -110,6 +110,24 @@ duplicate:
 	}
 }
 
+func TestSelectorRejectsIdenticalSpellingsWithDifferentTypes(t *testing.T) {
+	doc, err := Parse("typed.yml", []byte("all: {vars: {ports: {1: {a: 1}, '1': {b: 2}, 2: {}}}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"vars.ports.1", "vars.ports.1.b", "/all/vars/ports/1"} {
+		var sel *SelectorError
+		if _, err := ParseSelector(doc, name); !errors.As(err, &sel) || sel.Code != SelectorSyntax {
+			t.Errorf("%s resolved an ambiguous mapping key: %v", name, err)
+		}
+	}
+	for _, name := range []string{"vars.ports", "vars.ports.2"} {
+		if _, err := ParseSelector(doc, name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestExtractReplaceMappingFragmentIsLossless(t *testing.T) {
 	source := []byte(selectorFixture)
 	doc, err := Parse("fragment.yml", source)

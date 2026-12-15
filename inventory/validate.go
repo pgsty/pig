@@ -333,8 +333,11 @@ func validateCompleteInventory(doc *Document) []Diagnostic {
 		return nil
 	}
 	diagnostics := validatePigstyCompleteness(doc)
-	diagnostics = append(diagnostics, validateCompleteNullVars(doc, all, Keys("all"))...)
-	diagnostics = append(diagnostics, validateCompleteGroupHosts(doc, all, Keys("all"))...)
+	for i := 0; i+1 < len(doc.root.Content); i += 2 {
+		path, group := Keys(doc.root.Content[i].Value), doc.root.Content[i+1]
+		diagnostics = append(diagnostics, validateCompleteNullVars(doc, group, path)...)
+		diagnostics = append(diagnostics, validateCompleteGroupHosts(doc, group, path)...)
+	}
 	children, exists := mappingNodeValue(all, "children")
 	if !exists {
 		return append(diagnostics, doc.diagnostic("INV_CHILDREN_REQUIRED", SeverityError, Keys("all", "children"), doc.nodeSpan(all), "all.children is required"))

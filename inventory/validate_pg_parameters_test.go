@@ -168,7 +168,7 @@ opaque: !hidden {vars: {pg_parameters: [private_value]}}
 		"/additional/hosts/10.0.0.3/pg_parameters/work_mem",
 	}
 	got := doc.Validate(PigstyRules)
-	if len(got) != len(want) {
+	if len(got) != len(want)+1 || got[len(want)].Code != "UNVERIFIABLE" || got[len(want)].Path.String() != "/opaque" {
 		t.Fatalf("unexpected diagnostics: %+v", got)
 	}
 	for i, path := range want {

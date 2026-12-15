@@ -223,6 +223,22 @@ type Inventory struct {
 	Groups []*Group `json:"groups,omitempty" yaml:"groups,omitempty"`
 }
 
+// TraversalRoot includes Ansible's implicit membership of every top-level
+// group in all. Keep the declared children and source paths intact for edits.
+func (inv *Inventory) TraversalRoot() *Group {
+	if inv == nil || inv.All == nil {
+		return nil
+	}
+	root := *inv.All
+	root.Children = slices.Clip(root.Children)
+	for _, group := range inv.Groups {
+		if len(group.Path) == 1 {
+			root.Children = append(root.Children, group)
+		}
+	}
+	return &root
+}
+
 // Document retains the original bytes plus private source and semantic indexes.
 type Document struct {
 	name       string

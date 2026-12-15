@@ -2,7 +2,7 @@ package inventory
 
 import (
 	"errors"
-	"fmt"
+	"math"
 	"reflect"
 )
 
@@ -41,18 +41,18 @@ func diffValues(changes *[]Difference, path Path, left, right *Value) {
 	case right == nil:
 		*changes = append(*changes, Difference{Operation: "remove", Path: clonePath(path), ValueKind: left.Kind})
 		return
-	case left.Kind != right.Kind || left.Tag != right.Tag || left.Alias != right.Alias:
+	case !sameValueType(left, right):
 		*changes = append(*changes, Difference{Operation: "replace", Path: clonePath(path), ValueKind: right.Kind})
 		return
 	}
 
 	switch left.Kind {
 	case MappingValue:
-		rightEntries := mappingEntriesByName(right)
+		rightEntries := mappingEntriesByKey(right)
 		leftNames := make(map[string]struct{}, len(left.Mapping))
 		for index := range left.Mapping {
 			entry := &left.Mapping[index]
-			name := diffEntryName(entry)
+			name := diffKey(entry.Key)
 			leftNames[name] = struct{}{}
 			other, exists := rightEntries[name]
 			if !exists {
@@ -63,7 +63,7 @@ func diffValues(changes *[]Difference, path Path, left, right *Value) {
 		}
 		for index := range right.Mapping {
 			entry := &right.Mapping[index]
-			if _, exists := leftNames[diffEntryName(entry)]; !exists {
+			if _, exists := leftNames[diffKey(entry.Key)]; !exists {
 				diffValues(changes, entry.Path, nil, &entry.Value)
 			}
 		}
@@ -84,30 +84,44 @@ func diffValues(changes *[]Difference, path Path, left, right *Value) {
 	}
 }
 
-func mappingEntriesByName(value *Value) map[string]*Entry {
+func mappingEntriesByKey(value *Value) map[string]*Entry {
 	result := make(map[string]*Entry, len(value.Mapping))
 	for index := range value.Mapping {
 		entry := &value.Mapping[index]
-		result[diffEntryName(entry)] = entry
+		result[diffKey(entry.Key)] = entry
 	}
 	return result
 }
 
-func diffEntryName(entry *Entry) string {
-	if entry == nil {
-		return ""
+// The parser rejects numeric keys that collide in Python. Across documents
+// a change from an integer to a boolean or float is still a type change.
+func diffKey(key Scalar) string {
+	return diffScalarType(key) + "\x00" + scalarKeyIdentity(key)
+}
+
+// Ansible resolves plain scalars independently of the YAML library. For
+// example, no and false are both booleans. Preserve opaque tags such as
+// !!binary even when their content is represented as a Go string.
+func diffScalarType(s Scalar) string {
+	switch s.Tag {
+	case "!!str", "!!bool", "!!int", "!!float", "!!timestamp":
+		if s.Kind != UnknownScalar {
+			return string(s.Kind)
+		}
 	}
-	if last, ok := entry.Path.Last(); ok && last.Kind == KeySegment {
-		return last.Key
-	}
-	return fmt.Sprint(entry.Key.Value)
+	return string(s.Kind) + ":" + s.Tag
+}
+
+func sameValueType(left, right *Value) bool {
+	return left.Kind == right.Kind && left.Alias == right.Alias &&
+		(left.Kind == ScalarValue || left.Tag == right.Tag)
 }
 
 func semanticValueEqual(left, right *Value) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	if left.Kind != right.Kind || left.Tag != right.Tag || left.Alias != right.Alias {
+	if !sameValueType(left, right) {
 		return false
 	}
 	switch left.Kind {
@@ -129,10 +143,10 @@ func semanticValueEqual(left, right *Value) bool {
 		if len(left.Mapping) != len(right.Mapping) {
 			return false
 		}
-		rightEntries := mappingEntriesByName(right)
+		rightEntries := mappingEntriesByKey(right)
 		for index := range left.Mapping {
 			entry := &left.Mapping[index]
-			other, exists := rightEntries[diffEntryName(entry)]
+			other, exists := rightEntries[diffKey(entry.Key)]
 			if !exists || !semanticValueEqual(&entry.Value, &other.Value) {
 				return false
 			}
@@ -147,5 +161,15 @@ func semanticScalarEqual(left, right *Scalar) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	return left.Kind == right.Kind && left.Tag == right.Tag && reflect.DeepEqual(left.Value, right.Value)
+	if diffScalarType(*left) != diffScalarType(*right) {
+		return false
+	}
+	if left.Kind == FloatScalar {
+		a, _ := left.Value.(float64)
+		b, _ := right.Value.(float64)
+		if math.IsNaN(a) && math.IsNaN(b) {
+			return true
+		}
+	}
+	return reflect.DeepEqual(left.Value, right.Value)
 }

@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -76,8 +77,8 @@ func initialSelectorCursor(doc *Document, selector string, first Segment) (selec
 	}
 	childPath := Keys("all", "children", first.Key)
 	rootPath := Keys(first.Key)
-	_, childExists := doc.Lookup(childPath)
-	_, rootExists := doc.Lookup(rootPath)
+	_, childExists := doc.values[pathKey(childPath)]
+	_, rootExists := doc.values[pathKey(rootPath)]
 	if childExists && rootExists {
 		return selectorCursor{}, selectorFailure(SelectorSyntax, selector, "group %q has multiple source declarations; use a canonical pointer", first.Key)
 	}
@@ -90,7 +91,7 @@ func initialSelectorCursor(doc *Document, selector string, first Segment) (selec
 }
 
 func advanceSelectorCursor(doc *Document, selector string, cursor selectorCursor, part Segment) (selectorCursor, error) {
-	current, ok := doc.Lookup(cursor.path)
+	current, ok := doc.values[pathKey(cursor.path)]
 	if !ok {
 		return cursor, selectorFailure(SelectorNotFound, selector, "path %s does not exist", cursor.path.String())
 	}
@@ -150,7 +151,7 @@ func resolvePointer(doc *Document, selector string) (Path, error) {
 		if err != nil {
 			return nil, selectorFailure(SelectorSyntax, selector, "%v", err)
 		}
-		current, ok := doc.Lookup(path)
+		current, ok := doc.values[pathKey(path)]
 		if !ok {
 			return nil, selectorFailure(SelectorNotFound, selector, "path %s does not exist", path.String())
 		}
@@ -197,10 +198,23 @@ func unescapePointerSegment(encoded string) (string, error) {
 }
 
 func requireSelectorPath(doc *Document, selector string, path Path) error {
-	if _, ok := doc.Lookup(path); ok {
-		return nil
+	if _, ok := doc.values[pathKey(path)]; !ok {
+		return selectorFailure(SelectorNotFound, selector, "path %s does not exist", path.String())
 	}
-	return selectorFailure(SelectorNotFound, selector, "path %s does not exist", path.String())
+	// The pointer syntax has no type discriminator for e.g. 1 and "1".
+	// Never select whichever declaration happened to be indexed last.
+	if last, ok := path.Last(); ok && last.Kind == KeySegment {
+		found := false
+		for _, candidate := range doc.keyPaths[last.Key] {
+			if slices.Equal(candidate, path) {
+				if found {
+					return selectorFailure(SelectorSyntax, selector, "ambiguous mapping key at %s, select the parent mapping", path.String())
+				}
+				found = true
+			}
+		}
+	}
+	return nil
 }
 
 func parseSelectorParts(selector string) ([]Segment, error) {

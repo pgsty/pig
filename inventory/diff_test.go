@@ -62,3 +62,39 @@ func TestDiffDocumentsIsValueFreeAndSequenceAtomic(t *testing.T) {
 		t.Fatalf("diff = %v, want %v", got, want)
 	}
 }
+
+func TestDiffAnsibleScalarIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		left, right string
+		changed     bool
+	}{
+		{"{6379: {}}", "{'6379': {}}", true},
+		{"{1: a}", "{true: a}", true},
+		{"[{1: a}]", "[{1.0: a}]", true},
+		{"!!binary YWJj", "YWJj", true},
+		{"[!!binary YWJj]", "[YWJj]", true},
+		{"{!!binary YWJj: a}", "{YWJj: a}", true},
+		{"{1: a, '1': b}", "{'1': b, 1: a}", false},
+		{"[{true: {}}]", "[{'true': {}}]", true},
+		{"{on: a}", "{true: a}", false},
+		{"{01: a}", "{1: a}", false},
+		{"no", "false", false},
+		{"['no']", "[false]", true},
+		{"[yes]", "[true]", false},
+		{"[0o10]", "['0o10']", false},
+		{".nan", ".nan", false},
+		{"!custom abc", "abc", true},
+	} {
+		parse := func(value string) *Document {
+			doc, err := Parse("diff", []byte("all:\n  vars:\n    x: "+value+"\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return doc
+		}
+		changes, err := DiffDocuments(parse(tc.left), parse(tc.right))
+		if err != nil || (len(changes) > 0) != tc.changed {
+			t.Errorf("%q -> %q: %+v, %v", tc.left, tc.right, changes, err)
+		}
+	}
+}

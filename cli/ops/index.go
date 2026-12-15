@@ -177,7 +177,7 @@ func newIndex(doc *inv.Document) *index {
 			walk(child, chain)
 		}
 	}
-	walk(doc.Inventory().All, nil)
+	walk(doc.Inventory().TraversalRoot(), nil)
 	// Cross-check numbered declarations with the lossless inventory traversal.
 	declared := doc.Instances("")
 	names := map[string]map[string]string{}

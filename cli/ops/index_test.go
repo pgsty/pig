@@ -48,6 +48,28 @@ func fixture(t *testing.T, body string) *index {
 	}
 	return x
 }
+
+func TestScopeIncludesTopLevelGroups(t *testing.T) {
+	x := fixture(t, `all:
+  vars: {pg_port: 5433}
+  children:
+    infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+pg-edge:
+  vars: {pg_cluster: pg-edge}
+  hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}, 192.0.2.2: {pg_seq: 2, pg_role: replica}}
+`)
+	ts, failure := x.selectTargets("pgsql", "cls=pg-edge", true, false)
+	if failure != nil || len(ts) != 2 || len(x.objects["node"]) != 2 || len(x.groups["all"]) != 2 {
+		t.Fatalf("scope: %v, %v", ts, failure)
+	}
+	for _, target := range ts {
+		if target.Conflict || target.machine.number("pg_port", 0) != 5433 ||
+			target.machine.groups["pg-edge"].Path.String() != "/pg-edge" {
+			t.Fatalf("wrong source or inherited settings for %s", target.Host)
+		}
+	}
+}
+
 func TestScope(t *testing.T) {
 	x := fixture(t, lab)
 	for _, tc := range []struct {

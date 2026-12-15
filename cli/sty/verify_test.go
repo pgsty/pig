@@ -216,6 +216,28 @@ func TestVerifyScopeAndUnknowns(t *testing.T) {
 	}
 }
 
+func TestVerifyTopLevelGroupSettings(t *testing.T) {
+	doc, err := inventory.Parse("test", []byte(`all:
+  vars: {pg_port: 5433, patroni_enabled: false, pgbouncer_enabled: false}
+  children:
+    infra: {hosts: {192.0.2.1: {infra_seq: 1}}}
+pg-edge:
+  vars: {pg_cluster: pg-edge}
+  hosts:
+    192.0.2.1: {pg_seq: 1, pg_role: primary, ansible_host: 192.0.2.99}
+    192.0.2.2: {pg_seq: 2, pg_role: replica}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := probeTargets(doc, doc.Topology())
+	if len(got) != 4 || got[0].Host != "192.0.2.1" || got[0].Status != "unknown" ||
+		got[1].Host != "192.0.2.2" || got[1].Service != "postgres" || got[1].port != 5433 ||
+		got[2].Status != "disabled" || got[3].Status != "disabled" {
+		t.Fatalf("incomplete service scope: %+v", got)
+	}
+}
+
 func TestVerifyRedirectedHost(t *testing.T) {
 	for _, key := range []string{"ansible_host", "ansible_ssh_host"} {
 		doc, err := inventory.Parse("test", []byte("all: {children: {infra: {hosts: {127.0.0.1: {"+key+": 192.0.2.1}}}}}\n"))

@@ -202,3 +202,41 @@ func TestDeclaredTopologyModuleKeys(t *testing.T) {
 		t.Fatal("module values included in topology")
 	}
 }
+
+func TestTopLevelGroupsBelongToAllWithoutMovingDeclarations(t *testing.T) {
+	const source = `all:
+  vars: {admin_ip: 192.0.2.14, pg_version: 18}
+  children:
+    infra: {hosts: {192.0.2.14: {infra_seq: 1}}}
+edge:
+  children:
+    pg-back:
+      vars: {pg_cluster: pg-back}
+      hosts: {192.0.2.88: {pg_seq: 1, pg_role: primary}}
+also:
+  hosts: {192.0.2.88: {}}
+`
+	doc, err := Parse("groups", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		top := doc.Topology()
+		if !slices.Equal(top.Hosts, []string{"192.0.2.14", "192.0.2.88"}) || len(top.Groups) != 3 || len(doc.inventory.All.Children) != 1 {
+			t.Fatalf("topology = %+v", top)
+		}
+		if got := doc.Instances("pgsql")["pgsql"]; len(got) != 1 || got[0].Host != "192.0.2.88" {
+			t.Fatalf("pgsql = %+v", got)
+		}
+	}
+	if _, err := ParseSelector(doc, "edge.children.pg-back"); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := Parse("groups", []byte(strings.Replace(source, "primary", "replica", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(bad.ValidateComplete(), func(d Diagnostic) bool { return d.Code == "PIG_PG_PRIMARY_COUNT" }) {
+		t.Fatal("missed cluster with no primary in sibling group")
+	}
+}

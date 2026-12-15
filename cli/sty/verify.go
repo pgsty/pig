@@ -163,7 +163,7 @@ func (s serviceScope) verify(ctx context.Context, home, path string) *output.Res
 	t := doc.Topology()
 	// Real labs use the template addresses. Sample credentials are never
 	// used by these probes. Leave those readiness checks to pig sty check.
-	if len(t.Hosts) == 0 || t.Review.UnresolvedHosts > 0 {
+	if !t.HostsResolved() {
 		return output.Fail(output.CodeInventoryDraft, "service checks require at least one host and literal IPv4 host keys. Check pig inv desc")
 	}
 	d := &VerifyData{Kind: "pig.sty.verify/v1", Inventory: path, Checks: s.selectChecks(probeTargets(doc, t))}
