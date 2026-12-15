@@ -1,12 +1,80 @@
 package repo
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v4"
 )
+
+// Compare the shared routes. PIG also provides separate beta repositories
+// and manages its own signing keys and verification options.
+func TestPigstyRepositoryRoutes(t *testing.T) {
+	dir := os.Getenv("PIG_TEST_PIGSTY_VARS")
+	if dir == "" {
+		t.Skip("set PIG_TEST_PIGSTY_VARS to compare Pigsty repository routes")
+	}
+	var embedded []Repository
+	if err := yaml.Unmarshal(embedRepoData, &embedded); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.yml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("cannot find Pigsty platform files in %q: %v", dir, err)
+	}
+	for _, file := range files {
+		platform := strings.TrimSuffix(filepath.Base(file), ".yml")
+		code, arch, ok := strings.Cut(platform, ".")
+		if !ok || code == "el7" {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var vars struct {
+			Repos []Repository `yaml:"repo_upstream_default"`
+		}
+		if err := yaml.Unmarshal(data, &vars); err != nil {
+			t.Fatal(err)
+		}
+		release := GetMajorVersionFromCode(code)
+		matches := func(r Repository) bool {
+			return slices.Contains(r.Releases, release) && slices.Contains(r.Arch, arch)
+		}
+		byName := make(map[string]Repository)
+		for _, r := range embedded {
+			if matches(r) {
+				byName[r.Name] = r
+			}
+		}
+		for _, want := range vars.Repos {
+			if !matches(want) {
+				continue
+			}
+			got, found := byName[want.Name]
+			delete(byName, want.Name)
+			if !found || got.Module != want.Module {
+				t.Errorf("%s missing %s in module %s", platform, want.Name, want.Module)
+				continue
+			}
+			for _, region := range []string{"default", "china"} {
+				gotURL, wantURL := got.GetBaseURL(region), want.GetBaseURL(region)
+				if !slices.Equal(strings.Fields(gotURL), strings.Fields(wantURL)) {
+					t.Errorf("%s %s %s URL = %q, Pigsty expects %q", platform, want.Name, region, gotURL, wantURL)
+				}
+			}
+		}
+		for _, extra := range byName {
+			if extra.Module != "beta" {
+				t.Errorf("%s has no Pigsty route for %s", platform, extra.Name)
+			}
+		}
+	}
+}
 
 func TestUbuntuRepoChannelMapping(t *testing.T) {
 	var repos []Repository
@@ -197,6 +265,7 @@ func TestCurrentThirdPartyRepoPolicy(t *testing.T) {
 	assertRepo("pgdg19", "PostgreSQL 19", "rpm", "aarch64", []int{9, 10}, "")
 	assertRepo("pgdg20-beta", "PostgreSQL 20b", "rpm", "x86_64", []int{9, 10}, "https://download.postgresql.org/pub/repos/yum/testing/20/redhat/rhel-$releasever-$basearch")
 	assertRepo("pgdg20-beta", "PostgreSQL 20b", "rpm", "aarch64", []int{9, 10}, "https://download.postgresql.org/pub/repos/yum/testing/20/redhat/rhel-$releasever-$basearch")
+	assertRepo("pgdg", "PGDG", "deb", "x86_64", []int{12, 13, 22, 24, 26}, "https://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg main")
 	assertRepo("pgdg-beta", "PGDG Beta", "deb", "x86_64", []int{12, 13, 22, 24, 26}, "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 20")
 	assertRepo("pgdg-beta", "PGDG Beta", "deb", "aarch64", []int{12, 13, 22, 24, 26}, "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 20")
 	assertRepo("mongo", "MongoDB", "rpm", "x86_64", []int{8, 9, 10}, "")

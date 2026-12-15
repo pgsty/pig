@@ -155,14 +155,15 @@ var catalogKeyDefaults = sync.OnceValues(func() (map[catalogSource]*Repository, 
 		BaseURL: map[string]string{"default": legacyLocalURL},
 		Meta:    map[string]string{"gpgcheck": "0"},
 	}
-	// Cached v1.11.0 catalogs may also retain retired or pre-transition PGDG
-	// definitions; bind them to their canonical PGDG publisher keys.
+	// Older catalogs may still use HTTP or retired PGDG definitions.
+	// Keep their exact URLs associated with the original publisher keys.
 	for _, legacy := range []struct {
 		name, url, key string
 	}{
 		{"pgdg14", "https://download.postgresql.org/pub/repos/yum/14/redhat/rhel-$releasever-$basearch", "pgdg-rpm"},
 		{"pgdg14-nonfree", "https://download.postgresql.org/pub/repos/yum/non-free/14/redhat/rhel-$releasever-$basearch", "pgdg-rpm"},
 		{"pgdg19-beta", "https://download.postgresql.org/pub/repos/yum/testing/19/redhat/rhel-$releasever-$basearch", "pgdg-rpm"},
+		{"pgdg", "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg main", "pgdg-apt"},
 		{"pgdg-beta", "http://apt.postgresql.org/pub/repos/apt/ ${distro_codename}-pgdg-testing main 19", "pgdg-apt"},
 	} {
 		bySource[catalogSource{legacy.name, legacy.url}] = &Repository{Key: legacy.key}
