@@ -41,7 +41,8 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	}
 	defer func() { data.DurationMs = time.Since(startTime).Milliseconds() }()
 
-	if Catalog == nil {
+	catalog := ActiveCatalog()
+	if catalog == nil {
 		return output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized").WithData(data)
 	}
 	var download func([]string, string) ([]string, error)
@@ -58,7 +59,7 @@ func ImportExtensionsResult(pgVer int, names []string, importPath string) *outpu
 	if err := ValidatePackageNames(names); err != nil {
 		return output.Fail(output.CodeExtensionInvalidArgs, err.Error()).WithData(data)
 	}
-	pkgNames, failed, emptyBad := resolveImportPackages(newPackageAliases(Catalog), pgVer, names)
+	pkgNames, failed, emptyBad := resolveImportPackages(newPackageAliases(catalog), pgVer, names)
 	if emptyBad != "" {
 		data.Failed = []string{emptyBad}
 		message := fmt.Sprintf("%s %q: resolved to an empty package list", ErrInvalidPackageName, emptyBad)
@@ -130,7 +131,7 @@ func resolveImportPackages(aliases packageAliases, pgVer int, names []string) (p
 			failed = append(failed, raw)
 			continue
 		}
-		pkgName := ext.PackageName(pgVer)
+		pkgName := ext.explicitPackageName(pgVer)
 		if pkgName == "" {
 			logrus.Warnf("no package found for extension %s", ext.Name)
 			failed = append(failed, raw)

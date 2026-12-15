@@ -283,11 +283,12 @@ func (p *PostgresInstall) ScanExtensions() (err error) {
 		return fmt.Errorf("failed to read shared libraries dir: %v", err)
 	}
 
-	extensions, extMap, err := scanControlFiles(p, Catalog)
+	catalog := ActiveCatalog()
+	extensions, extMap, err := scanControlFiles(p, catalog)
 	if err != nil {
 		return fmt.Errorf("failed to read extensions dir: %v", err)
 	}
-	extensions = addControlLessExtensions(p, Catalog, shareLibs, extensions, extMap)
+	extensions = addControlLessExtensions(p, catalog, shareLibs, extensions, extMap)
 	matchSharedLibraries(shareLibs, extMap, extensions)
 
 	// update extension map

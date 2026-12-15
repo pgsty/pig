@@ -403,29 +403,16 @@ func TestGetSourceFilesFromExtensionSplitSourceField(t *testing.T) {
 	const extName = "test_build_get_multi_source"
 	const extPkg = "test_build_get_multi_source_pkg"
 
-	originalByName, hadByName := ext.Catalog.ExtNameMap[extName]
-	originalByPkg, hadByPkg := ext.Catalog.ExtPkgMap[extPkg]
-
-	ext.Catalog.ExtNameMap[extName] = &ext.Extension{
-		Name:   extName,
-		Pkg:    extPkg,
-		Lead:   true,
+	original := ext.Catalog
+	t.Cleanup(func() { ext.Catalog = original })
+	entry := &ext.Extension{
+		Name: extName, Pkg: extPkg, Lead: true,
 		Source: " source-a-1.0.tar.gz\t source-b-2.0.tar.gz ",
 	}
-	ext.Catalog.ExtPkgMap[extPkg] = ext.Catalog.ExtNameMap[extName]
-
-	t.Cleanup(func() {
-		if hadByName {
-			ext.Catalog.ExtNameMap[extName] = originalByName
-		} else {
-			delete(ext.Catalog.ExtNameMap, extName)
-		}
-		if hadByPkg {
-			ext.Catalog.ExtPkgMap[extPkg] = originalByPkg
-		} else {
-			delete(ext.Catalog.ExtPkgMap, extPkg)
-		}
-	})
+	ext.Catalog = &ext.ExtensionCatalog{
+		ExtNameMap: map[string]*ext.Extension{extName: entry},
+		ExtPkgMap:  map[string]*ext.Extension{extPkg: entry},
+	}
 
 	got := getSourceFiles(extName)
 	expected := []string{"source-a-1.0.tar.gz", "source-b-2.0.tar.gz"}

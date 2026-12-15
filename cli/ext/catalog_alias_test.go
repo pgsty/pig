@@ -2,12 +2,16 @@ package ext
 
 import (
 	"fmt"
-	"pig/internal/pgver"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"pig/internal/config"
+	"pig/internal/pgver"
+
+	"go.yaml.in/yaml/v4"
 )
 
 func withAliasMapTestEnv(t *testing.T, osType, osCode, osArch string) func() {
@@ -28,6 +32,141 @@ func withAliasMapTestEnv(t *testing.T, osType, osCode, osArch string) func() {
 	}
 }
 
+// Set PIG_TEST_PIGSTY_VARS to a Pigsty roles/node_id/vars directory or the
+// output of pgext gen conf to check the embedded catalog before a release.
+func TestPigstyPackageMap(t *testing.T) {
+	dir := os.Getenv("PIG_TEST_PIGSTY_VARS")
+	if dir == "" {
+		t.Skip("set PIG_TEST_PIGSTY_VARS to compare Pigsty package maps")
+	}
+	catalog := loadEmbeddedCatalogForTest(t)
+	for code := range validOSCodes {
+		family := config.DistroDEB
+		if strings.HasPrefix(code, "el") {
+			family = config.DistroEL
+		}
+		for _, arch := range []string{"amd64", "arm64"} {
+			platform := osFullName(code, arch)
+			t.Run(platform, func(t *testing.T) {
+				t.Cleanup(withResolveAliasTestEnv(t, family, "", code, arch, catalog))
+				data, err := os.ReadFile(filepath.Join(dir, platform+".yml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var vars struct {
+					Packages map[string]string `yaml:"package_map"`
+					Node     []string          `yaml:"node_packages_default"`
+					Infra    []string          `yaml:"infra_packages_default"`
+				}
+				if err := yaml.Unmarshal(data, &vars); err != nil {
+					t.Fatal(err)
+				}
+				if vars.Packages["java-runtime"] == "" || vars.Packages["kafka-stack"] == "" {
+					t.Fatal("missing Kafka package aliases")
+				}
+				// Installation batches use a different order from PIG's flat lists.
+				for name, batches := range map[string][]string{"node": vars.Node, "infra": vars.Infra} {
+					want := ProcessPkgName(strings.Join(batches, " "), pgver.DefaultMajor)
+					got := ResolveInstallPackages(pgver.DefaultMajor, []string{name}, false).Packages
+					slices.Sort(want)
+					slices.Sort(got)
+					if !slices.Equal(got, want) {
+						t.Errorf("%s = %v, Pigsty expects %v", name, got, want)
+					}
+				}
+				// Also check the reverse direction. A missing alias in the
+				// generated YAML cannot be caught by resolving its keys.
+				for _, ext := range catalog.Extensions {
+					if !ext.Lead || ext.Contrib || slices.Contains(ext.Tags, "fork") {
+						continue
+					}
+					if vars.Packages[ext.Pkg] == "" {
+						t.Errorf("missing individual alias %s", ext.Pkg)
+					}
+				}
+				for name, pattern := range vars.Packages {
+					major := pgver.DefaultMajor
+					// Pigsty renders this group with Jinja. Use the matching
+					// concrete group for the default major.
+					if name == "ivorysql" {
+						pattern = vars.Packages[fmt.Sprintf("ivorysql%d", major)]
+					}
+					if fixedPG19Kernel(name) != "" {
+						major = 19
+					}
+					want := ProcessPkgName(pattern, major)
+					got := ResolveInstallPackages(major, []string{name}, false).Packages
+					if !slices.Equal(got, want) {
+						t.Errorf("%s = %v, Pigsty expects %v", name, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestIndividualAliasesIndependentOfCategoryVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		family, code, fallback string
+	}{
+		{config.DistroEL, "el9", "other_ext_18"},
+		{config.DistroDEB, "d13", "postgresql-18-other-ext"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			visible := newTestCategoryExt(1, "visible", "visible", "OLAP", []string{tc.code + "i:18:A:f:1:P:1.0"})
+			hidden := newTestCategoryExt(2, "hidden", "hidden", "OLAP", []string{tc.code + "i:18:A:t:1:P:1.0"})
+			other := newTestCategoryExt(3, "other_ext", "other_ext", "OLAP", []string{tc.code + "i:18:N:f:0::"})
+			visible.RpmPkg, visible.DebPkg = "public-$v", "public-$v"
+			hidden.RpmPkg, hidden.DebPkg = "private-$v", "private-$v"
+			if tc.family == config.DistroEL {
+				other.DebPkg = "postgresql-$v-other-ext"
+			} else {
+				other.RpmPkg = "other_ext_$v"
+			}
+			t.Cleanup(withCategoryAliasTestEnv(t, tc.family, tc.code, "amd64", []*Extension{visible, hidden, other}))
+			names := []string{"hidden", "other_ext"}
+			want := []string{"private-18", tc.fallback}
+			if got := ResolveInstallPackages(18, names, false); !slices.Equal(got.Packages, want) {
+				t.Errorf("install = %v, want %v", got.Packages, want)
+			}
+			if got := ResolveExtensionPackages(18, names, true); !slices.Equal(got.Packages, want) {
+				t.Errorf("ext add = %v, want %v", got.Packages, want)
+			}
+			got, failed, invalid := resolveImportPackages(newPackageAliases(ActiveCatalog()), 18, names)
+			if !slices.Equal(got, want) || len(failed) != 0 || invalid != "" {
+				t.Errorf("import = %v, failed %v, invalid %q", got, failed, invalid)
+			}
+			if !hidden.Available(18) || other.Available(18) {
+				t.Error("individual aliases must preserve catalog availability")
+			}
+			group := ResolveInstallPackages(18, []string{"pg18-olap"}, false)
+			if !slices.Equal(group.Packages, []string{"public-18"}) {
+				t.Errorf("unexpected category packages %v", group.Packages)
+			}
+		})
+	}
+}
+
+func TestPlatformAliasesUseRequestedOS(t *testing.T) {
+	t.Cleanup(withAliasMapTestEnv(t, config.DistroEL, "el9", "arm64"))
+	for _, tc := range []struct{ code, runtime, patroni string }{
+		{"el8", "java-17-openjdk-headless", "patroni patroni-etcd"},
+		{"el9", "java-17-openjdk-headless", "patroni.noarch patroni-etcd.noarch"},
+		{"el10", "java-21-openjdk-headless", "patroni patroni-etcd"},
+		{"d12", "openjdk-17-jre-headless", "patroni python3-etcd"},
+		{"d13", "openjdk-21-jre-headless", "patroni python3-etcd"},
+		{"u22", "openjdk-17-jre-headless", "patroni python3-etcd"},
+		{"u24", "openjdk-17-jre-headless", "patroni python3-etcd"},
+		{"u26", "openjdk-17-jre-headless", "patroni python3-etcd"},
+		{"deb", "openjdk-17-jre-headless", "patroni python3-etcd"},
+	} {
+		aliases := platformAliases(tc.code)
+		if aliases["java-runtime"] != tc.runtime || aliases["patroni"] != tc.patroni {
+			t.Errorf("%s resolved java-runtime=%q patroni=%q", tc.code, aliases["java-runtime"], aliases["patroni"])
+		}
+	}
+}
+
 func TestPlatformAliasesRequestedAliasesEL9(t *testing.T) {
 	cleanup := withAliasMapTestEnv(t, config.DistroEL, "el9", "amd64")
 	defer cleanup()
@@ -39,7 +178,7 @@ func TestPlatformAliasesRequestedAliasesEL9(t *testing.T) {
 		"kafka-stack":    "kafka kafka-exporter jmx-exporter",
 		"mysql":          "mysql-community-server mysql-community-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
 		"kubernetes":     "kubeadm kubelet kubectl",
-		"java-runtime":   "java-17-openjdk-src java-17-openjdk-headless",
+		"java-runtime":   "java-17-openjdk-headless",
 		"kube-runtime":   "containerd.io",
 		"agensgraph":     "agensgraph-$v",
 		"agens":          "agensgraph-$v",
@@ -752,7 +891,7 @@ func TestPlatformAliasesRequestedAliasesU22(t *testing.T) {
 		"kafka-stack":    "kafka kafka-exporter jmx-exporter",
 		"mysql":          "mysql-server mysql-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
 		"kubernetes":     "kubeadm kubelet kubectl",
-		"java-runtime":   "openjdk-17-jdk",
+		"java-runtime":   "openjdk-17-jre-headless",
 		"kube-runtime":   "containerd.io",
 		"agensgraph":     "agensgraph-$v",
 		"pgedge":         "pgedge-$v",
@@ -786,7 +925,7 @@ func TestPlatformAliasesRequestedAliasesU26(t *testing.T) {
 		"kafka-stack":    "kafka kafka-exporter jmx-exporter",
 		"mysql":          "mysql-server mysql-client mysql-shell mysql-router-community percona-xtrabackup-84 mysqld-exporter",
 		"kubernetes":     "kubeadm kubelet kubectl",
-		"java-runtime":   "openjdk-17-jdk",
+		"java-runtime":   "openjdk-17-jre-headless",
 		"kube-runtime":   "containerd.io",
 		"agensgraph":     "agensgraph-$v",
 		"pgedge":         "pgedge-$v",
@@ -832,7 +971,7 @@ func TestPlatformAliasesOSOverrides(t *testing.T) {
 			osCode: "el10",
 			osArch: "amd64",
 			key:    "java-runtime",
-			want:   "java-21-openjdk-src java-21-openjdk-headless",
+			want:   "java-21-openjdk-headless",
 		},
 		{
 			name:   "el10_ansible_combo",
@@ -856,7 +995,7 @@ func TestPlatformAliasesOSOverrides(t *testing.T) {
 			osCode: "d13",
 			osArch: "amd64",
 			key:    "java-runtime",
-			want:   "openjdk-21-jdk",
+			want:   "openjdk-21-jre-headless",
 		},
 		{
 			name:   "d13_ansible_combo",

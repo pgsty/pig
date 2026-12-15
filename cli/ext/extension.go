@@ -286,10 +286,11 @@ func (e *Extension) GetStatus(ver int) string {
 // DependsOn returns the list of extensions that depend on this extension
 // This function depends on the global Catalog.DependsMap
 func (e *Extension) DependsOn() []string {
-	if Catalog == nil || Catalog.Dependency == nil {
+	catalog := ActiveCatalog()
+	if catalog == nil || catalog.Dependency == nil {
 		return []string{}
 	}
-	if v, ok := Catalog.Dependency[e.Name]; ok {
+	if v, ok := catalog.Dependency[e.Name]; ok {
 		return v
 	}
 	return nil

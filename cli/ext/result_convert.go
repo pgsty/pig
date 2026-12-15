@@ -48,7 +48,8 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 
 	// Get dependents safely (DependsOn requires Catalog to be initialized)
 	var requiredBy []string
-	if Catalog != nil && Catalog.ExtNameMap != nil {
+	catalog := ActiveCatalog()
+	if catalog != nil && catalog.ExtNameMap != nil {
 		requiredBy = e.DependsOn()
 	}
 

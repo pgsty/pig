@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"pig/internal/pgver"
 	"slices"
 	"strings"
@@ -574,5 +577,49 @@ func TestCatalogOperationTargets(t *testing.T) {
 				t.Errorf("duplicate import: %v, failed=%v, invalid=%q", pkgs, failed, invalid)
 			}
 		})
+	}
+}
+
+// Run in a fresh process so test order cannot warm the embedded fallback.
+func TestCatalogLoadsOnlyWhenSelected(t *testing.T) {
+	const key = "PIG_TEST_LAZY_CATALOG"
+	if os.Getenv(key) != "1" {
+		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCatalogLoadsOnlyWhenSelected$")
+		child.Env = append(os.Environ(), key+"=1")
+		if text, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, text)
+		}
+		return
+	}
+	if Catalog != embeddedDefault || len(embeddedDefault.Extensions) != 0 {
+		t.Fatal("package initialization parsed the extension catalog")
+	}
+	config.ConfigDir = t.TempDir()
+	path := filepath.Join(config.ConfigDir, "extension.csv")
+	if err := os.WriteFile(path, []byte("header\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReloadCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if selected := ActiveCatalog(); selected == nil || selected.DataPath != path || len(embeddedDefault.Extensions) != 0 {
+		t.Fatal("configured catalog should bypass the default")
+	}
+	Catalog = embeddedDefault
+	results := make(chan *ExtensionCatalog, 16)
+	for range cap(results) {
+		go func() { results <- ActiveCatalog() }()
+	}
+	for range cap(results) {
+		if got := <-results; got != embeddedDefault || got.ExtNameMap["vector"] == nil || got.DataPath != "embedded" {
+			t.Fatal("incomplete embedded catalog")
+		}
+	}
+	if err := ReloadCatalog(); err != nil || ActiveCatalog().DataPath != path {
+		t.Fatal("embedded fallback superseded a configured reload")
+	}
+	Catalog = nil
+	if ActiveCatalog() != nil {
+		t.Fatal("explicitly disabled catalog was silently reactivated")
 	}
 }

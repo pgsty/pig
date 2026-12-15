@@ -107,8 +107,9 @@ func compactExtensionVersions(ext *ExtensionSummary) string {
 }
 
 func extensionRepos(name string) (string, string) {
-	if Catalog != nil {
-		if ext, ok := Catalog.ExtNameMap[name]; ok {
+	catalog := ActiveCatalog()
+	if catalog != nil {
+		if ext, ok := catalog.ExtNameMap[name]; ok {
 			return ext.RpmRepo, ext.DebRepo
 		}
 	}
@@ -121,8 +122,9 @@ func flagsFromSummary(s *ExtensionSummary) string {
 	if s == nil {
 		return ""
 	}
-	if Catalog != nil {
-		if e, ok := Catalog.ExtNameMap[s.Name]; ok {
+	catalog := ActiveCatalog()
+	if catalog != nil {
+		if e, ok := catalog.ExtNameMap[s.Name]; ok {
 			return e.GetFlag()
 		}
 	}
@@ -161,30 +163,31 @@ func (d *ExtensionInfoData) Text() string {
 }
 
 func (d *ExtensionInfoData) matchingCatalogEntry() *Extension {
-	if Catalog == nil {
+	catalog := ActiveCatalog()
+	if catalog == nil {
 		return nil
 	}
 	if d.catalogRow != nil {
 		if !d.matchesCatalogSnapshot(d.catalogRow) || !slices.Equal(d.RequiredBy, d.catalogRequiredBy) {
 			return nil
 		}
-		if catalogContainsRow(Catalog, d.catalogRow) {
+		if catalogContainsRow(catalog, d.catalogRow) {
 			return d.catalogRow
 		}
 	}
 	if d.lookupKey != "" {
 		var reloaded *Extension
 		if d.lookupByPkg {
-			reloaded = Catalog.ExtPkgMap[d.lookupKey]
+			reloaded = catalog.ExtPkgMap[d.lookupKey]
 		} else {
-			reloaded = Catalog.ExtNameMap[d.lookupKey]
+			reloaded = catalog.ExtNameMap[d.lookupKey]
 		}
 		if reloaded != nil && reloaded.Name == d.Name && reloaded.Pkg == d.Pkg && reloaded.Version == d.Version {
 			return reloaded
 		}
 	}
 	var matches []*Extension
-	for _, entry := range []*Extension{Catalog.ExtNameMap[d.Name], Catalog.ExtPkgMap[d.Pkg]} {
+	for _, entry := range []*Extension{catalog.ExtNameMap[d.Name], catalog.ExtPkgMap[d.Pkg]} {
 		if entry == nil || entry.Name != d.Name || entry.Pkg != d.Pkg || entry.Version != d.Version || slices.Contains(matches, entry) {
 			continue
 		}
@@ -417,8 +420,9 @@ func (d *ExtensionAvailData) textSingleExtension() string {
 	}
 
 	// Try to use the rich matrix display from the Extension object
-	if Catalog != nil {
-		if e, ok := Catalog.ExtNameMap[d.Extension]; ok {
+	catalog := ActiveCatalog()
+	if catalog != nil {
+		if e, ok := catalog.ExtNameMap[d.Extension]; ok {
 			var sb strings.Builder
 			sb.WriteString(fmt.Sprintf("\n%s (%s) - %s\n", e.Name, e.Pkg, e.EnDesc))
 
@@ -477,7 +481,8 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 	}
 
 	// Try to use the rich global display
-	if Catalog != nil && len(Catalog.Extensions) > 0 {
+	catalog := ActiveCatalog()
+	if catalog != nil && len(catalog.Extensions) > 0 {
 		var sb strings.Builder
 		osCode := d.OSCode
 		arch := d.Arch
@@ -499,7 +504,7 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 		}
 
 		var packages []*Extension
-		for _, ext := range Catalog.Extensions {
+		for _, ext := range catalog.Extensions {
 			if ext.Contrib || !ext.Lead {
 				continue
 			}
@@ -508,7 +513,7 @@ func (d *ExtensionAvailData) textGlobalAvailability() string {
 
 		osName := osFullName(osCode, arch)
 		sb.WriteString(fmt.Sprintf("\nExtension Availability on %s : %s/ext/os/%s\n", osName, config.PigstyIO, osName))
-		sb.WriteString(fmt.Sprintf("Showing %d packages with %d extensions  %s\n\n", len(packages), Catalog.ExtensionCount(), colorLegend()))
+		sb.WriteString(fmt.Sprintf("Showing %d packages with %d extensions  %s\n\n", len(packages), catalog.ExtensionCount(), colorLegend()))
 
 		sort.Slice(packages, func(i, j int) bool {
 			return packages[i].ID < packages[j].ID

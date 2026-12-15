@@ -318,10 +318,11 @@ func getLeadExtension(e *Extension) *Extension {
 	if e == nil {
 		return nil
 	}
-	if e.Lead || e.LeadExt == "" || Catalog == nil {
+	catalog := ActiveCatalog()
+	if e.Lead || e.LeadExt == "" || catalog == nil {
 		return e
 	}
-	if lead, ok := Catalog.ExtNameMap[e.LeadExt]; ok {
+	if lead, ok := catalog.ExtNameMap[e.LeadExt]; ok {
 		return lead
 	}
 	return e

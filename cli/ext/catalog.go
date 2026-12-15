@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	_ "embed"
 
@@ -21,8 +22,30 @@ import (
 //go:embed assets/extension.csv
 var embedExtensionData []byte
 
-// The global default extension catalog (use config file if applicable, fallback to embedded data)
-var Catalog, _ = NewExtensionCatalog()
+// Catalog is the explicit selection made by ReloadCatalog. The initial
+// selection is lazy so that unrelated commands and shell completions never
+// parse extension.csv. Use ActiveCatalog to read it. An explicit nil still
+// means no catalog (for example, after a failed reload).
+var (
+	embeddedDefault     = &ExtensionCatalog{DataPath: "embedded"}
+	Catalog             = embeddedDefault
+	loadEmbeddedDefault = sync.OnceValue(func() *ExtensionCatalog {
+		if err := embeddedDefault.Load(nil); err != nil {
+			logrus.Errorf("failed to parse embedded extension data: %v", err)
+			return nil
+		}
+		return embeddedDefault
+	})
+)
+
+// ActiveCatalog resolves the initial embedded fallback once. Configured
+// catalogs are still selected after reading the command's configuration.
+func ActiveCatalog() *ExtensionCatalog {
+	if Catalog == embeddedDefault {
+		return loadEmbeddedDefault()
+	}
+	return Catalog
+}
 
 // ExtensionCatalog hold extension metadata, for given DataPath or embed data
 type ExtensionCatalog struct {
@@ -238,47 +261,40 @@ var OSAliasOverride = map[string]map[string]string{
 		"oriole":         "",
 	},
 	"el8": {
-		"java-runtime":   "java-17-openjdk-src java-17-openjdk-headless",
 		"ansible":        ansibleComboEL8,
 		"node-bootstrap": nodeBootstrapComboEL8,
 	},
 	"el9": {
-		"java-runtime":   "java-17-openjdk-src java-17-openjdk-headless",
 		"ansible":        ansibleComboEL9,
 		"node-bootstrap": nodeBootstrapComboEL9,
 	},
 	"el10": {
-		"java-runtime":   "java-21-openjdk-src java-21-openjdk-headless",
+		"java-runtime":   "java-21-openjdk-headless",
 		"ansible":        ansibleComboEL10,
 		"node-bootstrap": nodeBootstrapComboEL10,
 	},
 	"d11": {
-		"java-runtime":   "openjdk-17-jdk",
 		"ansible":        ansibleComboDEB,
 		"node-bootstrap": nodeBootstrapComboD12,
 	},
 	"d12": {
-		"java-runtime":   "openjdk-17-jdk",
 		"ansible":        ansibleComboDEB,
 		"node-bootstrap": nodeBootstrapComboD12,
 	},
 	"d13": {
-		"java-runtime":   "openjdk-21-jdk",
+		"java-runtime":   "openjdk-21-jre-headless",
 		"ansible":        ansibleComboDEB,
 		"node-bootstrap": nodeBootstrapComboD12,
 	},
 	"u22": {
-		"java-runtime":   "openjdk-17-jdk",
 		"ansible":        ansibleComboDEB,
 		"node-bootstrap": nodeBootstrapComboU22,
 	},
 	"u24": {
-		"java-runtime":   "openjdk-17-jdk",
 		"ansible":        ansibleComboDEB,
 		"node-bootstrap": nodeBootstrapComboU22,
 	},
 	"u26": {
-		"java-runtime":   "openjdk-17-jdk",
 		"ansible":        ansibleComboDEB,
 		"node-bootstrap": nodeBootstrapComboU22,
 	},
@@ -367,15 +383,18 @@ func platformAliases(distroCode string) map[string]string {
 	if distroCode == "" {
 		distroCode = config.OSType
 	}
+	if distroCode == "el" {
+		distroCode = config.DistroEL
+	}
 	osCode := distroCode
-	switch distroCode {
-	case "el", config.DistroEL, config.DistroDEB:
+	// Only a request for the host family inherits the host OS version.
+	if distroCode == config.OSType {
 		osCode = config.OSCode
 	}
 	switch distroCode {
-	case "el", "rpm", "el7", "el8", "el9", "el10":
+	case config.DistroEL, "el7", "el8", "el9", "el10":
 		aliases = buildDistroAliasMap(osCode, elAliasMap, elPgAliasTemplates)
-	case "deb", "d10", "d11", "d12", "d13", "u22", "u24", "u26":
+	case config.DistroDEB, "d10", "d11", "d12", "d13", "u22", "u24", "u26":
 		aliases = buildDistroAliasMap(osCode, debAliasMap, debPgAliasTemplates)
 	default:
 		aliases = map[string]string{}
@@ -399,15 +418,15 @@ func platformAliases(distroCode string) map[string]string {
 	}
 
 	// Apply OS code-specific alias overrides for node-level package combinations.
-	if overrides, ok := OSAliasOverride[config.OSCode]; ok {
-		logrus.Debugf("applying OS alias overrides for %s", config.OSCode)
+	if overrides, ok := OSAliasOverride[osCode]; ok {
+		logrus.Debugf("applying OS alias overrides for %s", osCode)
 		for k, v := range overrides {
 			aliases[k] = v
 		}
 	}
 
 	// Apply architecture-specific overrides.
-	archCode := config.OSCode + "." + config.OSArch
+	archCode := osCode + "." + config.OSArch
 	if overrides, ok := ArchAliasOverride[archCode]; ok {
 		logrus.Debugf("applying alias overrides for %s", archCode)
 		for k, v := range overrides {
@@ -423,7 +442,7 @@ var elAliasMap = map[string]string{
 	"patroni":        "patroni patroni-etcd",
 	"ansible":        ansibleComboEL9,
 	"node-bootstrap": nodeBootstrapComboEL9,
-	"java-runtime":   "java-17-openjdk-src java-17-openjdk-headless",
+	"java-runtime":   "java-17-openjdk-headless",
 	"pg-activity":    "pg_activity",
 	"pg-filedump":    "pg_filedump",
 	"pgformatter":    "pgFormatter",
@@ -458,7 +477,7 @@ var debAliasMap = map[string]string{
 	"patroni":        "patroni python3-etcd",
 	"ansible":        ansibleComboDEB,
 	"node-bootstrap": nodeBootstrapComboU22,
-	"java-runtime":   "openjdk-17-jdk",
+	"java-runtime":   "openjdk-17-jre-headless",
 	"pg_activity":    "pg-activity",
 	"pg_filedump":    "postgresql-filedump",
 	"ivorysql-5":     "ivorysql-18",

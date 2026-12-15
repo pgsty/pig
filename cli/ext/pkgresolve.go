@@ -308,8 +308,9 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 		if len(res.NoPackage) > 0 {
 			return res
 		}
-		if Catalog != nil {
-			aliases = newPackageAliases(Catalog)
+		catalog := ActiveCatalog()
+		if catalog != nil {
+			aliases = newPackageAliases(catalog)
 		}
 	}
 
@@ -390,6 +391,25 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 	return strings.TrimSpace(raw), ""
 }
 
+// Explicit requests accept Pigsty's conventional alias for a distribution
+// packaged only on the other family. Keep category selection and catalog
+// availability independent of these names.
+func (e *Extension) explicitPackageName(pgVer int) string {
+	if name := e.PackageName(pgVer); name != "" {
+		return name
+	}
+	if !e.Lead || e.Pkg == "" || e.Contrib || slices.Contains(e.Tags, "fork") {
+		return ""
+	}
+	switch {
+	case config.OSType == config.DistroEL && e.RpmPkg == "" && e.DebPkg != "":
+		return platformPackagePattern(e.Pkg+"_$v", config.OSCode, pgVer)
+	case config.OSType == config.DistroDEB && e.DebPkg == "" && e.RpmPkg != "":
+		return platformPackagePattern("postgresql-$v-"+strings.ReplaceAll(e.Pkg, "_", "-"), config.OSCode, pgVer)
+	}
+	return ""
+}
+
 func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName string, opts packageResolveOptions) (pkgPattern string, owner string, ext *Extension, source packageSource, reason string) {
 	if a.catalog != nil {
 		if baseName == OpenHaloPackage || isMimusRuntimePackage(baseName) {
@@ -400,7 +420,7 @@ func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName stri
 		}
 
 		if ext, ok := a.catalog.ExtNameMap[baseName]; ok {
-			pkgName := ext.PackageName(pgVer)
+			pkgName := ext.explicitPackageName(pgVer)
 			if pkgName == "" {
 				return "", "", ext, packageExtension, "no_package"
 			}
@@ -415,7 +435,7 @@ func (a *packageAliases) resolvePackagePattern(pgVer int, rawName, baseName stri
 			return pgPkg, rawName, nil, source, ""
 		}
 		if ext, ok := a.catalog.ExtPkgMap[baseName]; ok {
-			pkgName := ext.PackageName(pgVer)
+			pkgName := ext.explicitPackageName(pgVer)
 			if pkgName == "" {
 				return "", "", ext, packageExtensionAlias, "no_package"
 			}

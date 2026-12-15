@@ -54,7 +54,7 @@ func prepareExtensionPkgOp(opts preparePkgOpOptions) (*preparedPkgOp, *output.Re
 	}
 
 	// Check Catalog is initialized.
-	if Catalog == nil {
+	if ActiveCatalog() == nil {
 		return nil, output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized")
 	}
 

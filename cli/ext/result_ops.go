@@ -16,13 +16,14 @@ import (
 
 // ListExtensions returns a structured Result for the ext list command
 func ListExtensions(query string, pgVer int) *output.Result {
-	if Catalog == nil {
+	catalog := ActiveCatalog()
+	if catalog == nil {
 		return output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized")
 	}
 
-	results := Catalog.Extensions
+	results := catalog.Extensions
 	if query != "" {
-		results = SearchExtensions(query, Catalog.Extensions)
+		results = SearchExtensions(query, catalog.Extensions)
 	}
 
 	// Build extension list with optional ShowPkg filter
@@ -65,7 +66,7 @@ func GetExtensionInfo(names []string) *output.Result {
 		return output.Fail(output.CodeExtensionInvalidArgs, "no extension name provided")
 	}
 
-	if Catalog == nil {
+	if ActiveCatalog() == nil {
 		return output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized")
 	}
 
@@ -107,7 +108,8 @@ func GetExtensionInfo(names []string) *output.Result {
 
 // GetExtStatus returns a structured Result for the ext status command
 func GetExtStatus(showContrib bool) *output.Result {
-	if Catalog == nil {
+	catalog := ActiveCatalog()
+	if catalog == nil {
 		return output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized")
 	}
 
@@ -129,7 +131,7 @@ func GetExtStatus(showContrib bool) *output.Result {
 		if installedExt.Extension == nil {
 			continue
 		}
-		extInfo := Catalog.ExtNameMap[installedExt.Name]
+		extInfo := catalog.ExtNameMap[installedExt.Name]
 		if extInfo == nil {
 			notFound = append(notFound, installedExt.Name)
 			continue
@@ -176,7 +178,8 @@ func GetExtStatus(showContrib bool) *output.Result {
 
 // GetExtensionAvailability returns a structured Result for the ext avail command
 func GetExtensionAvailability(names []string) *output.Result {
-	if Catalog == nil || len(Catalog.Extensions) == 0 {
+	catalog := ActiveCatalog()
+	if catalog == nil || len(catalog.Extensions) == 0 {
 		return output.Fail(output.CodeExtensionCatalogError, "no extension catalog available")
 	}
 
@@ -197,7 +200,7 @@ func getGlobalAvailability(osCode, arch string) *output.Result {
 	var packages []*PackageAvailability
 	normArch := normalizeMatrixArch(arch)
 
-	for _, ext := range Catalog.Extensions {
+	for _, ext := range ActiveCatalog().Extensions {
 		if ext.Contrib || !ext.Lead {
 			continue
 		}
@@ -337,7 +340,7 @@ func (ei *ExtensionInstall) ToScanEntry() *ScanExtEntry {
 
 // ScanExtensionsResult returns a structured Result for the ext scan command
 func ScanExtensionsResult() *output.Result {
-	if Catalog == nil {
+	if ActiveCatalog() == nil {
 		return output.Fail(output.CodeExtensionCatalogError, "extension catalog not initialized")
 	}
 
@@ -402,9 +405,10 @@ func lookupCatalogExt(name string) (*Extension, bool) {
 }
 
 func lookupCatalogExtWithIndex(name string) (*Extension, bool, bool) {
-	if e, ok := Catalog.ExtNameMap[name]; ok {
+	catalog := ActiveCatalog()
+	if e, ok := catalog.ExtNameMap[name]; ok {
 		return e, false, true
 	}
-	e, ok := Catalog.ExtPkgMap[name]
+	e, ok := catalog.ExtPkgMap[name]
 	return e, true, ok
 }

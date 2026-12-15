@@ -16,13 +16,14 @@ func ResolvePackage(input string) (*ext.Extension, error) {
 	if input == "" {
 		return nil, fmt.Errorf("empty package name")
 	}
-	if ext.Catalog == nil {
+	catalog := ext.ActiveCatalog()
+	if catalog == nil {
 		return nil, fmt.Errorf("extension catalog is not initialized")
 	}
-	if e, ok := ext.Catalog.ExtNameMap[input]; ok {
+	if e, ok := catalog.ExtNameMap[input]; ok {
 		return e, nil
 	}
-	if e, ok := ext.Catalog.ExtPkgMap[input]; ok {
+	if e, ok := catalog.ExtPkgMap[input]; ok {
 		return e, nil
 	}
 	return nil, fmt.Errorf("package '%s' not found in extension catalog", input)

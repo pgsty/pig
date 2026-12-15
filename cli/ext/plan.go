@@ -68,7 +68,7 @@ func BuildAddPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.P
 	if err := ValidatePackageNames(names); err != nil {
 		return invalidPackagePlan(command, err), err
 	}
-	if Catalog == nil {
+	if ActiveCatalog() == nil {
 		return &output.Plan{
 			Command:  command,
 			Actions:  []output.Action{},
@@ -241,7 +241,7 @@ func BuildRmPlan(pgVer int, names []string, opts PackagePlanOptions) (*output.Pl
 	if err := ValidateRemovalOperands(names); err != nil {
 		return invalidPackagePlan(opts.Command("pig ext rm", names), err), err
 	}
-	if Catalog == nil {
+	if ActiveCatalog() == nil {
 		return &output.Plan{
 			Command:  opts.Command("pig ext rm", names),
 			Actions:  []output.Action{},
@@ -364,7 +364,7 @@ func addRemovalPackageDetails(plan *output.Plan, pgVer int, resolution *PackageR
 	}
 	contents := make(map[string][]string)
 	for target := range targets {
-		for _, ext := range Catalog.Extensions {
+		for _, ext := range ActiveCatalog().Extensions {
 			for _, pkg := range ProcessPkgName(ext.PackageName(target), target) {
 				if !slices.Contains(contents[pkg], ext.Name) {
 					contents[pkg] = append(contents[pkg], ext.Name)
