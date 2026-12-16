@@ -6,7 +6,6 @@
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Extensions: 636](https://img.shields.io/badge/extensions-636-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/pgsty/pig)
 
 [**pig**](https://pig.pgsty.com/intro/) is an open-source PostgreSQL and extension package manager for [mainstream](https://pigsty.io/ext/os/) (EL/Debian/Ubuntu) Linux.
 
@@ -410,15 +409,15 @@ $ pig build pkg timescaledb  # now you can build extension with pig!
 The macOS binary can query the catalog and operate on supported local files such as Pigsty inventories. PostgreSQL and extension package installation uses Linux APT/DNF repositories; use a supported Linux host for those operations.
 
 |   Code   | Distribution                      |  `x86_64`  | `aarch64`  |
-|:--------:|-----------------------------------|:----------:|:----------:|
+| :------: | --------------------------------- | :--------: | :--------: |
 | **el10** | RHEL 10 / Rocky10 / Alma10  / ... | PG 19 - 15 | PG 19 - 15 |
 | **el9**  | RHEL 9 / Rocky9 / Alma9  / ...    | PG 19 - 15 | PG 19 - 15 |
-| **el8**  | RHEL 8 / Rocky8 / Alma8 / ...     | PG 18 - 15 | PG 18 - 15 |
 | **u26**  | Ubuntu 26.04 (`resolute`)         | PG 19 - 15 | PG 19 - 15 |
 | **u24**  | Ubuntu 24.04 (`noble`)            | PG 19 - 15 | PG 19 - 15 |
 | **u22**  | Ubuntu 22.04 (`jammy`)            | PG 19 - 15 | PG 19 - 15 |
 | **d13**  | Debian 13 (`trixie`)              | PG 19 - 15 | PG 19 - 15 |
 | **d12**  | Debian 12 (`bookworm`)            | PG 19 - 15 | PG 19 - 15 |
+| **el8**  | RHEL 8 / Rocky8 / Alma8 / ...     | PG 18 - 15 | PG 18 - 15 |
 
 
 EL8 also has IvorySQL 19 packages on both architectures. The EL8 row lists standard PostgreSQL packages.
