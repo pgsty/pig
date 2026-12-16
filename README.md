@@ -2,7 +2,7 @@
 
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
-[![Version: v1.14.0](https://img.shields.io/badge/version-v1.14.0-slategray?style=flat)](#pig-1140)
+[![Version: v1.14.1](https://img.shields.io/badge/version-v1.14.1-slategray?style=flat)](#pig-1141)
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Extensions: 637](https://img.shields.io/badge/extensions-637-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
@@ -14,7 +14,7 @@ Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
 
-## PIG 1.14.0
+## PIG 1.14.1
 
 Use [Pigsty module commands](https://pig.pgsty.com/ops/) to inspect and change PostgreSQL clusters, nodes, infrastructure, etcd and Redis from one inventory. Each of the 49 changes supports a static `--plan`. During execution, the task board shows progress and PIG checks the result on the affected hosts. Start a new [Pigsty project](https://pig.pgsty.com/sty/) with `pig sty setup` and check its readiness with `pig sty check`.
 
@@ -357,7 +357,7 @@ For the slim and infra templates, use the `--playbook` suggested by setup for bo
 
 **Usage in Docker**
 
-Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.14.0 DEB from the package repository. Until that package is published, or to select a different release, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
+Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.14.1 DEB from the package repository. Until that package is published, or to select a different release, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
 
 ```bash
 docker build -t pig-debian:13 - < Dockerfile
