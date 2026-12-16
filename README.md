@@ -5,16 +5,20 @@
 [![Version: v1.14.1](https://img.shields.io/badge/version-v1.14.1-slategray?style=flat)](#pig-1141)
 [![Pigsty: v4.7.0](https://img.shields.io/badge/Pigsty-v4.7.0-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
-[![Extensions: 637](https://img.shields.io/badge/extensions-637-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pigsty.io/ext/list)
+[![Extensions: 637](https://img.shields.io/badge/extensions-637-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pig.pgsty.com/ext/#catalog-count)
 
 [**pig**](https://pig.pgsty.com/intro/) is an open-source PostgreSQL and extension package manager for [mainstream](https://pigsty.io/ext/os/) (EL/Debian/Ubuntu) Linux.
 
-Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's catalog lists [637 extensions](https://pigsty.io/ext/list).
+Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's [bundled catalog](https://github.com/pgsty/pig/blob/v1.14.1/cli/ext/assets/extension.csv) contains 637 entries.
 
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
 
 ## PIG 1.14.1
+
+[Release notes](https://pig.pgsty.com/release/pig-1.14.1/) · [Downloads](https://pig.pgsty.com/download/) · [SHA-256 checksums](https://github.com/pgsty/pig/releases/download/v1.14.1/checksums.txt)
+
+Before upgrading, check restore scripts for zero-padded transaction IDs. `pig pb restore` and `pig pitr` now reject leading zeros in `--xid`. This release also detects changes in YAML key types, checks for concurrent inventory edits, and adds `pg_pinecone` for PostgreSQL 17–19.
 
 Use [Pigsty module commands](https://pig.pgsty.com/ops/) to inspect and change PostgreSQL clusters, nodes, infrastructure, etcd and Redis from one inventory. Each of the 49 changes supports a static `--plan`. During execution, the task board shows progress and PIG checks the result on the affected hosts. Start a new [Pigsty project](https://pig.pgsty.com/sty/) with `pig sty setup` and check its readiness with `pig sty check`.
 
@@ -22,7 +26,7 @@ If you use a cached extension catalog, back up any local edits before running `p
 
 ## Current catalog snapshot
 
-The extension catalog on `main` contains **637 entries**, including packaged SQL utilities. The entries map to **529** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **466** non-contrib package families.
+PIG 1.14.1 bundles **637 entries**, including packaged SQL utilities. Of these, **563** list PostgreSQL 19 support. The entries map to **529** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **466** non-contrib package families.
 
 Use `pig ext avail` to check package availability for your platform and PostgreSQL major. Run `pig ext reload` to use a newer catalog in place of the bundled snapshot.
 
@@ -74,11 +78,12 @@ You can also download the release binary or install PIG with its signing key on 
 Ubuntu 22.04/24.04/26.04, and Enterprise Linux 8/9/10. Follow the
 [APT and DNF installation instructions](https://pig.pgsty.com/install/#repository-installation).
 
-`pig` has self-update feature, you can update pig itself to the latest version with:
+On Linux, `pig update` installs a release package from the mirror. The version available through APT or YUM may differ.
 
 ```bash
-pig update                  # self-update to the latest version
-pig update -v <version>     # self-update to a specific released version
+sudo pig update             # latest release
+sudo pig update -v 1.14.1   # a specific release
+pig version                 # verify the installed version
 pig ext reload              # update extension catalog metadata only
 ```
 
@@ -357,7 +362,7 @@ For the slim and infra templates, use the `--playbook` suggested by setup for bo
 
 **Usage in Docker**
 
-Build the Debian 13 image from the repository root. The Dockerfile requests the PIG 1.14.1 DEB from the package repository. Until that package is published, or to select a different release, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
+Build the Debian 13 image from the repository root. The Dockerfile runs the installer with PIG 1.14.1 by default. To select a different release, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
 
 ```bash
 docker build -t pig-debian:13 - < Dockerfile
