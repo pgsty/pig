@@ -7,15 +7,12 @@ Generates optimized parameters from environment detection.
 package postgres
 
 import (
-	"bufio"
 	"fmt"
 	"math"
-	"os"
 	"pig/cli/ext"
 	"pig/internal/pgver"
 	"runtime"
 	"strconv"
-	"strings"
 
 	"github.com/sirupsen/logrus"
 )
@@ -216,65 +213,36 @@ func CalculateTuneParams(spec TuneSpec, prof tuneProfile, maxConn int,
 
 // DetectHardware resolves hardware specs, using user overrides where provided.
 func DetectHardware(cfg *Config, opts *TuneOptions) TuneSpec {
-	var spec TuneSpec
-
-	if opts.CPU > 0 {
-		spec.CPU = opts.CPU
-	} else {
-		spec.CPU = runtime.NumCPU()
-		if spec.CPU < 1 {
-			spec.CPU = 1
-		}
+	spec := TuneSpec{CPU: opts.CPU, MemMB: opts.MemMB, DiskGB: opts.DiskGB}
+	if spec.CPU <= 0 {
+		spec.CPU = max(1, runtime.NumCPU())
 	}
-
-	if opts.MemMB > 0 {
-		spec.MemMB = opts.MemMB
-	} else {
-		spec.MemMB = detectMemoryMB()
-		if spec.MemMB < 256 {
-			logrus.Warnf("memory detection returned %dMB, using fallback 1024MB", spec.MemMB)
-			spec.MemMB = 1024
-		}
+	if spec.MemMB <= 0 {
+		spec.MemMB = resolveMemoryMB(detectMemoryMB(), spec.CPU)
 	}
-
-	if opts.DiskGB > 0 {
-		spec.DiskGB = opts.DiskGB
-	} else {
+	if spec.DiskGB <= 0 {
 		dataDir := GetPgData(cfg)
-		spec.DiskGB = detectDiskGB(dataDir)
-		if spec.DiskGB < 1 {
-			logrus.Warnf("disk detection returned %dGB for %s, using fallback 40GB", spec.DiskGB, dataDir)
-			spec.DiskGB = 40
+		gb, err := detectDiskGB(dataDir)
+		if err != nil {
+			logrus.Warnf("cannot detect disk capacity for %q (%v), using fallback 40GB. Use --disk to override", dataDir, err)
+			gb = 40
+		} else if gb == 0 {
+			logrus.Warnf("filesystem for %q is smaller than 1 GiB, rounding up to 1GB. Check WAL sizes or override with --disk", dataDir)
+			gb = 1
 		}
+		spec.DiskGB = gb
 	}
 
 	return spec
 }
 
-// detectMemoryMB reads total memory from /proc/meminfo.
-// Returns 0 on failure.
-func detectMemoryMB() int {
-	f, err := os.Open("/proc/meminfo")
-	if err != nil {
-		logrus.Debugf("cannot open /proc/meminfo: %v", err)
-		return 0
+func resolveMemoryMB(detectedMB, cpu int) int {
+	if detectedMB > 0 {
+		return detectedMB
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "MemTotal:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				kb, err := strconv.Atoi(fields[1])
-				if err == nil {
-					return kb / 1024
-				}
-			}
-		}
-	}
-	return 0
+	estimate := cpu * 2 * 1024
+	logrus.Warnf("memory detection failed, estimating %dMB (%dC at 2 GiB per CPU). Use --mem to override", estimate, cpu)
+	return estimate
 }
 
 // ============================================================================

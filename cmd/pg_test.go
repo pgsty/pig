@@ -23,6 +23,27 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+func TestPgTuneDiskWarningKeepsJSONClean(t *testing.T) {
+	dir := t.TempDir()
+	projectFile(t, dir, "file", "", 0600)
+	args := []string{"-o", "json", "pg", "tune", "-v", "19", "-m", "8192", "-D", "file/data"}
+	run := func(want int, extra ...string) string {
+		t.Helper()
+		out, diagnostic := projectCLIStreams(t, dir, 0, "", append(args, extra...)...)
+		var result struct{ Data postgrescli.TuneResultData }
+		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Data.Hardware.DiskGB != want {
+			t.Fatalf("expected %dGB in JSON result, got %s (%v)", want, out, err)
+		}
+		return diagnostic
+	}
+	if warn := run(40); !strings.Contains(warn, "not a directory") || !strings.Contains(warn, "--disk") {
+		t.Fatalf("missing disk diagnostic: %q", warn)
+	}
+	if warn := run(500, "-d", "500"); warn != "" {
+		t.Fatalf("explicit disk override produced a warning: %q", warn)
+	}
+}
+
 func TestPgRejectsExplicitBlankDataBeforeExecution(t *testing.T) {
 	if raw := os.Getenv("PIG_TEST_PG_DATA_ARGS"); raw != "" {
 		var args []string

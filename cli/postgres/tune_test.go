@@ -1,11 +1,15 @@
 package postgres
 
 import (
+	"bytes"
 	"math"
 	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/pgver"
+	"strings"
 	"testing"
+
+	"github.com/sirupsen/logrus"
 )
 
 func TestTuneResultRejectsNonFiniteRatios(t *testing.T) {
@@ -185,6 +189,40 @@ func TestCalculateTuneParams_PG12NoExtras(t *testing.T) {
 // ============================================================================
 // Boundary & Override Tests
 // ============================================================================
+
+func TestResolveMemoryMB(t *testing.T) {
+	var diagnostics bytes.Buffer
+	previous := logrus.StandardLogger().Out
+	logrus.SetOutput(&diagnostics)
+	t.Cleanup(func() { logrus.SetOutput(previous) })
+
+	for _, tc := range []struct{ detectedMB, cpu, want int }{
+		{131072, 18, 131072},
+		{128, 4, 128}, // A small machine can still report a valid total.
+		{0, 1, 2048},
+		{0, 18, 36864},
+	} {
+		diagnostics.Reset()
+		if got := resolveMemoryMB(tc.detectedMB, tc.cpu); got != tc.want {
+			t.Errorf("resolveMemoryMB(%d, %d) = %d, want %d", tc.detectedMB, tc.cpu, got, tc.want)
+		}
+		if tc.detectedMB == 0 {
+			if !strings.Contains(diagnostics.String(), mb(tc.want)) || !strings.Contains(diagnostics.String(), "--mem") {
+				t.Errorf("missing estimate or override in warning: %q", diagnostics.String())
+			}
+		} else if diagnostics.Len() != 0 {
+			t.Errorf("unexpected warning: %q", diagnostics.String())
+		}
+	}
+}
+
+func TestDetectHardwareOverrides(t *testing.T) {
+	got := DetectHardware(nil, &TuneOptions{CPU: 8, MemMB: 32768, DiskGB: 500})
+	want := TuneSpec{CPU: 8, MemMB: 32768, DiskGB: 500}
+	if got != want {
+		t.Fatalf("hardware = %+v, want %+v", got, want)
+	}
+}
 
 func TestCalculateTuneParams_MinimalHardware(t *testing.T) {
 	spec := TuneSpec{CPU: 1, MemMB: 512, DiskGB: 10}

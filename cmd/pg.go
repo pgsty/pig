@@ -1675,7 +1675,7 @@ func registerPgTuneCommands() {
 	pgTuneCmd.Flags().IntVarP(&pgTuneCPU, "cpu", "c", 0,
 		"CPU cores (0 = auto-detect)")
 	pgTuneCmd.Flags().IntVarP(&pgTuneMem, "mem", "m", 0,
-		"total memory in MB (0 = auto-detect)")
+		"total memory in MB (0 = auto-detect, estimate 2 GiB per CPU if detection fails)")
 	pgTuneCmd.Flags().IntVarP(&pgTuneDisk, "disk", "d", 0,
 		"data disk size in GB (0 = auto-detect)")
 	pgTuneCmd.Flags().IntVarP(&pgTuneMaxConn, "max-conn", "C", 0,
