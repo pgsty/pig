@@ -17,6 +17,7 @@ import (
 
 type step struct {
 	view                    taskView
+	pgRemoveVersion         int
 	play, tags, skip, check string
 	businessRows            []string
 	direct                  targets

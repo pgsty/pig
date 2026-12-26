@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,11 +72,14 @@ func TestTemplateCatalogIsLocalAndUsesRenderer(t *testing.T) {
 	}
 }
 
-func TestRichTemplateOffersPG19AndKeepsPG18Default(t *testing.T) {
+func TestRichTemplateDistinguishesExamplesFromInstalledDefaults(t *testing.T) {
 	home := t.TempDir()
-	for _, source := range []string{"examples", "project"} {
-		if source == "project" {
-			setupFile(t, filepath.Join(home, "conf", "rich.yml"), setupTemplate)
+	for _, tc := range []struct {
+		source string
+		want   int
+	}{{"examples", 19}, {"project", 18}, {"project", 19}} {
+		if tc.source == "project" {
+			setupFile(t, filepath.Join(home, "conf", "rich.yml"), strings.Replace(setupTemplate, "pg_version: 18", "pg_version: "+strconv.Itoa(tc.want), 1))
 		}
 		r := Templates(home, "rich", "")
 		if !r.Success {
@@ -83,8 +87,24 @@ func TestRichTemplateOffersPG19AndKeepsPG18Default(t *testing.T) {
 		}
 		data := r.Data.(*TemplateData)
 		item := data.Templates[0]
-		if data.Source != source || item.PGVersion != 18 || !slices.Equal(item.SupportedPG, []int{15, 16, 17, 18, 19}) {
-			t.Fatalf("%s catalog: %s", source, r.Text())
+		if data.Source != tc.source || item.PGVersion != tc.want || !slices.Equal(item.SupportedPG, []int{15, 16, 17, 18, 19}) {
+			t.Fatalf("%s catalog: %s", tc.source, r.Text())
+		}
+	}
+}
+
+func TestStarterTemplateVersionLimits(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		want int
+	}{
+		{"meta", 19}, {"vibe", 18}, {"infra", 0},
+	} {
+		items := starterCatalog(tc.mode, 0)
+		if len(items) != 1 || items[0].PGVersion != tc.want ||
+			slices.Contains(items[0].SupportedPG, 19) != (tc.want == 19) ||
+			(len(starterCatalog(tc.mode, 19)) != 0) != (tc.want == 19) {
+			t.Errorf("%s advertised inconsistent PG versions: %+v", tc.mode, items)
 		}
 	}
 }

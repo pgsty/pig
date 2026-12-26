@@ -18,8 +18,8 @@ func TestPG19ActiveLifecycleAndDefaultVersionContract(t *testing.T) {
 	if BetaMajor != 20 {
 		t.Fatalf("expected active beta PG major to point to 20, got %d", BetaMajor)
 	}
-	if DefaultMajor != 18 {
-		t.Fatalf("expected default PG major to remain 18, got %d", DefaultMajor)
+	if DefaultMajor != 19 {
+		t.Fatalf("expected PG 19 for new installations, got %d", DefaultMajor)
 	}
 	if got := LatestMajor(); got != 19 {
 		t.Fatalf("expected latest active PG major to be 19, got %d", got)

@@ -48,6 +48,11 @@ func TestGetSourceFilesSpecialSourceMapping(t *testing.T) {
 			expected: []string{"ivorysql-6.0.tar.gz"},
 		},
 		{
+			name:     "ivorysql PG 18 kernel snapshot",
+			pkg:      "ivorysql-18",
+			expected: []string{"ivorysql-5.7-aa3bf9e36825.tar.gz"},
+		},
+		{
 			name:     "pdu alias",
 			pkg:      "pdu",
 			expected: []string{"pdu-3.0.25.12.tar.gz"},

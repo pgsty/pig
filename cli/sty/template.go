@@ -193,6 +193,9 @@ func starterCatalog(name string, pg int) []TemplateInfo {
 		major := pg
 		if major == 0 && item.name != "infra" {
 			major = pgver.DefaultMajor
+			if item.name == "vibe" {
+				major = min(major, 18)
+			}
 		}
 		info := templateInfo("", item.name, nil)
 		info.Hosts, info.IPSlots = item.hosts, item.hosts
@@ -328,7 +331,7 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 		if pg != 0 {
 			return TemplateInfo{}, unsupportedTemplateMajor(mode, pg)
 		}
-		return TemplateInfo{}, output.Fail(output.CodeStyInventoryInvalid, "could not prepare the selected template")
+		return TemplateInfo{}, output.Fail(output.StatusCodeOf(err, output.CodeStyInventoryInvalid), "could not prepare the selected template")
 	}
 	t := prepared.Document.Topology()
 	major := prepared.EffectivePGVersion
@@ -336,6 +339,7 @@ func inspectTemplate(home, name string, pg int, detail bool) (TemplateInfo, *out
 		major = 0
 	}
 	play := templateInfo(home, mode, prepared.Document)
+	play.Warnings = append(play.Warnings, prepared.Warnings...)
 	play.Hosts, play.IPSlots = len(t.Hosts), templateHostSlots(mode, t)
 	play.PGVersion, play.Purpose = major, templatePurpose(mode, t)
 	if remaining := t.Review.ExampleHosts - play.IPSlots; remaining > 0 {

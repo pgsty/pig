@@ -581,3 +581,61 @@ func TestSetupVerificationHintNeverCopiesRawFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectMajorAcrossTemplateSetupAndConfigure(t *testing.T) {
+	for _, tc := range []struct {
+		name, pin, requested, want string
+	}{
+		{"pg18-template", "18", "", "18"},
+		{"pg19-template", "19", "", "19"},
+		{"unpinned-template", "", "", ""},
+		{"explicit-override", "19", "18", "18"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := setupFixture(t, true)
+			home := opts.Init.TargetPath
+			decl := "    pg_packages: [pgsql-main]\n"
+			if tc.pin != "" {
+				decl += "    pg_version: " + tc.pin + "\n"
+			}
+			setupFile(t, filepath.Join(home, "conf/meta.yml"), strings.Replace(setupTemplate, "    pg_version: 18\n", decl, 1))
+			opts.Conf.PGVersion = tc.requested
+			s := prepareFixture(t, opts)
+			_, action := s.Confirmation()
+			if s.data.PGVersion != tc.want || tc.want != "" && (!strings.Contains(action, "PG "+tc.want) || !strings.Contains(s.configurationPlan(), "PG "+tc.want)) {
+				t.Fatalf("setup selected %q, action %q, want %q", s.data.PGVersion, action, tc.want)
+			}
+			list := Templates(home, "meta", tc.requested)
+			if !list.Success || formatOptionalPGVersion(list.Data.(*TemplateData).Templates[0].PGVersion) != tc.want {
+				t.Fatalf("unexpected template major for %s", tc.name)
+			}
+			conf := opts.Conf
+			conf.PigstyHome, conf.OutputFile = home, filepath.Join(t.TempDir(), "candidate.yml")
+			conf.Mode, conf.Region, conf.Skip = "meta", "default", true
+			r := ConfigureNative(conf)
+			if !r.Success || r.Data.(*ConfigureData).EffectivePGVersion != tc.want {
+				t.Fatalf("configure major mismatch, code %d", r.Code)
+			}
+			body := setupRead(t, conf.OutputFile)
+			if tc.want == "" && strings.Contains(body, "pg_version:") || tc.want != "" && !strings.Contains(body, "pg_version: "+tc.want) {
+				t.Fatalf("unexpected rendered major for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestSetupPreservesExistingInventory(t *testing.T) {
+	opts := setupFixture(t, true)
+	home := opts.Init.TargetPath
+	setupFile(t, filepath.Join(home, "conf/meta.yml"), strings.Replace(setupTemplate, "pg_version: 18", "pg_version: 19", 1))
+	path := filepath.Join(home, "pigsty.yml")
+	setupFile(t, path, setupTemplate)
+	s := prepareFixture(t, opts)
+	if !s.reuse || s.data.PGVersion != "" || !s.Execute(t.Context(), true).Success || setupRead(t, path) != setupTemplate {
+		t.Fatal("setup did not preserve the PG 18 inventory")
+	}
+	opts.Conf.PGVersion = "19"
+	if _, fail := PrepareSetup(opts, nil); fail == nil || fail.ExitCode() != 9 || setupRead(t, path) != setupTemplate {
+		t.Fatal("setup accepted a version change on an existing inventory")
+	}
+}

@@ -275,10 +275,8 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	if err := validateTemplateMajor(mode, requested); err != nil {
 		return nil, err
 	}
-	mutation := doc.Mutate()
-	globals := mutation.AllVars()
-	templateVersion := configureTemplatePGVersion(globals, mode)
-	major, kernel := resolveTemplatePGVersion(mode, requested, templateVersion)
+	templateVersion, clusterPin := configureTemplatePGVersion(doc, mode)
+	major, kernel := resolveTemplatePGVersion(doc, mode, requested, templateVersion)
 	scopes := templatePGScopes(doc, kernel, major)
 	// A version in a nested list of remote monitoring targets does not
 	// configure PostgreSQL on any inventory host.
@@ -300,22 +298,24 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	}
 	if requested > 0 && major != requested {
 		warnings = append(warnings, fmt.Sprintf("pg_version %d ignored: %s template pins PostgreSQL %d", requested, mode, major))
-	} else if major != templateVersion {
-		if err := setGlobalPGMajor(mutation, scopes, mode, templateVersion, major); err != nil {
+	}
+	mutation := doc.Mutate()
+	if major != templateVersion {
+		if err := setTemplateMajor(mutation, clusterPin, major); err != nil {
+			return nil, err
+		}
+		// Re-evaluate inheritance after a major edit.
+		scopes = templatePGScopes(mutation.Document(), kernel, major)
+		if err := rewritePGPackages(mutation, scopes, mode, templateVersion, major); err != nil {
 			return nil, err
 		}
 	}
-	for _, scope := range scopes {
-		if scope.rewrite == nil {
-			continue
-		}
-		if err := mutation.Set(scope.rewrite.Path, scope.major); err != nil {
-			return nil, err
-		}
+	if err := applyKernelPins(mutation, scopes); err != nil {
+		return nil, err
 	}
 	beta := pgver.IsBeta(major)
 	if beta || (mode == "pg19" && major == 19) {
-		enabled, err := configureBetaRepoModules(globals, beta)
+		enabled, err := configureBetaRepoModules(mutation.AllVars(), beta)
 		if err != nil {
 			return nil, err
 		}
@@ -327,15 +327,15 @@ func preparePGTemplate(doc *inventory.Document, mode string, requested int) (*te
 	return &templateMutationResult{Document: mutation.Document(), EffectivePGVersion: major, Warnings: warnings}, nil
 }
 
-func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old, major int) error {
+func setTemplateMajor(m *inventory.Mutation, pin *inventory.Value, major int) error {
+	if pin != nil {
+		return m.Set(pin.Path, major)
+	}
 	globals := m.AllVars()
-	if err := globals.Set("pg_version", major, insertAfterExisting(globals, "node_repo_modules")...); err != nil {
-		return err
-	}
-	if old == 0 {
-		// A template without all.vars.pg_version inherits Pigsty's default.
-		old = pgver.DefaultMajor
-	}
+	return globals.Set("pg_version", major, insertAfterExisting(globals, "node_repo_modules")...)
+}
+
+func rewritePGPackages(m *inventory.Mutation, scopes []pgScope, mode string, old, major int) error {
 	if mode == "fat" {
 		return rewriteScopedPGPackages(m, scopes, old, major, "pg_extensions", "pg_packages")
 	}
@@ -347,20 +347,34 @@ func setGlobalPGMajor(m *inventory.Mutation, scopes []pgScope, mode string, old,
 // Replace only complete aliases from roles/node_id/vars, preserving separators.
 var pgPackageToken = regexp.MustCompile(`[^,[:space:]\p{Z}\x{85}]+`)
 
-func rewriteScopedPGPackages(m *inventory.Mutation, scopes []pgScope, old, major int, keys ...string) error {
-	from, to := fmt.Sprintf("pg%d-", old), fmt.Sprintf("pg%d-", major)
-	replaceAlias := func(token string) string {
-		suffix, ok := strings.CutPrefix(token, from)
-		if ok {
-			switch suffix {
-			case "mini", "core", "full", "main", "client", "server", "devel", "basic",
-				"time", "gis", "rag", "fts", "olap", "feat", "lang", "type",
-				"util", "func", "admin", "stat", "sec", "fdw", "sim", "etl":
-				return to + suffix
-			}
+func rewritePGPackageAlias(token, from, to string) string {
+	prefix, suffix, group := strings.Cut(token, "-")
+	if from == "" {
+		// Older standalone templates may lack both a pin and role defaults.
+		if prefix != "pg18" && prefix != "pg19" {
+			return token
 		}
+	} else if prefix != from {
 		return token
 	}
+	if !group {
+		return to
+	}
+	switch suffix {
+	case "mini", "core", "full", "main", "client", "server", "devel", "basic",
+		"time", "gis", "rag", "fts", "olap", "feat", "lang", "type",
+		"util", "func", "admin", "stat", "sec", "fdw", "sim", "etl":
+		return to + "-" + suffix
+	}
+	return token
+}
+
+func rewriteScopedPGPackages(m *inventory.Mutation, scopes []pgScope, old, major int, keys ...string) error {
+	from, to := "", "pg"+strconv.Itoa(major)
+	if old > 0 {
+		from = "pg" + strconv.Itoa(old)
+	}
+	replaceAlias := func(token string) string { return rewritePGPackageAlias(token, from, to) }
 	for _, scope := range scopes {
 		if scope.major != major {
 			continue
@@ -387,13 +401,17 @@ func rewriteScopedPGPackages(m *inventory.Mutation, scopes []pgScope, old, major
 	return nil
 }
 
-func configureTemplatePGVersion(globals *inventory.MappingEditor, mode string) int {
-	value, _ := globals.Lookup("pg_version")
-	templateVersion := inventoryPGMajor(value)
-	if templateVersion == 0 && pgMajorTemplateMode.MatchString(mode) {
-		templateVersion, _ = strconv.Atoi(strings.TrimPrefix(mode, "pg"))
+func configureTemplatePGVersion(doc *inventory.Document, mode string) (int, *inventory.Value) {
+	value, _ := doc.Lookup(inventory.AllVars("pg_version"))
+	// demo/wool places its single selectable major in pg-meta, where a
+	// global --pg would have no effect. Never flatten mixed inventories.
+	if value == nil && mode == "demo/wool" && len(doc.PathsByKey("pg_version")) == 1 {
+		pin, _ := doc.Lookup(inventory.Keys("all", "children", "pg-meta", "vars", "pg_version"))
+		if major := inventoryPGMajor(pin); major > 0 {
+			return major, pin
+		}
 	}
-	return templateVersion
+	return inventoryPGMajor(value), nil
 }
 
 // Pigsty's named templates have narrower package sets than a custom inventory.
@@ -407,8 +425,10 @@ func validateTemplateMajor(mode string, requested int) error {
 		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s does not configure a PostgreSQL cluster. Omit --pg", mode)
 	case "demo/kernel":
 		return commandFailedf(output.CodeStyConfigureInvalidArgs, "template %s defines per-cluster PostgreSQL majors and does not accept --pg", mode)
-	case "vibe": // Its meta database also requires Apache AGE.
+	case "vibe", "app/insforge", "app/keycloak": // AGE, insforge_pg_utils and Keycloak stop at PG 18.
 		supported = []int{15, 16, 17, 18}
+	case "app/discourse": // Discourse requires matching majors with its upstream PG 18 image.
+		supported = []int{18}
 	case "fat", "rich", "docker", "supabase", "app/supa", "fork/pgsql", "demo/demo", "demo/saas", "ha/citus", "build/oss":
 		supported = []int{15, 16, 17, 18, 19}
 	case "app/jumpserver":
@@ -443,18 +463,27 @@ func templateKernel(mode string) string {
 }
 
 // Return the effective major and the kernel whose cluster declarations must follow it.
-func resolveTemplatePGVersion(mode string, requested, templateVersion int) (int, string) {
+func resolveTemplatePGVersion(doc *inventory.Document, mode string, requested, templateVersion int) (int, string) {
 	if pgMajorTemplateMode.MatchString(mode) {
+		if templateVersion == 0 {
+			templateVersion, _ = strconv.Atoi(strings.TrimPrefix(mode, "pg"))
+		}
 		return templateVersion, ""
 	}
 	kernel := templateKernel(mode)
 	if requested > 0 {
 		return requested, kernel
 	}
+	if templateVersion != 0 {
+		return templateVersion, ""
+	}
 	if kernel == "mysql" || kernel == "mimus" || kernel == "mssql" {
+		if len(doc.PathsByKey("pg_version")) != 0 {
+			return 0, ""
+		}
 		return forkTemplateMajors[kernel][0], kernel
 	}
-	return templateVersion, ""
+	return 0, ""
 }
 
 func validateKernelPGVersion(scopes []pgScope, mode, kernel string, requested, templateVersion int) error {

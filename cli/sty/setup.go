@@ -299,8 +299,8 @@ func (s *Setup) Confirmation() (warning, action string) {
 		parts = append(parts, "keep pigsty.yml")
 	} else {
 		parts = append(parts, s.data.Mode)
-		if s.pg != 0 {
-			parts = append(parts, fmt.Sprintf("PG %d", s.pg))
+		if pg := s.plannedPGVersion(); pg != "" {
+			parts = append(parts, "PG "+pg)
 		}
 		if !s.opts.Conf.Generate {
 			parts = append(parts, "keep template passwords")
@@ -315,14 +315,21 @@ func (s *Setup) Confirmation() (warning, action string) {
 	return warning, strings.Join(parts, " · ")
 }
 
+func (s *Setup) plannedPGVersion() string {
+	if s.data.PGVersion != "" {
+		return s.data.PGVersion
+	}
+	return formatOptionalPGVersion(s.pg) // source download still pending
+}
+
 func (s *Setup) configurationPlan() string {
 	if s.reuse {
 		return "preserve pigsty.yml and existing credentials"
 	}
 	opts := s.opts.Conf
 	steps := []string{"create pigsty.yml from " + s.data.Mode}
-	if opts.PGVersion != "" {
-		steps = append(steps, "PG "+opts.PGVersion)
+	if pg := s.plannedPGVersion(); pg != "" {
+		steps = append(steps, "PG "+pg)
 	}
 	switch {
 	case opts.Skip:

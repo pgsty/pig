@@ -192,13 +192,12 @@ func TestResolveExtensionPackagesNormalizesLegacyInfraAliases(t *testing.T) {
 		"zfs-exporter",
 	}
 	tests := []struct {
-		name     string
-		osType   string
-		osCode   string
-		ivoryOld string
+		name   string
+		osType string
+		osCode string
 	}{
-		{name: "el", osType: config.DistroEL, osCode: "el9", ivoryOld: "ivorysql5"},
-		{name: "deb", osType: config.DistroDEB, osCode: "u24", ivoryOld: "ivorysql-5"},
+		{name: "el", osType: config.DistroEL, osCode: "el9"},
+		{name: "deb", osType: config.DistroDEB, osCode: "u24"},
 	}
 
 	for _, tt := range tests {
@@ -206,14 +205,12 @@ func TestResolveExtensionPackagesNormalizesLegacyInfraAliases(t *testing.T) {
 			cleanup := withResolveAliasTestEnv(t, tt.osType, "", tt.osCode, "amd64", newEmptyTestCatalog())
 			defer cleanup()
 
-			names := append(append([]string{}, legacy...), tt.ivoryOld)
-			want := append(append([]string{}, canonical...), "ivorysql-18")
-			res := ResolveExtensionPackages(18, names, false)
+			res := ResolveExtensionPackages(18, legacy, false)
 			if len(res.NotFound) != 0 || len(res.NoPackage) != 0 {
 				t.Fatalf("unexpected resolution errors: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
 			}
-			if !reflect.DeepEqual(res.Packages, want) {
-				t.Fatalf("normalized packages = %v, want %v", res.Packages, want)
+			if !reflect.DeepEqual(res.Packages, canonical) {
+				t.Fatalf("normalized packages = %v, want %v", res.Packages, canonical)
 			}
 		})
 	}
@@ -229,13 +226,15 @@ func TestResolveExtensionPackagesStaticAliasOverridesPackageAlias(t *testing.T) 
 	cleanup := withResolveAliasTestEnv(t, config.DistroEL, "9", "el9", "amd64", newTestCatalog(ivory))
 	defer cleanup()
 
-	res := ResolveExtensionPackages(18, []string{"ivorysql"}, false)
-	want := []string{"ivorysql-18", "ivorysql-18-contrib"}
-	if len(res.NotFound) != 0 || len(res.NoPackage) != 0 {
-		t.Fatalf("unexpected resolution errors: not_found=%v no_package=%v", res.NotFound, res.NoPackage)
-	}
-	if !reflect.DeepEqual(res.Packages, want) {
-		t.Fatalf("ivorysql packages = %v, want %v", res.Packages, want)
+	for _, major := range []int{18, 19} {
+		res := ResolveExtensionPackages(major, []string{"ivorysql"}, false)
+		want := []string{fmt.Sprintf("ivorysql-%d", major), fmt.Sprintf("ivorysql-%d-contrib", major)}
+		if len(res.NotFound) != 0 || len(res.NoPackage) != 0 {
+			t.Fatalf("PG%d unexpected resolution errors: not_found=%v no_package=%v", major, res.NotFound, res.NoPackage)
+		}
+		if !reflect.DeepEqual(res.Packages, want) {
+			t.Fatalf("PG%d ivorysql packages = %v, want %v", major, res.Packages, want)
+		}
 	}
 
 	direct := ResolveExtensionPackages(18, []string{"ivorysql_ora"}, false)

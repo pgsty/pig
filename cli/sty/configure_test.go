@@ -667,8 +667,8 @@ func TestConfigureForkPGVersions(t *testing.T) {
 		mode, clusterMode       string
 		preset, requested, want int // zero want denotes an unsupported request
 	}{
-		{"fork/mssql", "mssql", 17, 0, 18}, {"mssql", "mssql", 18, 17, 17}, {"fork/mssql", "mssql", 17, 19, 0},
-		{"fork/halo", "mysql", 14, 0, 19}, {"fork/mysql", "mysql", 14, 19, 19}, {"mysql", "mysql", 14, 18, 0},
+		{"fork/mssql", "mssql", 17, 0, 17}, {"mssql", "mssql", 18, 17, 17}, {"fork/mssql", "mssql", 17, 19, 0},
+		{"fork/halo", "mysql", 14, 0, 14}, {"fork/mysql", "mysql", 14, 19, 19}, {"mysql", "mysql", 14, 18, 0},
 		{"fork/mimus", "mimus", 19, 0, 19}, {"mimus", "mimus", 19, 19, 19}, {"fork/mimus", "mimus", 19, 18, 0},
 		{"fork/oriole", "oriole", 18, 17, 17}, {"fork/oriole", "oriole", 18, 19, 0}, {"fork/pgedge", "pgedge", 18, 15, 15},
 		{"fork/pgedge", "pgedge", 18, 19, 19},
@@ -2411,7 +2411,8 @@ func TestPigstyNamedTemplateVersionBoundaries(t *testing.T) {
 		{"rich", 19, 20}, {"fat", 19, 20}, {"docker", 19, 20}, {"supabase", 19, 20}, {"app/supa", 19, 20},
 		{"demo/demo", 19, 20}, {"demo/saas", 19, 20}, {"fork/pgsql", 19, 20}, {"vibe", 18, 19},
 		{"ha/citus", 19, 20}, {"build/oss", 19, 20}, {"pg19", 19, 18},
-		{"app/jumpserver", 19, 15}, {"fork/ivory", 18, 17}, {"demo/kernel", 0, 18},
+		{"app/discourse", 18, 19}, {"app/discourse", 18, 17},
+		{"app/keycloak", 18, 19}, {"app/insforge", 18, 19}, {"app/jumpserver", 19, 15}, {"fork/ivory", 18, 17}, {"demo/kernel", 0, 18},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			doc, err := inventory.Parse("template.yml", []byte("all:\n  vars: {pg_version: 19}\n"))
@@ -2452,5 +2453,70 @@ func TestConfigurePublishRespectsInventoryLock(t *testing.T) {
 	}
 	if result := target.publish([]byte("new")); result != nil {
 		t.Fatal(result)
+	}
+}
+
+func TestConfigurePG19To18ScopedAliases(t *testing.T) {
+	const template = `all:
+  children:
+    legacy:
+      vars: {pg_cluster: pg-old, pg_version: 17, pg_packages: [pg17-main]}
+    fresh:
+      vars:
+        pg_cluster: pg-new
+        pg_packages: [pg19, pg19-main, pg17-client, vendor-pg19-addon]
+        pg_extensions: [pg19-time, pg19-feat, timescaledb, pg_repack]
+      hosts:
+        db1: {pg_version: 19, pg_packages: [pg19-main]}
+  vars:
+    node_repo_modules: node,infra,pgsql
+    pg_version: 19
+    repo_packages: [pg15-core, pg16-core, pg17-core, pg18-core, pg19-core]
+    repo_extra_packages: "{{ 'pg19-main' }}"
+`
+	for _, mode := range []string{"meta", "fat"} {
+		got, _, _, err := mutateTemplate(template, mutationOptions{Mode: mode, PGVersion: 18})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"pg_version: 18", "pg_version: 17, pg_packages: [pg17-main]", "db1: {pg_version: 19, pg_packages: [pg19-main]}",
+			"[pg18, pg18-main, pg17-client, vendor-pg19-addon]", "[pg18-time, pg18-feat, timescaledb, pg_repack]",
+			"{{ 'pg19-main' }}",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s missing %s", mode, want)
+			}
+		}
+		if strings.Contains(got, "pg19-core") != (mode == "fat") || strings.Contains(got, "beta") {
+			t.Errorf("%s rewrote an offline cache or enabled beta", mode)
+		}
+	}
+}
+
+func TestPG19ProjectPreservesClusterPins(t *testing.T) {
+	for _, tc := range []struct {
+		mode, vars    string
+		request, want int
+	}{
+		{"custom", "pg_version: 17, pg_cluster: pg-old", 0, 0},
+		{"fork/mssql", "pg_mode: mssql, pg_version: 17", 0, 0},
+		{"demo/wool", "pg_cluster: pg-meta, pg_version: 19", 18, 18},
+		{"pg18", "pg_cluster: pg-meta", 0, 18},
+		{"custom", "pg_version: '{{ local_major }}', pg_cluster: pg-meta", 0, 0},
+	} {
+		body := "all:\n  vars: {node_repo_modules: pgsql}\n  children:\n    pg-meta:\n      vars: {" + tc.vars + "}\n"
+		doc, err := inventory.Parse("template.yml", []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := preparePGTemplate(doc, tc.mode, tc.request)
+		if err != nil || result.EffectivePGVersion != tc.want {
+			t.Fatalf("%s expected PG %d, err %v", tc.mode, tc.want, err)
+		}
+		got := string(result.Document.Bytes())
+		if tc.want == 0 && got != body || tc.want == 18 && (strings.Count(got, "pg_version:") != 1 || !strings.Contains(got, "pg_version: 18")) {
+			t.Errorf("unexpected %s inventory: %s", tc.mode, got)
+		}
 	}
 }

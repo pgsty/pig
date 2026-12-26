@@ -235,8 +235,9 @@ func TestRemovalSafetyExplicitAliases(t *testing.T) {
 		}{
 			{"pg18 pg18-server pg18-core pg18-mini pg18-full pg18-main pg19-server", 14},
 			{"pgsql-server pgsql-client pg18-client postgresql pgedge ivorysql ivorysqldb orioledb-server", 18},
+			{"ivorysql ivorysqldb", 19},
 			{"babelfish babelfishpg", 17},
-			{"openhalo openhalodb openhalo-19 openhalo19", 18},
+			{"openhalo openhalodb", 18},
 			{"mimus mimus-extra", 18},
 			{"agensgraph agens", 18},
 			{"polardb polar", 15},
@@ -307,13 +308,13 @@ func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 		t.Run("confirmation_is_not_authorization", func(t *testing.T) {
 			removalSafetyBlocked(t, 18, []string{"pg_trgm"}, false, "pg_trgm")
 		})
-		for _, names := range [][]string{{OpenHaloPackage}, {"openhalo-19", OpenHaloPackage}, {"vector", OpenHaloPackage}} {
+		for _, names := range [][]string{{OpenHaloPackage}, {"openhalo", OpenHaloPackage}, {"vector", OpenHaloPackage}} {
 			for _, yes := range []bool{false, true} {
 				removalSafetyBlocked(t, 19, names, yes, names[len(names)-1])
 			}
 		}
 		t.Run("openhalo_alias_with_bundled_extension", func(t *testing.T) {
-			removalSafetyBlocked(t, 19, []string{"openhalo-19", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
+			removalSafetyBlocked(t, 19, []string{"openhalo", "aux_mysql"}, true, "aux_mysql", "openhalodb-19")
 		})
 		t.Run("mimus_group_does_not_authorize_native_packages", func(t *testing.T) {
 			for _, pkg := range []string{"mimus-19", "mimus-19-contrib"} {

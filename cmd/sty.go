@@ -121,9 +121,11 @@ and build/ in that order. Relative paths such as ha/full select that template
 directly. The conf/ prefix and .yml suffix are optional.
 
 PostgreSQL major versions: %s. Omit --pg to use the template's default.
-PG 19 preserves the template's TimescaleDB and Citus settings.
+Cluster and host pins in mixed inventories stay in place. PG 19 uses the
+regular PGDG repository and keeps TimescaleDB and Citus settings.
 Named templates reject unsupported majors. demo/kernel uses per-cluster majors
-and rejects --pg. OpenHalo and Mimus require PG 19. Babelfish defaults to PG 18.
+and rejects --pg. OpenHalo and Mimus require PG 19. The vibe, app/discourse,
+app/insforge, app/keycloak and Babelfish templates support up to PG 18.
 
 Use --skip without --ip to keep placeholder addresses. Both --skip and build/*
 templates skip SSH and sudo probes on localhost and the admin address.
@@ -196,6 +198,8 @@ func newPigstySetupCommand() *cobra.Command {
 <Home>/pigsty.yml. The default template is meta. Supply up to ten IPv4
 addresses after the template, separated by spaces or commas. Check the
 template's IP slots with pig sty template NAME. Extra addresses are rejected.
+
+Use -v for the Pigsty release and --pg for a new inventory's PostgreSQL major.
 
 Setup rejects -i/--inventory and preserves existing inventories even with
 --force. Review the hosts with pig inv desc. Complete drafts with pig inv

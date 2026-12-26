@@ -20,11 +20,11 @@ var numberedOpenHalo = regexp.MustCompile("^openhalo(db)?-?[0-9]+$")
 func OpenHaloTarget(name string) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
-	case "openhalo", "openhalodb", "openhalo-19", "openhalo19", OpenHaloPackage, "aux_mysql":
+	case "openhalo", "openhalodb", OpenHaloPackage, "aux_mysql":
 		return OpenHaloPackage, nil
 	}
 	if numberedOpenHalo.MatchString(name) {
-		return "", fmt.Errorf("unsupported OpenHalo target %q, use openhalo-19", name)
+		return "", fmt.Errorf("unsupported OpenHalo target %q, use openhalo", name)
 	}
 	return "", nil
 }

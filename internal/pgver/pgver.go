@@ -9,10 +9,9 @@ import (
 	"unicode"
 )
 
-// DefaultMajor is the recommended major used when no active installation or
-// explicit target version is supplied. It remains decoupled from the newest
-// active major so PG 18 stays the default during PG 19 rollout.
-const DefaultMajor = 18
+// DefaultMajor is the recommended major for a new installation. It is
+// independent of both the latest catalog entry and Pigsty template defaults.
+const DefaultMajor = 19
 
 var (
 	// BetaMajor is the current beta/testing major accepted by opt-in
@@ -70,7 +69,7 @@ func SupportsOS(osCode string, ver int) bool {
 
 // SupportsKernelOS includes private kernels built independently of PGDG.
 func SupportsKernelOS(osCode string, major int, kernel string) bool {
-	return SupportsOS(osCode, major) || (kernel == "ivorysql" && osCode == "el8" && major == 19)
+	return SupportsOS(osCode, major) || ((kernel == "ivorysql" || kernel == "ivorysql-contrib") && osCode == "el8" && major == 19)
 }
 
 // DefaultPGTDEMajor selects the preferred kernel recipe on the target OS.

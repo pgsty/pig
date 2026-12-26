@@ -101,8 +101,8 @@ func TestEmbeddedOpenHaloCatalog(t *testing.T) {
 		t.Fatalf("unexpected OpenHalo packages or source: %q, %q, %q", extension.RpmPkg, extension.DebPkg, extension.Source)
 	}
 	ops := extension.ToInfoData().Operations
-	if ops.Install != "pig ext add openhalo-19" || !strings.Contains(ops.Build, "pig build pkg openhalo-19") || !strings.Contains(extension.FormatInfo(), ops.Install) {
-		t.Fatalf("expected versioned OpenHalo install and build instructions, got %+v", ops)
+	if ops.Install != "pig ext add openhalo" || !strings.Contains(ops.Build, "pig build pkg openhalo") || !strings.Contains(extension.FormatInfo(), ops.Install) {
+		t.Fatalf("expected OpenHalo install and build instructions, got %+v", ops)
 	}
 	matrix := extension.GetPkgMatrix()
 	for _, osCode := range []string{"el9", "el10", "d12", "d13", "u22", "u24", "u26"} {

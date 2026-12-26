@@ -155,6 +155,16 @@ func resolveRPMBuildSpecAndPG(pkg string, reqPgVer string) (string, string, bool
 	if target, _ := ext.OpenHaloTarget(pkg); target != "" {
 		return target, "19", false
 	}
+	if base, major := kernelRecipe(pkg); base == "ivorysql-contrib" {
+		pgVer := reqPgVer
+		if pgVer == "" {
+			if major == 0 {
+				major = defaultKernelRecipeMajor(base)
+			}
+			pgVer = strconv.Itoa(major)
+		}
+		return base, pgVer, false
+	}
 
 	if ext, err := ResolvePackage(pkg); err == nil {
 		pkgName := ext.Pkg
@@ -544,6 +554,8 @@ func normalizeDebDependencyCandidates(entry string, pgVersion string) []string {
 			continue
 		}
 
+		// Kernel control templates use @PG_MAJOR@ for the same placeholder.
+		dep = strings.ReplaceAll(dep, "@PG_MAJOR@", "PGVERSION")
 		if pgVersion != "" {
 			dep = strings.ReplaceAll(dep, "PGVERSION", pgVersion)
 		}

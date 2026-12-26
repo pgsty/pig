@@ -59,6 +59,17 @@ func templatePGScopes(doc *inventory.Document, kernel string, major int) []pgSco
 	return scopes
 }
 
+func applyKernelPins(m *inventory.Mutation, scopes []pgScope) error {
+	for _, scope := range scopes {
+		if scope.rewrite != nil {
+			if err := m.Set(scope.rewrite.Path, scope.major); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s pgScope) declaresPG() bool {
 	for _, key := range []string{"pg_cluster", "pg_version", "pg_conf", "pg_packages", "pg_extensions"} {
 		if _, ok := s.vars.LookupKey(key); ok {

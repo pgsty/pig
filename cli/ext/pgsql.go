@@ -163,6 +163,7 @@ func DetectPostgres() error {
 	case config.DistroMAC:
 		searchPath = PostgresMACSearchPath
 	default:
+		Installs, PathMap, Inited = nil, nil, false
 		return fmt.Errorf("unsupported OS type: %v", config.OSType)
 	}
 
@@ -347,7 +348,7 @@ func validatePgConfigPath(path string) (string, error) {
 // PostgreSQL Binary Path Helpers (for pig pg commands)
 // ============================================================================
 
-const PgLinkPath = "/usr/pgsql" // symlink created by 'pig ext link'
+var PgLinkPath = "/usr/pgsql" // symlink created by 'pig ext link'
 
 // PgCtl returns the full path to pg_ctl
 func (p *PostgresInstall) PgCtl() string {
@@ -472,7 +473,8 @@ type MajorProbeOptions struct {
 }
 
 // ProbePostgresMajorVersion resolves the target PostgreSQL major version from
-// explicit flags, active installation, or an optional default major version.
+// explicit flags or the active installation. Package operations that supply
+// a default also check linked and installed versions before using it.
 func ProbePostgresMajorVersion(opts MajorProbeOptions) (int, error) {
 	if opts.Version != 0 && opts.PGConfig != "" {
 		err := fmt.Errorf("both pg version and pg_config path are specified, please specify only one")
@@ -511,7 +513,12 @@ func ProbePostgresMajorVersion(opts MajorProbeOptions) (int, error) {
 	}
 
 	if opts.DefaultVersion != 0 {
-		logrus.Debugf("no active PostgreSQL found, fall back to the default Major %d", opts.DefaultVersion)
+		// A PGDG installation may exist without pg_config on PATH. Use the
+		// same link and installed-major preference as local instance tools.
+		if pg, err := FindPostgres(0); err == nil && pg.MajorVersion > 0 {
+			return pg.MajorVersion, nil
+		}
+		logrus.Debugf("no PostgreSQL installation found, fall back to major %d", opts.DefaultVersion)
 		return opts.DefaultVersion, nil
 	}
 

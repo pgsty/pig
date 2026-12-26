@@ -250,10 +250,10 @@ func resolveMemoryMB(detectedMB, cpu int) int {
 // ============================================================================
 
 func resolvePgVersion(cfg *Config) int {
-	if cfg != nil && cfg.PgVersion > 0 {
-		return cfg.PgVersion
+	if major := clientMajor(cfg); major > 0 {
+		return major
 	}
-	pg, err := ext.FindPostgres(clientMajor(cfg))
+	pg, err := ext.FindPostgres(0)
 	if err == nil && pg != nil {
 		return pg.MajorVersion
 	}

@@ -493,6 +493,9 @@ func (o *operation) verifyDirect(ctx context.Context, s *step, action string) *f
 			t = t.machine.objects["node"][0]
 		}
 		params := map[string]any{"action": action, "only": o.Only, "packages": o.Packages, "modules": o.Modules, "keep": o.KeepData || !t.machine.enabled("pg_rm_data", true), "cluster": t.Cluster, "remove_backup": !o.KeepBackup && t.machine.enabled("pg_rm_backup", true)}
+		if s.pgRemoveVersion > 0 {
+			params["pg_remove_version"] = s.pgRemoveVersion
+		}
 		if action == "set-svc" || (action == "add-ins" || action == "add-cls") && t.machine.str("pg_service_provider", "") == "" {
 			params["members"] = o.x.cluster("pgsql", t.Cluster).display("")
 		}

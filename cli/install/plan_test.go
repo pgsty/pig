@@ -326,3 +326,30 @@ func TestInstallDebianVersionPrefixAndRemovalModifier(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallPlanUsesPlatformMajorAndRejectsUnavailableExtension(t *testing.T) {
+	oldCode := config.OSCode
+	t.Cleanup(func() { config.OSCode = oldCode })
+	t.Cleanup(withInstallPlanTestEnv(t, config.DistroDEB, "13", newInstallPlanCatalog(&ext.Extension{
+		Name: "age", Pkg: "age", Lead: true, DebPkg: "postgresql-$v-age", DebPg: []string{"18"},
+	})))
+	config.OSCode = "d13"
+	for _, tc := range []struct {
+		major int
+		names []string
+		want  string
+	}{
+		{0, []string{"pgsql-main"}, "postgresql-19-repack"},
+		{19, []string{"pg18-main"}, "postgresql-18-repack"},
+		{18, []string{"pgsql-main", "age"}, "postgresql-18-age"},
+	} {
+		plan, err := BuildInstallPlan(tc.major, tc.names, ext.PackagePlanOptions{})
+		if err != nil || !containsInstallResource(plan.Affects, tc.want) || !containsInstallAction(plan.Actions, tc.want) {
+			t.Fatalf("missing %s in plan: %v", tc.want, err)
+		}
+	}
+	plan, err := BuildInstallPlan(0, []string{"pgsql-main", "age"}, ext.PackagePlanOptions{})
+	if output.StatusCodeOf(err, 0) != output.CodeExtensionNoPackage || len(plan.Actions) != 0 || len(plan.Affects) != 0 {
+		t.Fatalf("PG 19 AGE must fail before package-manager execution: %v", err)
+	}
+}

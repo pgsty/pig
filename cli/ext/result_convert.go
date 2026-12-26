@@ -94,7 +94,7 @@ func (e *Extension) ToInfoData() *ExtensionInfoData {
 var simpleExtensionName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 func (e *Extension) operations() ExtensionOperations {
-	install := e.commandPackage()
+	install := e.Pkg
 	// One source package can build a separate binary package for a member.
 	if lead := getLeadExtension(e); lead.RpmPkg != e.RpmPkg || lead.DebPkg != e.DebPkg {
 		install = e.Name

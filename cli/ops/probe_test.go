@@ -1,8 +1,11 @@
 package ops
 
 import (
+	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -126,6 +129,120 @@ urllib.request.urlopen=offline
 			var ev evidence
 			if err != nil || json.Unmarshal(data, &ev) != nil || ev.Verified || tc.script == noAuth && ev.Ready {
 				t.Fatalf("postcondition not enforced: %v %s", err, data)
+			}
+		})
+	}
+}
+
+func TestPGRemovalBackupCheck(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	for _, tc := range []struct {
+		name     string
+		pin      any
+		major    int
+		existing string
+		verified bool
+	}{
+		{"old project", nil, 18, "pg-meta-18", false},
+		{"new project", nil, 19, "pg-meta-19", false},
+		{"other major", nil, 19, "pg-meta-18", true},
+		{"inventory wins", "18", 19, "pg-meta-18", false},
+		{"ignore project default when pinned", 17, 18, "pg-meta-18", true},
+		{"missing version", nil, 0, "pg-meta-18", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, tc.existing), 0700); err != nil {
+				t.Fatal(err)
+			}
+			const stub = `
+import subprocess
+subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a[0], 3, 'inactive\n', '')
+`
+			params, _ := json.Marshal(map[string]any{
+				"module":            "pgsql",
+				"action":            "del-cls",
+				"instance":          "pg-meta-1",
+				"host":              "192.0.2.10",
+				"pg_cluster":        "pg-meta",
+				"pg_version":        tc.pin,
+				"pg_remove_version": tc.major,
+				"pg_data":           dir + "/missing-data",
+				"pg_fs_main":        dir + "/missing-main",
+				"pg_fs_backup":      dir,
+				"keep":              false,
+				"remove_backup":     true,
+			})
+			cmd := exec.CommandContext(t.Context(), python, "-I", "-c", stub+probeScript)
+			cmd.Stdin = strings.NewReader(string(params))
+			data, err := cmd.CombinedOutput()
+			var ev evidence
+			if err != nil || json.Unmarshal(data, &ev) != nil || ev.Verified != tc.verified {
+				t.Fatalf("verified=%v want %v (err=%v output=%s)", ev.Verified, tc.verified, err, data)
+			}
+		})
+	}
+}
+
+func TestPGRemovalUsesProjectDefaults(t *testing.T) {
+	const defaults = "roles/pg_remove/defaults/main.yml"
+	for _, tc := range []struct {
+		name, vars, role string
+		keep, reject     bool
+		want             int
+	}{
+		{"old project", "", "pg_version: 18", false, false, 18},
+		{"new project", "", "pg_version: '19'", false, false, 19},
+		{"inventory version", ", pg_version: 17", "", false, false, 0},
+		{"keep backup", "", "", true, false, 0},
+		{"retention policy", ", pg_rm_backup: false", "", false, false, 0},
+		{"remote backup", ", pgbackrest_method: minio", "", false, false, 0},
+		{"missing defaults", "", "", false, true, 0},
+		{"unresolved default", "", "pg_version: '{{ secret_canary }}'", false, true, 0},
+		{"invalid explicit version", ", pg_version: null", "pg_version: 19", false, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			writeProjectFile(t, home, "pgsql-rm.yml", "[]")
+			if tc.role != "" {
+				writeProjectFile(t, home, defaults, tc.role)
+			}
+			x := fixture(t, "all:\n  children:\n    pg-meta:\n      hosts: {192.0.2.1: {pg_seq: 1, pg_role: primary}}\n      vars: {pg_cluster: pg-meta"+tc.vars+"}\n")
+			o, f := (Request{Home: home, Module: "pgsql", Action: "del-cls", Selector: "pg-meta", KeepBackup: tc.keep}).build(x)
+			if f != nil {
+				t.Fatal(f)
+			}
+			s := o.steps[0]
+			f = o.checkTasks(s)
+			if tc.reject {
+				if f == nil || strings.Contains(f.message, "secret_canary") {
+					t.Fatal("accepted unknown backup version or exposed role contents")
+				}
+				return
+			}
+			if f != nil {
+				t.Fatal(f)
+			}
+			if tc.want != 0 && string(s.view[defaults]) != tc.role {
+				t.Fatal("execution did not pin the defaults used by the probe")
+			}
+			o.probeTarget = func(_ context.Context, _ *target, p map[string]any) (evidence, *failure) {
+				if got, _ := p["pg_remove_version"].(int); got != tc.want {
+					t.Errorf("probe default = %d, want %d", got, tc.want)
+				}
+				return evidence{Verified: true}, nil
+			}
+			if f := o.verifyDirect(t.Context(), s, "del-cls"); f != nil {
+				t.Fatal(f)
+			}
+			if tc.want != 0 {
+				writeProjectFile(t, home, defaults, "pg_version: 17")
+				if f := o.checkTasks(s); f == nil {
+					t.Fatal("changed role version accepted after preflight")
+				}
 			}
 		})
 	}

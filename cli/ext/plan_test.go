@@ -912,11 +912,11 @@ func TestBuildRmPlanOpenHaloReplayPinning(t *testing.T) {
 		wantCommand  string
 		wantSeparate bool
 	}{
-		{"openhalo_and_pg19_server", []string{"openhalo-19", "pg19-server"}, "pig ext rm -v 19 openhalo-19 pg19-server", false},
-		{"openhalo_and_pg18_server", []string{"openhalo-19", "pg18-server"}, "pig ext rm -v 19 openhalo-19 pg18-server", false},
-		{"openhalo_and_missing", []string{"openhalo-19", "missing_ext"}, "pig ext rm -v 19 openhalo-19 missing_ext", false},
-		{"openhalo_and_pg18_ext", []string{"openhalo-19", "alpha"}, "pig ext rm -v 18 openhalo-19 alpha", true},
-		{"openhalo_and_pg19_only_ext", []string{"openhalo-19", "only19"}, "pig ext rm -v 18 openhalo-19 only19", true},
+		{"openhalo_and_pg19_server", []string{"openhalo", "pg19-server"}, "pig ext rm -v 19 openhalo pg19-server", false},
+		{"openhalo_and_pg18_server", []string{"openhalo", "pg18-server"}, "pig ext rm -v 19 openhalo pg18-server", false},
+		{"openhalo_and_missing", []string{"openhalo", "missing_ext"}, "pig ext rm -v 19 openhalo missing_ext", false},
+		{"openhalo_and_pg18_ext", []string{"openhalo", "alpha"}, "pig ext rm -v 18 openhalo alpha", true},
+		{"openhalo_and_pg19_only_ext", []string{"openhalo", "only19"}, "pig ext rm -v 18 openhalo only19", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rm, err := BuildRmPlan(18, tc.args, PackagePlanOptions{})
@@ -962,10 +962,10 @@ func TestRemovalRejectsVersionSpecAndSeparatesNoPackageRisks(t *testing.T) {
 	Catalog.ExtNameMap[noPkg.Name] = noPkg
 	Catalog.ExtPkgMap[noPkg.Pkg] = noPkg
 
-	if _, err := BuildRmPlan(18, []string{"openhalo-19=1.0", "alpha"}, PackagePlanOptions{}); err == nil {
+	if _, err := BuildRmPlan(18, []string{"openhalo=1.0", "alpha"}, PackagePlanOptions{}); err == nil {
 		t.Fatal("BuildRmPlan should reject =version specifier")
 	}
-	if res := RmExtensions(18, []string{"openhalo-19=1.0", "alpha"}, true); res.Success || res.Code != 100101 {
+	if res := RmExtensions(18, []string{"openhalo=1.0", "alpha"}, true); res.Success || res.Code != 100101 {
 		t.Fatalf("RmExtensions(=version) = %+v, want invalid args failure", res)
 	}
 

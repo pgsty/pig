@@ -30,10 +30,10 @@ var protectedRemovalRules = []protectedRemovalRule{
 	{"postgresql$v", postgresRemovalAliases + " pgsql-client", "pg$v-client"},
 	{"pgedge-$v", "pgedge", "pgedge -v $v"},
 	{"orioledb-$v", "orioledb-server", "orioledb-server -v $v"},
-	{"ivorysql-$v", "ivorysql ivorysqldb ivorysql18 ivorysql19 ivorysql5 ivorysql-5", "ivorysql -v $v"},
-	{"ivorysql-$v-contrib", "ivorysql ivorysqldb ivorysql18", "ivorysql -v $v"},
+	{"ivorysql-$v", "ivorysql ivorysqldb", "ivorysql -v $v"},
+	{"ivorysql-$v-contrib", "ivorysql ivorysqldb", "ivorysql -v $v"},
 	{"babelfish-$v", "babelfish babelfishpg", "babelfish -v $v"},
-	{OpenHaloPackage, "openhalo openhalodb openhalo-19 openhalo19", "openhalo-19"},
+	{OpenHaloPackage, "openhalo openhalodb", "openhalo"},
 	{openHaloPackagePattern, "", ""}, // Other kernel majors stay protected if a cached catalog references them.
 	{"mimus-$v", "mimus", "mimus -v $v"},
 	{"mimus-$v-contrib", "mimus", "mimus -v $v"},
@@ -125,11 +125,9 @@ func removalAliasTarget(alias string, pgVer int) (string, int) {
 		}
 	}
 	switch alias {
-	case "openhalo", "openhalodb", "openhalo-19", "openhalo19":
+	case "openhalo", "openhalodb":
 		return alias, openHaloMajor
-	case "ivorysql19":
-		return alias, 19
-	case "percona-core", "percona-main", "ivorysql5", "ivorysql-5", "ivorysql18":
+	case "percona-core", "percona-main":
 		return alias, 18 // These existing aliases explicitly pin PG 18.
 	default:
 		return alias, pgVer

@@ -298,6 +298,9 @@ func (s *Setup) loadTemplate(dir string) error {
 		s.warn(note)
 	}
 	s.data.Mode, s.data.PGVersion = mode, formatOptionalPGVersion(s.prepared.EffectivePGVersion)
+	for _, warning := range s.prepared.Warnings {
+		s.warn(warning)
+	}
 	if err := s.validateIPs(); err != nil {
 		return err
 	}

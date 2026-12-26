@@ -136,9 +136,10 @@ var extAddCmd = &cobra.Command{
 Description:
   pig ext add     pg_duckdb                  # install one extension
   pig ext add     postgis timescaledb        # install multiple extensions
-  pig ext add     pgvector pgvectorscale     # other alias: add, ins, install, a
+  pig ext add     postgis pgvector           # other alias: add, ins, install, a
   pig ext ins     pg_search -y               # auto confirm installation
-  pig ext install pgsql                      # install the default version of postgresql kernel (PG 18)
+  pig ext install pgsql                      # detected major or fresh install (PG 19)
+  pig ext add age -v 18                      # Apache AGE has no PG 19 package
   pig ext a pg19                             # install postgresql 19 kernel packages
   pig ext ins pg18                           # install postgresql 18 kernel packages
   pig ext install pg17-core                  # install postgresql 17 core packages

@@ -11,11 +11,12 @@ import (
 	"pig/internal/pgver"
 )
 
-// The first major is the default Make goal in both recipe trees. PGTDE's
-// CLI default follows the platform's available packages.
+// The first major is the CLI default for a single build. PGTDE follows
+// the platform's available packages.
 var kernelRecipeMajors = map[string][]int{
 	"pgtde": {18, 19}, "pgedge": {18, 19, 17, 16, 15},
-	"orioledb": {18, 17, 16}, "babelfish": {17, 18, 19}, "ivorysql": {19, 18, 17, 16, 15},
+	"orioledb": {18, 17, 16}, "babelfish": {17, 18, 19},
+	"ivorysql": {19, 18, 17, 16, 15}, "ivorysql-contrib": {19, 18},
 }
 
 func defaultKernelRecipeMajor(base string) int {
@@ -35,6 +36,9 @@ func kernelRecipe(pkg string) (base string, major int) {
 		return name, 0
 	}
 	base, suffix, _ := strings.Cut(name, "-")
+	if ver, ok := strings.CutSuffix(suffix, "-contrib"); base == "ivorysql" && ok {
+		base, suffix = "ivorysql-contrib", ver
+	}
 	n, err := strconv.Atoi(suffix)
 	if _, ok := kernelRecipeMajors[base]; ok && err == nil && n > 0 && strconv.Itoa(n) == suffix {
 		return base, n
@@ -87,11 +91,11 @@ func resolveBuildTarget(pkg, pgVersions string) (string, error) {
 
 func versionedKernelTarget(base string, major int, versions []int) (string, error) {
 	if len(versions) > 1 {
-		return "", fmt.Errorf("%s takes one --pg major per recipe; name each target separately, e.g. %s-%d %s-%d", base, base, versions[0], base, versions[1])
+		return "", fmt.Errorf("%s takes one --pg major per recipe, e.g. %s %s", base, kernelTargetName(base, versions[0]), kernelTargetName(base, versions[1]))
 	}
 	if len(versions) == 1 {
 		if major != 0 && major != versions[0] {
-			return "", fmt.Errorf("%s-%d conflicts with --pg %d", base, major, versions[0])
+			return "", fmt.Errorf("%s conflicts with --pg %d", kernelTargetName(base, major), versions[0])
 		}
 		major = versions[0]
 	}
@@ -101,5 +105,13 @@ func versionedKernelTarget(base string, major int, versions []int) (string, erro
 	if !slices.Contains(kernelRecipeMajors[base], major) || !pgver.SupportsKernelOS(config.OSCode, major, base) {
 		return "", fmt.Errorf("no %s recipe for PostgreSQL %d on %s", base, major, config.OSCode)
 	}
-	return fmt.Sprintf("%s-%d", base, major), nil
+	return kernelTargetName(base, major), nil
+}
+
+// Source bundle keys and Make goals use the same spelling.
+func kernelTargetName(base string, major int) string {
+	if base == "ivorysql-contrib" {
+		return fmt.Sprintf("ivorysql-%d-contrib", major)
+	}
+	return fmt.Sprintf("%s-%d", base, major)
 }

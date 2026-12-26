@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,10 +65,14 @@ func TestPigstyPackageMap(t *testing.T) {
 				if vars.Packages["java-runtime"] == "" || vars.Packages["kafka-stack"] == "" {
 					t.Fatal("missing Kafka package aliases")
 				}
-				// Installation batches use a different order from PIG's flat lists.
+				// Unnumbered category aliases follow the platform's supported default major.
+				templateMajor := pgver.DefaultMajor
+				if !pgver.SupportsOS(code, templateMajor) {
+					templateMajor = pgver.ActiveForOS(code)[0]
+				}
 				for name, batches := range map[string][]string{"node": vars.Node, "infra": vars.Infra} {
-					want := ProcessPkgName(strings.Join(batches, " "), pgver.DefaultMajor)
-					got := ResolveInstallPackages(pgver.DefaultMajor, []string{name}, false).Packages
+					want := ProcessPkgName(strings.Join(batches, " "), templateMajor)
+					got := ResolveInstallPackages(templateMajor, []string{name}, false).Packages
 					slices.Sort(want)
 					slices.Sort(got)
 					if !slices.Equal(got, want) {
@@ -85,19 +90,46 @@ func TestPigstyPackageMap(t *testing.T) {
 					}
 				}
 				for name, pattern := range vars.Packages {
-					major := pgver.DefaultMajor
-					// Pigsty renders this group with Jinja. Use the matching
-					// concrete group for the default major.
-					if name == "ivorysql" {
-						pattern = vars.Packages[fmt.Sprintf("ivorysql%d", major)]
+					major := templateMajor
+					switch name {
+					case "agensgraph", "agens", "orioledb", "orioledb-server":
+						major = 18
+					case "polar", "polardb":
+						major = 17
+					}
+					if e := catalog.ExtPkgMap[name]; e != nil && !e.Contrib {
+						// Compare on a declared major when a package is absent on the default major.
+						versions := e.DebPg
+						if family == config.DistroEL {
+							versions = e.RpmPg
+						}
+						if len(versions) > 0 && !slices.Contains(versions, strconv.Itoa(major)) {
+							major, err = strconv.Atoi(versions[0])
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
 					}
 					if fixedPG19Kernel(name) != "" {
 						major = 19
 					}
 					want := ProcessPkgName(pattern, major)
-					got := ResolveInstallPackages(major, []string{name}, false).Packages
+					res := ResolveInstallPackages(major, []string{name}, false)
+					if !pgver.SupportsOS(code, major) && strings.Contains(pattern, "$v") {
+						if !slices.Equal(res.NoPackage, []string{name}) || len(res.Packages) > 0 {
+							t.Errorf("%s should be unavailable for PG %d on %s", name, major, code)
+						}
+						continue
+					}
+					got := res.Packages
 					if !slices.Equal(got, want) {
 						t.Errorf("%s = %v, Pigsty expects %v", name, got, want)
+					}
+					if spec, ok := parseCategoryAlias(name, 0); ok && !strings.HasPrefix(name, "pgsql-") {
+						group := ResolveInstallPackages(spec.targetPG, []string{"pgsql-" + spec.category}, false)
+						if !slices.Equal(group.Packages, want) {
+							t.Errorf("pgsql-%s -v %d differs from %s", spec.category, spec.targetPG, name)
+						}
 					}
 				}
 			})
@@ -282,14 +314,12 @@ func TestPlatformAliasesNormalizesLegacyInfraPackageNames(t *testing.T) {
 		"zfs_exporter":        "zfs-exporter",
 	}
 	tests := []struct {
-		name      string
-		osType    string
-		osCode    string
-		ivoryOld  string
-		ivoryWant string
+		name   string
+		osType string
+		osCode string
 	}{
-		{name: "el", osType: config.DistroEL, osCode: "el9", ivoryOld: "ivorysql5", ivoryWant: "ivorysql-18"},
-		{name: "deb", osType: config.DistroDEB, osCode: "u24", ivoryOld: "ivorysql-5", ivoryWant: "ivorysql-18"},
+		{name: "el", osType: config.DistroEL, osCode: "el9"},
+		{name: "deb", osType: config.DistroDEB, osCode: "u24"},
 	}
 
 	for _, tt := range tests {
@@ -298,7 +328,7 @@ func TestPlatformAliasesNormalizesLegacyInfraPackageNames(t *testing.T) {
 			defer cleanup()
 
 			aliases := platformAliases(config.OSType)
-			legacyPackages := make(map[string]bool, len(legacy)+1)
+			legacyPackages := make(map[string]bool, len(legacy))
 			for oldName, canonical := range legacy {
 				legacyPackages[oldName] = true
 				if got := aliases[oldName]; got != canonical {
@@ -308,10 +338,6 @@ func TestPlatformAliasesNormalizesLegacyInfraPackageNames(t *testing.T) {
 					t.Fatalf("canonical package %s should not have an identity alias, got %q", canonical, got)
 				}
 			}
-			if got := aliases[tt.ivoryOld]; got != tt.ivoryWant {
-				t.Fatalf("legacy alias %s = %q, want %q", tt.ivoryOld, got, tt.ivoryWant)
-			}
-			legacyPackages[tt.ivoryOld] = true
 			for alias, value := range aliases {
 				for _, pkg := range strings.Fields(strings.ReplaceAll(value, ",", " ")) {
 					if legacyPackages[pkg] {
@@ -319,7 +345,7 @@ func TestPlatformAliasesNormalizesLegacyInfraPackageNames(t *testing.T) {
 					}
 				}
 			}
-			for _, canonical := range []string{"ivorysql-18", "ivorysql-18-contrib"} {
+			for _, canonical := range []string{"ivorysql-18", "ivorysql-18-contrib", "ivorysql-19", "ivorysql-19-contrib"} {
 				if got, ok := aliases[canonical]; ok {
 					t.Fatalf("canonical package %s should not have an identity alias, got %q", canonical, got)
 				}
@@ -425,10 +451,8 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 			want: map[string]string{
 				"openhalo":    "openhalodb-$v",
 				"openhalodb":  "openhalodb-$v",
-				"openhalo-19": "openhalodb-19",
-				"openhalo19":  "openhalodb-19",
-				"ivorysql":    "ivorysql-$v",
-				"ivorysqldb":  "ivorysql-$v",
+				"ivorysql":    "ivorysql-$v ivorysql-$v-contrib",
+				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfish":   "babelfish-$v",
 				"babelfishpg": "babelfish-$v",
 				"cloudberry":  "cloudberry cloudberry-backup cloudberry-pxf",
@@ -441,10 +465,8 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 			want: map[string]string{
 				"openhalo":    "openhalodb-$v",
 				"openhalodb":  "openhalodb-$v",
-				"openhalo-19": "openhalodb-19",
-				"openhalo19":  "openhalodb-19",
-				"ivorysql":    "ivorysql-$v",
-				"ivorysqldb":  "ivorysql-$v",
+				"ivorysql":    "ivorysql-$v ivorysql-$v-contrib",
+				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfish":   "babelfish-$v",
 				"babelfishpg": "babelfish-$v",
 				"cloudberry":  "cloudberry cloudberry-backup cloudberry-pxf",
@@ -462,6 +484,11 @@ func TestPlatformAliasesIncludesCanonicalForkAliases(t *testing.T) {
 			for key, want := range tt.want {
 				if got := aliases[key]; got != want {
 					t.Fatalf("unexpected alias for %s: want %q, got %q", key, want, got)
+				}
+			}
+			for _, retired := range []string{"openhalo-19", "openhalo19", "ivorysql18", "ivorysql19", "ivorysql5", "ivorysql-5"} {
+				if got, ok := aliases[retired]; ok {
+					t.Fatalf("retired versioned alias %s should not exist, got %q", retired, got)
 				}
 			}
 		})
@@ -539,7 +566,7 @@ func TestOpenHaloAndMimusMixedPackageMajors(t *testing.T) {
 			active, wantMajor int
 			kernel            string
 		}{
-			{"openhalo", 0, 18, "openhalodb-19"},
+			{"openhalo", 0, 19, "openhalodb-19"},
 			{"openhalodb", 18, 18, "openhalodb-19"},
 			{"aux_mysql", 18, 18, "openhalodb-19"},
 			{"mimus", 0, 19, "mimus-19 mimus-19-contrib"},
@@ -564,11 +591,11 @@ func TestUnknownMimusOperandPreservesPlanMajor(t *testing.T) {
 	t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "", "d13", "arm64", loadEmbeddedCatalogForTest(t)))
 	names := []string{"vector", "mimus-19-vectro"}
 	opts := PackagePlanOptions{}
-	add, err := BuildAddPlan(0, names, opts)
+	add, err := BuildAddPlan(18, names, opts)
 	if err != nil || len(add.Affects) != 1 || add.Affects[0].Name != "postgresql-18-pgvector" {
 		t.Fatalf("add: %+v, %v", add, err)
 	}
-	rm, err := BuildRmPlan(0, names, opts)
+	rm, err := BuildRmPlan(18, names, opts)
 	if err != nil || rm.Command != "pig ext rm -v 18 vector mimus-19-vectro" ||
 		len(rm.Affects) != 1 || rm.Affects[0].Name != "postgresql-18-pgvector" {
 		t.Fatalf("rm: %+v, %v", rm, err)
@@ -585,7 +612,7 @@ func TestOpenHaloPackagesResolveOnlyForThePG19Kernel(t *testing.T) {
 	} {
 		t.Run(platform.osCode, func(t *testing.T) {
 			t.Cleanup(withResolveAliasTestEnv(t, platform.osType, "", platform.osCode, "amd64", loadEmbeddedCatalogForTest(t)))
-			for _, alias := range []string{"openhalo", "openhalodb", "openhalo-19", "openhalo19", "openhalodb-19", "aux_mysql", "OpenHalo-19", "AUX_MYSQL"} {
+			for _, alias := range []string{"openhalo", "openhalodb", "openhalodb-19", "aux_mysql", "OpenHalo", "AUX_MYSQL"} {
 				result := ResolveInstallPackages(18, []string{alias}, false)
 				extResult := ResolveExtensionPackages(19, []string{alias}, false)
 				if platform.available {
@@ -599,7 +626,7 @@ func TestOpenHaloPackagesResolveOnlyForThePG19Kernel(t *testing.T) {
 					t.Errorf("%s resolved on an unsupported OS: install=%v ext=%v", alias, result.Packages, extResult.Packages)
 				}
 			}
-			for _, name := range []string{"openhalo14", "openhalo-18", "openhalodb-14", "openhalodb-18"} {
+			for _, name := range []string{"openhalo14", "openhalo-18", "openhalo-19", "openhalo19", "openhalodb-14", "openhalodb-18"} {
 				if got := ResolveInstallPackages(18, []string{name}, false); len(got.Packages) != 0 || len(got.NoPackage) != 1 {
 					t.Errorf("%s should have no package for PG18: %+v", name, got)
 				}
@@ -869,7 +896,7 @@ func TestPlatformAliasesPreservesCompatibilityForkAliases(t *testing.T) {
 				"agens":       "agensgraph-$v",
 				"polar":       "polardb-$v",
 				"openhalo":    "openhalodb-$v",
-				"ivorysqldb":  "ivorysql-$v",
+				"ivorysqldb":  "ivorysql-$v ivorysql-$v-contrib",
 				"babelfishpg": "babelfish-$v",
 			} {
 				if got := aliases[key]; got != want {
@@ -1106,9 +1133,11 @@ func TestIvorySQLPackagesByMajor(t *testing.T) {
 		major      int
 		want       string
 	}{
-		{"el8", "ivorysql", 19, "ivorysql-19"}, {"el8", "ivorysql_ora", 19, "ivorysql-19"},
-		{"el9", "ivorysql18", 19, "ivorysql-18 ivorysql-18-contrib"}, {"d13", "ivorysql19", 18, "ivorysql-19"},
-		{"d13", "ivorysqldb", 18, "ivorysql-18 ivorysql-18-contrib"}, {"el8", "pg19", 19, ""}, {"d11", "ivorysql19", 18, ""},
+		{"el9", "ivorysql", 19, "ivorysql-19 ivorysql-19-contrib"}, {"el9", "ivorysql_ora", 19, "ivorysql-19"},
+		{"el9", "ivorysql", 18, "ivorysql-18 ivorysql-18-contrib"}, {"d13", "ivorysql", 19, "ivorysql-19 ivorysql-19-contrib"},
+		{"d13", "ivorysqldb", 18, "ivorysql-18 ivorysql-18-contrib"}, {"d13", "ivorysql", 17, "ivorysql-17"},
+		{"d11", "ivorysql", 19, ""},
+		{"el9", "ivorysql18", 18, ""}, {"d13", "ivorysql19", 19, ""},
 	} {
 		t.Run(tc.code+"/"+tc.name, func(t *testing.T) {
 			family := config.DistroEL
@@ -1127,5 +1156,71 @@ func TestIvorySQLPackagesByMajor(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFreshPostgresPackageTargets(t *testing.T) {
+	catalog := loadEmbeddedCatalogForTest(t)
+	for _, tc := range []struct {
+		family, code, server, repack, timescale, age string
+		major                                        int
+	}{
+		{config.DistroDEB, "d13", "postgresql-19", "postgresql-19-repack", "postgresql-19-timescaledb-tsl", "postgresql-18-age", 19},
+		{config.DistroEL, "el9", "postgresql19-server", "pg_repack_19", "timescaledb-tsl_19", "age_18", 19},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			t.Cleanup(withResolveAliasTestEnv(t, tc.family, "", tc.code, "arm64", catalog))
+			generic := []string{"pgsql-main", "timescaledb", "pg_repack"}
+			got := ResolveInstallPackages(0, generic, false)
+			repack := slices.Index(got.Packages, tc.repack)
+			if len(got.NoPackage) != 0 || !slices.Contains(got.Packages, tc.server) || !slices.Contains(got.Packages, tc.timescale) ||
+				repack < 0 || slices.Contains(got.Packages[repack+1:], tc.repack) {
+				t.Fatalf("fresh install = %v", got.Packages)
+			}
+			numbered := []string{fmt.Sprintf("pg%d-main", tc.major), "timescaledb", "pg_repack"}
+			if ext := ResolveExtensionPackages(tc.major, numbered, true); !slices.Equal(ext.Packages, got.Packages) {
+				t.Errorf("numbered extension packages = %v, install = %v", ext.Packages, got.Packages)
+			}
+			if age := ResolveInstallPackages(18, []string{"age"}, false); !slices.Equal(age.Packages, []string{tc.age}) {
+				t.Errorf("PG 18 AGE packages = %v", age.Packages)
+			}
+			for _, raw := range []string{"age", "age=1.8.0"} {
+				if age := ResolveInstallPackages(19, []string{raw}, false); !slices.Equal(age.NoPackage, []string{raw}) || len(age.Packages) != 0 {
+					t.Errorf("PG 19 fabricated package %v for %s", age.Packages, raw)
+				}
+			}
+			pin := "age-1.8.0"
+			if tc.family == config.DistroDEB {
+				pin = "age=1.8.0*"
+			}
+			if literal := ResolveInstallPackages(19, []string{"age", "age=1.8.0"}, true); !slices.Equal(literal.Packages, []string{"age", pin}) {
+				t.Errorf("raw install returned %v", literal.Packages)
+			}
+			for _, group := range []string{"main", "time", "feat"} {
+				g := ResolveInstallPackages(18, []string{"pgsql-" + group}, false)
+				n := ResolveInstallPackages(19, []string{"pg18-" + group}, false)
+				if len(g.Packages) == 0 || !slices.Equal(g.Packages, n.Packages) {
+					t.Errorf("pg18-%s changed with the generic target", group)
+				}
+			}
+		})
+	}
+}
+
+func TestKernelPackageDefaultsDoNotInventPG19Builds(t *testing.T) {
+	t.Cleanup(withResolveAliasTestEnv(t, config.DistroDEB, "", "d13", "arm64", loadEmbeddedCatalogForTest(t)))
+	for _, tc := range []struct{ name, pkg, major string }{
+		{"agens", "agensgraph-18", "18"}, {"orioledb-server", "orioledb-18", "18"}, {"polar", "polardb-17", "17"},
+	} {
+		got := ResolveInstallPackages(0, []string{tc.name, "vector"}, false)
+		if !slices.Equal(got.Packages, []string{tc.pkg, "postgresql-" + tc.major + "-pgvector"}) {
+			t.Errorf("%s fresh install = %v", tc.name, got.Packages)
+		}
+		if req := ResolveInstallPackages(19, []string{tc.name}, false); !slices.Equal(req.NoPackage, []string{tc.name}) {
+			t.Errorf("PG 19 unexpectedly accepted %s", tc.name)
+		}
+	}
+	if req := ResolveInstallPackages(18, []string{"polar"}, false); !slices.Equal(req.NoPackage, []string{"polar"}) {
+		t.Errorf("PG 18 unexpectedly accepted polar: %+v", req)
 	}
 }

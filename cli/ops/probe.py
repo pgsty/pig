@@ -332,8 +332,11 @@ def verify_pg(action):
         if not p['keep'] and (storage.exists() or os.path.lexists(data)):
             return False
         if p.get('remove_backup') and p.get('pgbackrest_method', 'local') == 'local':
-            backup = pathlib.Path(p.get('pg_fs_backup', '/data/backups')) / (p['pg_cluster'] + '-' + str(p.get('pg_version', 18)))
-            if backup.exists():
+            major = str(p.get('pg_version', p.get('pg_remove_version', '')))
+            if not major.isdecimal() or int(major) <= 0:
+                return False
+            backup = pathlib.Path(p.get('pg_fs_backup', '/data/backups')) / (p['pg_cluster'] + '-' + major)
+            if os.path.lexists(backup):
                 return False
         return not active('patroni') and not active('postgres') and not (data / 'postmaster.pid').exists() and data.exists() == p['keep']
     if action == 'set-svc':

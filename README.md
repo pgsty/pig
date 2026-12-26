@@ -49,12 +49,11 @@ Use `pig ext avail` to check package availability for your platform and PostgreS
 curl -fsSL https://repo.pigsty.io/pig | bash
 ```
 
-Then add the PostgreSQL repository and install PostgreSQL 18 plus the [`pg_duckdb`](https://pigsty.io/ext/e/pg_duckdb) package:
+Then add the PostgreSQL repositories and install PostgreSQL with TimescaleDB.
 
 ```bash
-$ pig repo add pgsql -u       # add pgdg & pigsty repo, then update repo cache
-$ pig install pg18              # install PostgreSQL 18 kernel packages
-$ pig ext add pg_duckdb -v 18   # install the pg_duckdb extension (for current pg18)
+$ pig repo add pgsql -u             # enable the regular PGDG and Pigsty repositories
+$ pig install pgsql-main timescaledb
 ```
 
 These commands install host packages. Creating or configuring an extension inside a database is a separate PostgreSQL operation. Check the [advanced usage](#advanced-usage) for details and the [full extension catalog](https://pigsty.io/ext/list/).
@@ -198,9 +197,14 @@ You can recover backed-up repos from `/etc/apt/sources.list.d/backup` or `/etc/y
 
 **Install PostgreSQL**
 
-You can install PostgreSQL kernel packages with the top-level package installer:
+For `pig install` and `pig ext add`, use `-v 18` or `-p /path/to/pg_config` to choose the target.
+Otherwise PIG checks `pg_config` on PATH, the `/usr/pgsql` link and installed versions, preferring the latest stable installation.
+On a fresh host, generic PostgreSQL packages default to PG 19.
+Numbered aliases select their own major. Use `-v` to target other extensions in the same command.
 
 ```bash
+pig install pg19-main        # install PostgreSQL 19 with pg_repack and other essentials
+pig install pgsql-main age -v 18  # Apache AGE requires an older major
 pig install pg18             # install PostgreSQL 18 kernel packages
 pig install pg17             # install PostgreSQL 17 kernel packages
 pig install pg16-mini        # install PostgreSQL 16 minimal packages
@@ -235,7 +239,7 @@ pg<ver>-devel            pg<ver>-basic
 pg<ver>-contrib
 ```
 
-Dynamic category aliases (`pg18-gis`, `pg17-rag`, `pgsql-olap`, ...):
+Dynamic category aliases (`pg19-gis`, `pg18-rag`, `pgsql-olap`, ...):
 
 ```text
 time, gis, rag, fts, olap, feat, lang, type,
@@ -271,8 +275,7 @@ These examples use EL package names. OpenHalo and Mimus expand `$v` to `19` even
 "pg-activity":         "pg_activity"
 "pg-filedump":         "pg_filedump"
 "timescaledb-utils":   "timescaledb-tools timescaledb-event-streamer"
-"ivorysql18":          "ivorysql-18 ivorysql-18-contrib"
-"ivorysql19":          "ivorysql-19"
+"ivorysql":            "ivorysql-$v ivorysql-$v-contrib"
 "agensgraph":          "agensgraph-$v"
 "pgedge":              "pgedge-$v"
 "polardb":             "polardb-$v"
@@ -280,7 +283,6 @@ These examples use EL package names. OpenHalo and Mimus expand `$v` to `19` even
 "orioledb-server":     "orioledb-$v"
 "openhalo":            "openhalodb-$v"
 "openhalodb":          "openhalodb-$v"
-"openhalo-19":         "openhalodb-19"
 "mimus":               "mimus-$v mimus-$v-contrib"
 "percona-core":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18"
 "percona-main":        "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18,percona-postgis35_18,percona-postgis35_18-client,percona-postgis35_18-utils,percona-pgvector_18,percona-wal2json18,percona-pg_repack18,percona-pgaudit18,percona-pgaudit18_set_user,percona-pg_stat_monitor18,percona-pg_gather"
@@ -356,6 +358,10 @@ pig sty deploy         # start deployment immediately
 pig sty status         # check declared service endpoints
 ```
 
+When generating a new inventory, `sty setup` and `sty conf` follow the installed template's default (PG 19 for general templates).
+Use `--pg 18` to select another supported major. In `sty setup`, `-v` selects the Pigsty release.
+Setup preserves an existing `pigsty.yml`. To compare a new candidate, use `pig sty conf meta --pg 19 -O candidate.yml`.
+
 For custom projects, use `pig sty init`, `pig sty boot`, and `pig sty conf -g` in place of setup.
 For the slim and infra templates, use the `--playbook` suggested by setup for both preview and deployment.
 
@@ -423,9 +429,6 @@ The macOS binary can query the catalog and operate on supported local files such
 | **d13**  | Debian 13 (`trixie`)              | PG 19 - 15 | PG 19 - 15 |
 | **d12**  | Debian 12 (`bookworm`)            | PG 19 - 15 | PG 19 - 15 |
 | **el8**  | RHEL 8 / Rocky8 / Alma8 / ...     | PG 18 - 15 | PG 18 - 15 |
-
-
-EL8 also has IvorySQL 19 packages on both architectures. The EL8 row lists standard PostgreSQL packages.
 
 --------
 

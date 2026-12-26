@@ -331,8 +331,8 @@ var commonAliases = map[string]string{
 	"agens":               "agensgraph-$v",
 	"polardb":             "polardb-$v",
 	"polar":               "polardb-$v",
-	"ivorysql":            "ivorysql-$v",
-	"ivorysqldb":          "ivorysql-$v",
+	"ivorysql":            "ivorysql-$v ivorysql-$v-contrib",
+	"ivorysqldb":          "ivorysql-$v ivorysql-$v-contrib",
 	"babelfish":           "babelfish-$v",
 	"babelfishpg":         "babelfish-$v",
 	"orioledb":            "orioledb-$v",
@@ -400,17 +400,9 @@ func platformAliases(distroCode string) map[string]string {
 		aliases = map[string]string{}
 	}
 
-	if _, ok := aliases["ivorysql"]; ok {
-		for _, major := range []int{18, 19} {
-			name := fmt.Sprintf("ivorysql%d", major)
-			aliases[name] = ivorySQLGroup(osCode, major)
-		}
-	}
 	if privatePG19AvailableOn(osCode) {
 		aliases["openhalo"] = openHaloPackagePattern
 		aliases["openhalodb"] = openHaloPackagePattern
-		aliases["openhalo-19"] = OpenHaloPackage
-		aliases["openhalo19"] = OpenHaloPackage
 	}
 	if mimusAvailableOn(osCode) {
 		aliases["mimus"] = mimusKernelPackages
@@ -446,7 +438,6 @@ var elAliasMap = map[string]string{
 	"pg-activity":    "pg_activity",
 	"pg-filedump":    "pg_filedump",
 	"pgformatter":    "pgFormatter",
-	"ivorysql5":      "ivorysql-18",
 	"supabase":       "pg_tle_$v,pgvector_$v,pg_cron_$v,pgsodium_$v,pg_graphql_$v,pg_jsonschema_$v,wrappers_$v,vault_$v,pgjwt_$v,pgsql_http_$v,pg_net_$v,supautils_$v,index_advisor_$v,safeupdate_$v,pg_plan_filter_$v",
 	"pgtde":          "pgtde-$v,pgtde-$v-contrib",
 	"percona-core":   "percona-postgresql18,percona-postgresql18-server,percona-postgresql18-contrib,percona-postgresql18-plperl,percona-postgresql18-plpython3,percona-postgresql18-pltcl,percona-pg_tde18",
@@ -480,7 +471,6 @@ var debAliasMap = map[string]string{
 	"java-runtime":   "openjdk-17-jre-headless",
 	"pg_activity":    "pg-activity",
 	"pg_filedump":    "postgresql-filedump",
-	"ivorysql-5":     "ivorysql-18",
 	"supabase":       "postgresql-$v-pg-tle,postgresql-$v-pg-graphql,postgresql-$v-pg-jsonschema,postgresql-$v-wrappers,postgresql-$v-pgvector,postgresql-$v-cron,postgresql-$v-pgsodium,postgresql-$v-vault,postgresql-$v-pgjwt,postgresql-$v-http,postgresql-$v-pg-net,postgresql-$v-supautils,postgresql-$v-index-advisor,postgresql-$v-pg-safeupdate,postgresql-$v-pg-plan-filter",
 	"pgtde":          "pgtde-$v pgtde-$v-contrib",
 	"percona-core":   "percona-postgresql-18 percona-postgresql-client-18 percona-postgresql-plperl-18 percona-postgresql-plpython3-18 percona-postgresql-pltcl-18 percona-pg-tde18",

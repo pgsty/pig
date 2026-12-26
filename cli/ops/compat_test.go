@@ -142,6 +142,9 @@ func TestModuleCompatibilityLegacyTasks(t *testing.T) {
 			s := o.steps[0]
 			writeProjectFile(t, home, s.play, "[]")
 			writeProjectFile(t, home, tc.path, tc.src)
+			if tc.module == "pgsql" {
+				writeProjectFile(t, home, pgRemoveDefaults, "pg_version: 18\n")
+			}
 			if f := o.checkTasks(s); f != nil {
 				t.Fatal(f)
 			}
@@ -155,7 +158,7 @@ func TestModuleCompatibilityLegacyTasks(t *testing.T) {
 				}
 			}
 			writeProjectFile(t, home, tc.path, got)
-			if f := o.checkTasks(s); f != nil || len(s.view) > 0 {
+			if f := o.checkTasks(s); f != nil || s.view[tc.path] != nil {
 				t.Fatal("native tasks should not be replaced", f)
 			}
 			writeProjectFile(t, home, tc.path, strings.Replace(tc.src, "delegate_to:", "unknown_delegate:", 1)+"\n# stdin: url_password: secret-canary")

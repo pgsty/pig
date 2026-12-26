@@ -3,6 +3,8 @@ package postgres
 import (
 	"bytes"
 	"math"
+	"os"
+	"path/filepath"
 	"pig/cli/ext"
 	"pig/internal/output"
 	"pig/internal/pgver"
@@ -164,9 +166,20 @@ func TestResolvePgVersionFallsBackToDefaultMajor(t *testing.T) {
 		ext.Postgres = oldPostgres
 	})
 
-	got := resolvePgVersion(&Config{PgData: t.TempDir(), DbSU: dbsu})
-	if got != 18 {
+	cfg := &Config{PgData: t.TempDir(), DbSU: dbsu}
+	if got := resolvePgVersion(cfg); got != pgver.DefaultMajor {
 		t.Fatalf("resolvePgVersion fallback = %d, want %d", got, pgver.DefaultMajor)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.PgData, "PG_VERSION"), []byte("17\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ext.Active = &ext.PostgresInstall{MajorVersion: 19}
+	if got := resolvePgVersion(cfg); got != 17 {
+		t.Fatalf("ignored PG_VERSION without matching tools: %d", got)
+	}
+	cfg.PgVersion = 18
+	if got := resolvePgVersion(cfg); got != 18 {
+		t.Fatalf("ignored explicit major: %d", got)
 	}
 }
 

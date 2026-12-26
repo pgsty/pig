@@ -203,6 +203,11 @@ func (o *operation) checkUserTasks(s *step) *failure {
 }
 
 func (o *operation) checkPostgresTasks(s *step) *failure {
+	if s.play == "pgsql-rm.yml" && !o.KeepBackup {
+		if f := o.pinPGRemoveVersion(s); f != nil {
+			return f
+		}
+	}
 	d := o.declaration
 	init := s.play == "pgsql.yml" && s.tags == ""
 	if init || d != nil && d.key == "pg_users" {

@@ -5,13 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
 
 // A compatibility view exists only for one step. Keep the project's play,
-// roles and templates, replacing only the legacy tasks selected below. Never
+// roles and templates, pinning defaults and adapting selected legacy tasks. Never
 // write through a link, copy an inventory, or modify the project in place.
 type taskView map[string][]byte
 
@@ -19,11 +20,49 @@ const (
 	userTasks        = "roles/pgsql/tasks/user.yml"
 	pgRegister       = "roles/pg_monitor/tasks/register_grafana.yml"
 	pgDeregister     = "roles/pg_remove/tasks/grafana.yml"
+	pgRemoveDefaults = "roles/pg_remove/defaults/main.yml"
 	infraRegister    = "roles/infra/tasks/register.yml"
 	grafanaTasksFile = "roles/infra/tasks/grafana.yml"
 	etcdTasks        = "roles/etcd/tasks/main.yml"
 	redisRemoveTasks = "roles/redis_remove/tasks/main.yml"
 )
+
+// The observation play does not load pg_remove. Pin the role defaults used
+// by the removal play when any local backup inherits its major from them.
+func (o *operation) pinPGRemoveVersion(s *step) *failure {
+	needDefault := false
+	for _, t := range s.direct {
+		m := t.machine
+		if !m.enabled("pg_rm_backup", true) || m.str("pgbackrest_method", "local") != "local" {
+			continue
+		}
+		if m.fields["pg_version"] == nil {
+			needDefault = true
+		} else if major := m.number("pg_version", 0); major <= 0 || strconv.Itoa(major) != m.str("pg_version", "") {
+			return badConfig("set a numeric pg_version to verify local backup removal")
+		}
+	}
+	if !needDefault {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(o.Home, pgRemoveDefaults))
+	var defaults struct {
+		Version string `yaml:"pg_version"`
+	}
+	if err != nil || yaml.Unmarshal(raw, &defaults) != nil {
+		return dependency("cannot read pg_remove defaults to verify local backup removal")
+	}
+	major, err := strconv.Atoi(defaults.Version)
+	if err != nil || major <= 0 || strconv.Itoa(major) != defaults.Version {
+		return dependency("cannot resolve pg_remove default, set pg_version in the inventory")
+	}
+	if s.pgRemoveVersion != 0 && s.pgRemoveVersion != major {
+		return conflict("pg_remove default version changed during preflight")
+	}
+	s.pgRemoveVersion = major
+	s.view[pgRemoveDefaults] = raw
+	return nil
+}
 
 func (b runner) playArgs(s *step, forks int) ([]string, *failure) {
 	args := s.args(forks)

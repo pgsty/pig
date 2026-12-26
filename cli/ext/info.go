@@ -149,25 +149,17 @@ func (e *Extension) GetExtraBool(key string) bool {
 	return false
 }
 
-// Use the canonical kernel alias in install and build examples.
-func (e *Extension) commandPackage() string {
-	if e.Pkg == "openhalo" {
-		return "openhalo-19"
-	}
-	return e.Pkg
-}
-
 // GetBuildCommand returns the BUILD command with appropriate comment
 func (e *Extension) GetBuildCommand() string {
 	hasRpm := e.GetExtraBool("rpm")
 	hasDeb := e.GetExtraBool("deb")
 
 	if hasRpm && hasDeb {
-		return fmt.Sprintf("pig build pkg %s;  # build rpm / deb", e.commandPackage())
+		return fmt.Sprintf("pig build pkg %s;  # build rpm / deb", e.Pkg)
 	} else if hasRpm {
-		return fmt.Sprintf("pig build pkg %s;  # build rpm", e.commandPackage())
+		return fmt.Sprintf("pig build pkg %s;  # build rpm", e.Pkg)
 	} else if hasDeb {
-		return fmt.Sprintf("pig build pkg %s;  # build deb", e.commandPackage())
+		return fmt.Sprintf("pig build pkg %s;  # build deb", e.Pkg)
 	}
 	return "# no building spec available"
 }

@@ -171,7 +171,7 @@ func TestResolveBetaPgsqlCategoryAliasUsesLatestStableDEBTemplate(t *testing.T) 
 	}
 }
 
-func TestResolvePG19CategoryAliasUsesNativeMatrixAndDefault18(t *testing.T) {
+func TestResolvePG19CategoryAliasUsesNativeMatrixAndDefault19(t *testing.T) {
 	extOnly18 := newTestCategoryExt(100, "timescaledb", "timescaledb", "TIME", []string{
 		"el9i:19:M:f:0::",
 		"el9i:18:A:f:1:P:2.31.0",
@@ -186,16 +186,15 @@ func TestResolvePG19CategoryAliasUsesNativeMatrixAndDefault18(t *testing.T) {
 	})
 	extBoth.RpmPkg, extBoth.RpmRepo, extBoth.RpmPg = "pg_cron_$v", "PGDG", []string{"19", "18"}
 
-	t.Run("el9 default pgsql-time uses PG18 while explicit PG19 uses PG19 matrix", func(t *testing.T) {
+	t.Run("el9 defaults to PG19 without borrowing PG18 entries", func(t *testing.T) {
 		cleanup := withCategoryAliasTestEnv(t, config.DistroEL, "el9", "amd64", []*Extension{extOnly18, extBoth})
 		defer cleanup()
 
 		defPkgs := ResolveExtensionPackages(0, []string{"pgsql-time"}, false).Packages
-		if !reflect.DeepEqual(defPkgs, []string{"timescaledb-tsl_18", "pg_cron_18"}) {
-			t.Fatalf("default pgsql-time = %v, want PG18 packages", defPkgs)
+		if !reflect.DeepEqual(defPkgs, []string{"pg_cron_19"}) {
+			t.Fatalf("default pgsql-time = %v, want PG19 packages", defPkgs)
 		}
-
-		pg19Res := ResolveExtensionPackages(19, []string{"pg19-time"}, false)
+		pg19Res := ResolveExtensionPackages(18, []string{"pg19-time"}, false)
 		if !reflect.DeepEqual(pg19Res.Packages, []string{"pg_cron_19"}) {
 			t.Fatalf("pg19-time = %v, want [pg_cron_19]", pg19Res.Packages)
 		}
@@ -259,7 +258,8 @@ func TestResolvePgsqlCategoryAliasUsesTargetVersion(t *testing.T) {
 	}{
 		{name: "pgsql explicit target", pgVer: 17, alias: "pgsql-time", want: []string{"pg_cron_17", "pg17_only_17"}},
 		{name: "numbered alias", pgVer: 17, alias: "pg17-time", want: []string{"pg_cron_17", "pg17_only_17"}},
-		{name: "pgsql default target", pgVer: 0, alias: "pgsql-time", want: []string{"pg_cron_18", "pg_topn_18"}},
+		{name: "pgsql explicit PG18", pgVer: 18, alias: "pgsql-time", want: []string{"pg_cron_18", "pg_topn_18"}},
+		{name: "numbered PG18 on PG19", pgVer: 19, alias: "pg18-time", want: []string{"pg_cron_18", "pg_topn_18"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 

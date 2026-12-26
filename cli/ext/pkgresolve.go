@@ -181,7 +181,26 @@ func packageMajor(major int, names []string) int {
 	if slices.ContainsFunc(names, isPGTDEPackage) {
 		return pgver.DefaultPGTDEMajor(config.OSCode)
 	}
-	return pgver.DefaultMajor
+	major = pgver.DefaultMajor
+	for _, name := range names {
+		if limit := kernelMajorLimit(name); limit != 0 {
+			major = min(major, limit)
+		}
+	}
+	return major
+}
+
+// These kernels have no PG 19 build. Keep their aliases on the last
+// supported major on a fresh host, and reject newer selections.
+func kernelMajorLimit(raw string) int {
+	name, _ := splitNameVersion(raw, true)
+	switch name {
+	case "agens", "agensgraph", "orioledb", "orioledb-server":
+		return 18
+	case "polar", "polardb":
+		return 17
+	}
+	return 0
 }
 
 func fixedPG19Kernel(raw string) string {
@@ -200,6 +219,9 @@ func privatePG19AvailableOn(osCode string) bool {
 }
 
 func validateKernelPackage(name string, major, explicitPG int) error {
+	if limit := kernelMajorLimit(name); limit != 0 && major > limit {
+		return fmt.Errorf("%w for PostgreSQL %d", unavailableInstallPackages{name}, major)
+	}
 	if isMimusPackage(name) {
 		if explicitPG != 0 && explicitPG != mimusMajor {
 			return fmt.Errorf("%s requires PostgreSQL %d, got %d", name, mimusMajor, explicitPG)
@@ -229,8 +251,8 @@ func ivorySQLGroup(osCode string, major int) string {
 	if major < 15 || major > 19 || !pgver.SupportsKernelOS(osCode, major, "ivorysql") {
 		return ""
 	}
-	if major == 18 {
-		return "ivorysql-18 ivorysql-18-contrib"
+	if major >= 18 {
+		return fmt.Sprintf("ivorysql-%d ivorysql-%d-contrib", major, major)
 	}
 	return fmt.Sprintf("ivorysql-%d", major)
 }
@@ -395,6 +417,17 @@ func splitNameVersion(raw string, parse bool) (name string, version string) {
 // packaged only on the other family. Keep category selection and catalog
 // availability independent of these names.
 func (e *Extension) explicitPackageName(pgVer int) string {
+	// A package pattern alone does not imply a build for every stable major.
+	// Use the distro's declared versions, independently of category visibility.
+	if pgver.IsActive(pgVer) {
+		versions := e.RpmPg
+		if config.OSType == config.DistroDEB {
+			versions = e.DebPg
+		}
+		if len(versions) != 0 && !slices.Contains(versions, strconv.Itoa(pgVer)) {
+			return ""
+		}
+	}
 	if name := e.PackageName(pgVer); name != "" {
 		return name
 	}

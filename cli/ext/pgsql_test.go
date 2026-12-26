@@ -136,15 +136,16 @@ func TestLatestInstallPrefersStableOverBetaAndLegacy(t *testing.T) {
 	}
 }
 
-func TestPGTDEExplicitActiveAndFallbackVersions(t *testing.T) {
-	oldSearch, oldType, oldCode := PostgresElSearchPath, config.OSType, config.OSCode
+func TestPackageExplicitActiveDiscoveredAndFallbackVersions(t *testing.T) {
+	oldSearch, oldLink, oldType, oldCode := PostgresElSearchPath, PgLinkPath, config.OSType, config.OSCode
 	oldActive, oldPG, oldInstalls, oldPaths, oldInited := Active, Postgres, Installs, PathMap, Inited
 	t.Cleanup(func() {
-		PostgresElSearchPath, config.OSType, config.OSCode = oldSearch, oldType, oldCode
+		PostgresElSearchPath, PgLinkPath, config.OSType, config.OSCode = oldSearch, oldLink, oldType, oldCode
 		Active, Postgres, Installs, PathMap, Inited = oldActive, oldPG, oldInstalls, oldPaths, oldInited
 	})
 	root := t.TempDir()
 	PostgresElSearchPath = nil
+	PgLinkPath = filepath.Join(root, "missing-link")
 	config.OSType, config.OSCode = config.DistroEL, "el9"
 	t.Setenv("PATH", root)
 	probe := func(opts MajorProbeOptions, names []string, want int) {
@@ -156,7 +157,7 @@ func TestPGTDEExplicitActiveAndFallbackVersions(t *testing.T) {
 	}
 	names := []string{"pgtde", "vector"}
 	probe(MajorProbeOptions{}, names, 19)
-	probe(MajorProbeOptions{}, []string{"vector"}, 18)
+	probe(MajorProbeOptions{}, []string{"vector"}, 19)
 	if err := os.Mkdir(filepath.Join(root, "extension"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,21 @@ func TestPGTDEExplicitActiveAndFallbackVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe(MajorProbeOptions{}, names, 18)
+	probe(MajorProbeOptions{}, []string{"vector"}, 18)
 	probe(MajorProbeOptions{PGConfig: path}, names, 18)
+	// Neither PATH nor a new-install default should hide a prior PGDG install.
+	dir := filepath.Join(root, "pg-18")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, filepath.Join(dir, "pg_config")); err != nil {
+		t.Fatal(err)
+	}
+	PostgresElSearchPath = []string{filepath.Join(root, "pg-%s", "pg_config")}
+	probe(MajorProbeOptions{}, []string{"vector"}, 18)
+	if Active != nil || Postgres == nil || Postgres.MajorVersion != 18 {
+		t.Fatal("expected a discovered installation outside PATH")
+	}
 	probe(MajorProbeOptions{Version: 19}, names, 19)
 	config.OSCode = "el8"
 	if _, err := (MajorProbeOptions{Version: 19}).ProbePackageVersion(names); err == nil {

@@ -51,12 +51,6 @@ var SpecialSourceMapping = map[string][]string{
 	"cloudberry":        cloudberrySourceBundle,
 	"cloudberry-backup": {"apache-cloudberry-backup-2.1.0-incubating-src.tar.gz"},
 	"cloudberry-pxf":    cloudberryPXFSourceBundle,
-	"ivorysql":          {"ivorysql-6.0.tar.gz"},
-	"ivorysql-19":       {"ivorysql-6.0.tar.gz"},
-	"ivorysql-18":       {"ivorysql-5.6.tar.gz"},
-	"ivorysql-17":       {"ivorysql-4.6.tar.gz"},
-	"ivorysql-16":       {"ivorysql-3.4.tar.gz"},
-	"ivorysql-15":       {"ivorysql-2.3.tar.gz"},
 	"babelfish-19":      {"babelfish-19-19.0-7.0.0~alpha1.tar.gz"},
 	"pgedge-19":         pgedgeSources("postgresql-19.0.tar.gz"),
 	"babelfish":         {"babelfish-17-17.11-5.7.0.tar.gz"},
@@ -94,6 +88,16 @@ var SpecialSourceMapping = map[string][]string{
 		"graphblas-10.2.0.tar.gz",
 		"lagraph-1.2.1.tar.gz",
 	},
+
+	"ivorysql":            {"ivorysql-6.0.tar.gz"},
+	"ivorysql-19":         {"ivorysql-6.0.tar.gz"},
+	"ivorysql-18":         {"ivorysql-5.7-aa3bf9e36825.tar.gz"},
+	"ivorysql-17":         {"ivorysql-4.6.tar.gz"},
+	"ivorysql-16":         {"ivorysql-3.4.tar.gz"},
+	"ivorysql-15":         {"ivorysql-2.3.tar.gz"},
+	"ivorysql-contrib":    {"ivorysql-19-contrib-6.0-sources.tar.gz"},
+	"ivorysql-19-contrib": {"ivorysql-19-contrib-6.0-sources.tar.gz"},
+	"ivorysql-18-contrib": {"ivorysql-18-contrib-5.7-sources.tar.gz"},
 
 	// Multi-version PostgreSQL source packages
 	"libpgfeutils": {
@@ -173,7 +177,7 @@ func sourceTarget(name string) (string, error) {
 		if !slices.Contains(kernelRecipeMajors[base], major) {
 			return "", fmt.Errorf("no %s sources for PostgreSQL %d", base, major)
 		}
-		return fmt.Sprintf("%s-%d", base, major), nil
+		return kernelTargetName(base, major), nil
 	}
 	return name, nil
 }

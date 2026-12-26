@@ -82,7 +82,8 @@ func TestInstallOpenHaloVersionSelection(t *testing.T) {
 	}{
 		{"openhalo", "openhalodb-19", 0, false, false},
 		{"aux_mysql", "openhalodb-19", 0, false, false},
-		{"openhalo-19", "requires PostgreSQL 19", 18, false, true},
+		{"openhalo", "requires PostgreSQL 19", 18, false, true},
+		{"openhalo-19", "unsupported OpenHalo", 0, false, true},
 		{"openhalodb-14=1.0", "unsupported OpenHalo", 0, false, true},
 		{"openhalodb-18", "openhalodb-18", 18, true, false},
 	} {
