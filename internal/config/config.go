@@ -182,7 +182,7 @@ func PackageManagerCmd() string {
 // This matches the format used in Makefile: date -u +'%Y-%m-%dT%H:%M:%SZ'
 var (
 	PigVersion    = "1.14.1"
-	PigstyVersion = "4.7.0"
+	PigstyVersion = "4.7.1"
 	Branch        = "main"        // Will be set during release build
 	Revision      = "HEAD"        // Will be set to commit hash during release build
 	BuildDate     = "development" // Will be set to RFC3339 format during release build
