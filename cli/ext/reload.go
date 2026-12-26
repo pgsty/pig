@@ -16,14 +16,21 @@ func ReloadCatalogResult(mirror ...bool) *output.Result {
 	useMirror := len(mirror) > 0 && mirror[0]
 	urls := extensionCatalogURLs(useMirror)
 
-	// Success criteria: downloaded content must be a valid extension catalog.
+	// A fast mirror may still serve a previous release. Reject it before
+	// the first valid response wins and replaces the existing cache.
 	var extNum int
 	validate := func(content []byte) error {
+		if version := supersededCatalogVersion(content); version != "" {
+			return fmt.Errorf("mirror still serves the superseded %s catalog", version)
+		}
 		ec := &ExtensionCatalog{DataPath: "downloaded"}
 		if err := ec.Load(content); err != nil {
 			return fmt.Errorf("failed to validate extension catalog: %w", err)
 		}
 		extNum = ec.ExtensionCount()
+		if extNum == 0 {
+			return errors.New("downloaded catalog contains no extensions")
+		}
 		return nil
 	}
 

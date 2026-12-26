@@ -66,7 +66,7 @@ func TestInstallPlanUsesConfiguredCatalog(t *testing.T) {
 	}
 }
 
-func TestInstallOpenHaloVersionSelection(t *testing.T) {
+func TestInstallKernelAliasVersionSelection(t *testing.T) {
 	oldPlan, oldRaw, oldVersion, oldPath := installPlan, installNoTranslation, installPgVer, installPgConfig
 	oldOS, oldCode, oldFormat, oldDir, oldCatalog := config.OSType, config.OSCode, config.OutputFormat, config.ConfigDir, ext.Catalog
 	t.Cleanup(func() {
@@ -84,6 +84,12 @@ func TestInstallOpenHaloVersionSelection(t *testing.T) {
 		{"aux_mysql", "openhalodb-19", 0, false, false},
 		{"openhalo", "requires PostgreSQL 19", 18, false, true},
 		{"openhalo-19", "unsupported OpenHalo", 0, false, true},
+		{"ivorysql18", "ivorysql -v 18", 0, false, true},
+		{"ivorysql19=6.0", "ivorysql -v 19", 0, false, true},
+		{"ivorysql-5", "ivorysql -v 18", 0, false, true},
+		{"ivorysql5", "ivorysql -v 18", 0, false, true},
+		{"ivorysql18", "ivorysql18", 0, true, false},
+		{"ivorysql-19", "ivorysql-19", 0, false, false},
 		{"openhalodb-14=1.0", "unsupported OpenHalo", 0, false, true},
 		{"openhalodb-18", "openhalodb-18", 18, true, false},
 	} {

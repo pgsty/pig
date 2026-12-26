@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"pig/cli/ext"
+	"pig/internal/config"
 	"pig/internal/output"
 	"pig/internal/pgver"
 	"strings"
@@ -154,6 +155,9 @@ func TestCalculateTuneParams_PG19OmitsRemovedIOWorkers(t *testing.T) {
 
 func TestResolvePgVersionFallsBackToDefaultMajor(t *testing.T) {
 	dbsu := withCurrentUserAsDBSU(t)
+	oldCode, oldLink := config.OSCode, ext.PgLinkPath
+	config.OSCode, ext.PgLinkPath = "el9", t.TempDir()
+	t.Cleanup(func() { config.OSCode, ext.PgLinkPath = oldCode, oldLink })
 	oldInited, oldInstalls, oldActive, oldPostgres := ext.Inited, ext.Installs, ext.Active, ext.Postgres
 	ext.Inited = true
 	ext.Installs = map[int]*ext.PostgresInstall{}
@@ -169,6 +173,10 @@ func TestResolvePgVersionFallsBackToDefaultMajor(t *testing.T) {
 	cfg := &Config{PgData: t.TempDir(), DbSU: dbsu}
 	if got := resolvePgVersion(cfg); got != pgver.DefaultMajor {
 		t.Fatalf("resolvePgVersion fallback = %d, want %d", got, pgver.DefaultMajor)
+	}
+	config.OSCode = "el8"
+	if got := resolvePgVersion(cfg); got != 18 {
+		t.Fatalf("EL 8 fallback = %d, want 18", got)
 	}
 	if err := os.WriteFile(filepath.Join(cfg.PgData, "PG_VERSION"), []byte("17\n"), 0600); err != nil {
 		t.Fatal(err)

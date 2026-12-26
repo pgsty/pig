@@ -35,9 +35,11 @@ providing automatic package name translation for known PostgreSQL extensions
 and other aliases.
 
 Choose a target with -v MAJOR or -p /path/to/pg_config. Otherwise PIG checks
-pg_config on PATH, /usr/pgsql, then installed versions. New installations
-default to PG 19. A numbered alias such
-as pg18-main selects its own major. Use -v to target other packages too.
+pg_config on PATH, /usr/pgsql, then installed versions. Fresh installs default
+to PG 19. Implicit targets on EL 8 and for Babelfish are capped at PG 18.
+Use -v 19 to opt into Babelfish 19 (alpha) on supported hosts.
+A numbered alias such as pg18-main selects its own major. Use -v to target
+other packages too.
 
 Examples:
   pig install pgsql-main timescaledb --plan

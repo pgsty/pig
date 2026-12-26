@@ -470,6 +470,8 @@ type MajorProbeOptions struct {
 	PGConfig       string
 	DefaultVersion int
 	CodedErrors    bool
+	// Updating or removing an existing package must not silently switch majors.
+	RequireMatchingMajor bool
 }
 
 // ProbePostgresMajorVersion resolves the target PostgreSQL major version from
@@ -538,6 +540,11 @@ func (opts MajorProbeOptions) ProbePackageVersion(names []string) (int, error) {
 	selected := 0
 	if opts.Version != 0 || opts.PGConfig != "" {
 		selected = major
+	} else if capped := implicitPackageMajor(major, names); capped != major {
+		if opts.RequireMatchingMajor {
+			return 0, fmt.Errorf("detected PostgreSQL %d but the implicit target is %d, specify the target with -v or -p", major, capped)
+		}
+		major = capped
 	}
 	for _, name := range names {
 		if err := validateKernelPackage(name, major, selected); err != nil {

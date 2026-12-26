@@ -283,6 +283,32 @@ func TestRemovalSafetyExplicitAliases(t *testing.T) {
 	})
 }
 
+func TestRemovalSafetyRetainsUnavailableKernelOperands(t *testing.T) {
+	removalSafetyPlatforms(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			major            int
+			name, alias, pkg string
+		}{
+			{15, "ivorysql_ora", "ivorysql", "ivorysql-15"},
+			{16, "pg_get_functiondef", "ivorysql", "ivorysql-16"},
+			{17, "gb18030_2022", "ivorysql", "ivorysql-17"},
+			{16, "babelfishpg_tsql", "babelfish", "babelfish-16"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				install := ResolveInstallPackages(tc.major, []string{tc.name}, false)
+				if len(install.Packages) != 0 || !slices.Equal(install.NoPackage, []string{tc.name}) {
+					t.Fatalf("unexpected install resolution: %+v", install)
+				}
+				for _, names := range [][]string{{tc.name}, {tc.alias, tc.name}, {tc.name, tc.alias}, {"vector", tc.name}, {tc.name, "vector"}} {
+					for _, yes := range []bool{false, true} {
+						removalSafetyBlocked(t, tc.major, names, yes, tc.name, tc.pkg)
+					}
+				}
+			})
+		}
+	})
+}
+
 func TestRemovalSafetyMixedRequestsKeepEveryOperand(t *testing.T) {
 	removalSafetyPlatforms(t, func(t *testing.T) {
 		for _, pair := range [][2]string{

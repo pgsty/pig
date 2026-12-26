@@ -136,6 +136,7 @@ type packageRequest struct {
 	input    string
 	alias    string
 	source   packageSource
+	ext      *Extension
 	packages []string
 }
 
@@ -163,6 +164,30 @@ func isPGTDEPackage(raw string) bool {
 	return name == "pgtde" || name == "pg_tde"
 }
 
+func isBabelfishPackage(raw string) bool {
+	name, _ := splitNameVersion(raw, true)
+	if name == "babelfish" || name == "babelfishpg" {
+		return true
+	}
+	if catalog := ActiveCatalog(); catalog != nil {
+		e := catalog.ExtNameMap[name]
+		return e != nil && e.Pkg == "babelfish"
+	}
+	return false
+}
+
+// Only implicit package selections are capped. Babelfish 19 is an alpha,
+// even when a stable PostgreSQL 19 installation is already on PATH.
+func implicitPackageMajor(major int, names []string) int {
+	if !pgver.SupportsOS(config.OSCode, major) {
+		major = pgver.DefaultForOS(config.OSCode)
+	}
+	if slices.ContainsFunc(names, isBabelfishPackage) {
+		major = min(major, 18)
+	}
+	return major
+}
+
 // An all-kernel request has a fixed target even when PATH selects a
 // different major. Mixed requests keep the original generic package target.
 // Explicit version conflicts are checked by ProbePackageVersion first.
@@ -178,10 +203,7 @@ func packageMajor(major int, names []string) int {
 	if slices.ContainsFunc(names, isMimusPackage) {
 		return mimusMajor
 	}
-	if slices.ContainsFunc(names, isPGTDEPackage) {
-		return pgver.DefaultPGTDEMajor(config.OSCode)
-	}
-	major = pgver.DefaultMajor
+	major = implicitPackageMajor(pgver.DefaultMajor, names)
 	for _, name := range names {
 		if limit := kernelMajorLimit(name); limit != 0 {
 			major = min(major, limit)
@@ -219,6 +241,13 @@ func privatePG19AvailableOn(osCode string) bool {
 }
 
 func validateKernelPackage(name string, major, explicitPG int) error {
+	base, _ := splitNameVersion(name, true)
+	switch base {
+	case "ivorysql18", "ivorysql5", "ivorysql-5":
+		return fmt.Errorf("retired IvorySQL alias %q, use ivorysql -v 18", base)
+	case "ivorysql19":
+		return fmt.Errorf("retired IvorySQL alias %q, use ivorysql -v 19", base)
+	}
 	if limit := kernelMajorLimit(name); limit != 0 && major > limit {
 		return fmt.Errorf("%w for PostgreSQL %d", unavailableInstallPackages{name}, major)
 	}
@@ -251,7 +280,8 @@ func ivorySQLGroup(osCode string, major int) string {
 	if major < 15 || major > 19 || !pgver.SupportsKernelOS(osCode, major, "ivorysql") {
 		return ""
 	}
-	if major >= 18 {
+	// The EL 8 repository ships the standalone PG 19 kernel only.
+	if major >= 18 && !(osCode == "el8" && major == 19) {
 		return fmt.Sprintf("ivorysql-%d ivorysql-%d-contrib", major, major)
 	}
 	return fmt.Sprintf("ivorysql-%d", major)
@@ -342,7 +372,7 @@ func resolvePackageRequests(pgVer int, names []string, opts packageResolveOption
 			name = strings.ToLower(name)
 		}
 		pkgPattern, owner, ext, source, reason := aliases.resolvePackagePattern(pgVer, raw, name, opts)
-		request := packageRequest{input: raw, source: source}
+		request := packageRequest{input: raw, source: source, ext: ext}
 		if source == packageExplicitAlias || source == packageCategoryAlias {
 			request.alias = name
 		}

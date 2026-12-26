@@ -22,6 +22,23 @@ import (
 //go:embed assets/extension.csv
 var embedExtensionData []byte
 
+// Only byte-identical official snapshots are superseded. Row counts and
+// timestamps cannot distinguish a stale mirror from a customized catalog.
+// Reproduce with: git show <tag>:cli/ext/assets/extension.csv | shasum -a 256
+var supersededCatalogs = map[string]string{
+	"9a901fd39aa7bb0f997a9086329a81f9425dd5773a96e6dc01b2fd47661d1a82": "v1.11.0",
+	"a3f58883d828ba5f861b1f45a3598fbcd077a2bdcde6a973eefcfe95b2a07827": "v1.12.0",
+	"510a4db72da8a6b8360838188949a0ac52637161551287a900e749083f892d26": "v1.12.1",
+	"0f18d3eb5b3104daa1ef879732a5f922f98403cfe75344ae2cccb9e17897e7e9": "v1.12.2",
+	"9acd3876ad91471f693b67d79f50a722a1af98729aac88a7b5738b05a2b9fd47": "v1.13.0",
+	"3b466d7400653973e27705b64063684b9d5b6ad7c75bb487fe8dd26f6301473b": "v1.14.0",
+	"37ed6acebb6f89f534d588de591a6fabcb1d62478c5803ebda7358c132c57604": "v1.14.1",
+}
+
+func supersededCatalogVersion(data []byte) string {
+	return supersededCatalogs[fmt.Sprintf("%x", sha256.Sum256(data))]
+}
+
 // Catalog is the explicit selection made by ReloadCatalog. The initial
 // selection is lazy so that unrelated commands and shell completions never
 // parse extension.csv. Use ActiveCatalog to read it. An explicit nil still
@@ -78,10 +95,8 @@ func NewExtensionCatalog(paths ...string) (*ExtensionCatalog, error) {
 
 	for i, path := range paths {
 		if fileData, err := os.ReadFile(path); err == nil {
-			// git show v1.11.0:cli/ext/assets/extension.csv | sha256sum
-			// Only supersede the unmodified official cache loaded by default.
-			if i >= explicitPaths && fmt.Sprintf("%x", sha256.Sum256(fileData)) == "9a901fd39aa7bb0f997a9086329a81f9425dd5773a96e6dc01b2fd47661d1a82" {
-				logrus.Debug("using embedded catalog in place of the v1.11.0 cache")
+			if version := supersededCatalogVersion(fileData); i >= explicitPaths && version != "" {
+				logrus.Debugf("using embedded catalog in place of the %s cache", version)
 				continue
 			}
 			logrus.Debugf("check extension csv data file: %s", path)

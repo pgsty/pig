@@ -11,17 +11,20 @@ import (
 	"pig/internal/pgver"
 )
 
-// The first major is the CLI default for a single build. PGTDE follows
-// the platform's available packages.
+// The first major is the default unless the recipe has a platform-specific
+// default in defaultKernelRecipeMajor.
 var kernelRecipeMajors = map[string][]int{
 	"pgtde": {18, 19}, "pgedge": {18, 19, 17, 16, 15},
-	"orioledb": {18, 17, 16}, "babelfish": {17, 18, 19},
+	"orioledb": {18, 17, 16}, "babelfish": {18, 17, 19},
 	"ivorysql": {19, 18, 17, 16, 15}, "ivorysql-contrib": {19, 18},
 }
 
 func defaultKernelRecipeMajor(base string) int {
 	if base == "pgtde" {
 		return pgver.DefaultPGTDEMajor(config.OSCode)
+	}
+	if base == "ivorysql" || base == "ivorysql-contrib" {
+		return pgver.DefaultForOS(config.OSCode)
 	}
 	return kernelRecipeMajors[base][0]
 }

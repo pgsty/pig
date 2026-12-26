@@ -138,7 +138,8 @@ Description:
   pig ext add     postgis timescaledb        # install multiple extensions
   pig ext add     postgis pgvector           # other alias: add, ins, install, a
   pig ext ins     pg_search -y               # auto confirm installation
-  pig ext install pgsql                      # detected major or fresh install (PG 19)
+  pig ext install pgsql                      # detected major or fresh install (19, on EL 8 up to 18)
+  pig ext add babelfish                      # defaults to PG 18, use -v 19 for the alpha
   pig ext add age -v 18                      # Apache AGE has no PG 19 package
   pig ext a pg19                             # install postgresql 19 kernel packages
   pig ext ins pg18                           # install postgresql 18 kernel packages
@@ -185,6 +186,8 @@ alias, such as pg18-server, pgsql-server -v 18, or pgedge -v 18.
 Extension names such as pg_trgm, plpgsql, and spock cannot authorize their removal.
 Each operand is checked; adding an explicit alias does not authorize another operand.
 --yes only confirms package removal and does not bypass this protection.
+If a platform or Babelfish limit would change the detected major, select
+the intended installation explicitly with -v or -p.
 
 pg18-contrib selects the separate contrib bundle on EL only; it is unavailable on
 Debian. Use orioledb-server for deliberate OrioleDB kernel removal; orioledb remains
@@ -204,6 +207,7 @@ the plan does not predict all package-manager dependency removals.`,
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		target := extTarget()
+		target.RequireMatchingMajor = true
 		pgVer, err := target.ProbePackageVersion(args)
 		if err != nil {
 			return handleExtProbeError(err)
@@ -250,7 +254,9 @@ Description:
 			return handleAuxResult(result)
 		}
 
-		pgVer, err := extUpdateProbeVersionExec(extTarget(), args)
+		target := extTarget()
+		target.RequireMatchingMajor = true
+		pgVer, err := extUpdateProbeVersionExec(target, args)
 		if err != nil {
 			return handleExtProbeError(err)
 		}

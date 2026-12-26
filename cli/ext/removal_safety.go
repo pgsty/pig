@@ -60,7 +60,13 @@ func checkRemovalSafety(pgVer int, resolution *PackageResolveResult) []*FailedEx
 				fmt.Sprintf("%q has no separate contrib package on Debian/Ubuntu; use the explicit alias pg%d-server only to remove the server package", request.input, target)))
 			continue
 		}
-		for _, pkg := range request.packages {
+		packages := request.packages
+		if len(packages) == 0 && request.ext != nil {
+			// A kernel can exist on a major where a bundled extension does
+			// not. Check its owner without adding it to the removal command.
+			packages = ProcessPkgName(request.ext.PackageName(pgVer), pgVer)
+		}
+		for _, pkg := range packages {
 			if reason := protectedRemovalReason(request, pkg, alias, target); reason != "" {
 				failed = append(failed, protectedRemovalFailure(request.input, pkg, reason))
 			}

@@ -67,6 +67,17 @@ func SupportsOS(osCode string, ver int) bool {
 	}
 }
 
+// DefaultForOS caps the recommended major at the platform's PGDG limit.
+// Explicitly selected private kernels have their own availability rules.
+func DefaultForOS(osCode string) int {
+	for _, major := range ActiveMajors {
+		if major <= DefaultMajor && SupportsOS(osCode, major) {
+			return major
+		}
+	}
+	return 0
+}
+
 // SupportsKernelOS includes private kernels built independently of PGDG.
 func SupportsKernelOS(osCode string, major int, kernel string) bool {
 	return SupportsOS(osCode, major) || ((kernel == "ivorysql" || kernel == "ivorysql-contrib") && osCode == "el8" && major == 19)

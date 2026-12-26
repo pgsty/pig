@@ -2,23 +2,23 @@
 
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
-[![Version: v1.14.1](https://img.shields.io/badge/version-v1.14.1-slategray?style=flat)](#pig-1141)
+[![Version: v1.15.0](https://img.shields.io/badge/version-v1.15.0-slategray?style=flat)](#pig-1150)
 [![Pigsty: v4.7.1](https://img.shields.io/badge/Pigsty-v4.7.1-slategray?style=flat)](https://pigsty.io/docs/about/release)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
-[![Extensions: 637](https://img.shields.io/badge/extensions-637-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pig.pgsty.com/ext/#catalog-count)
+[![Extensions: 638](https://img.shields.io/badge/extensions-638-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pig.pgsty.com/ext/#catalog-count)
 
 [**pig**](https://pig.pgsty.com/intro/) is an open-source PostgreSQL and extension package manager for [mainstream](https://pigsty.io/ext/os/) (EL/Debian/Ubuntu) Linux.
 
-Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's [bundled catalog](https://github.com/pgsty/pig/blob/v1.14.1/cli/ext/assets/extension.csv) contains 637 entries.
+Install PostgreSQL 15–19 through the native package manager on `amd64` or `arm64` Linux. PIG's [bundled catalog](cli/ext/assets/extension.csv) contains 638 entries.
 
 PIG-owned commands can emit self-describing structured results with `-o json` or `-o yaml`, making it an **Agent-Friendly** PostgreSQL CLI tool. Native passthrough commands retain their own interaction and output contract.
 Also explore the full [**PGEXT.CLOUD directory**](https://pgext.cloud/) of PostgreSQL extensions.
 
-## PIG 1.14.1
+## PIG 1.15.0
 
-[Release notes](https://pig.pgsty.com/release/pig-1.14.1/) · [Downloads](https://pig.pgsty.com/download/) · [SHA-256 checksums](https://github.com/pgsty/pig/releases/download/v1.14.1/checksums.txt)
+The 1.15.0 source targets Pigsty 4.7.1. Fresh installs default to PG 19, with an upper limit of 18 on EL 8 and for Babelfish. Specify `-v 18` to keep installing PG 18. [`pig pg tune`](https://pig.pgsty.com/pg/#pg-tune) detects memory and disk capacity on Linux and macOS.
 
-Before upgrading, check restore scripts for zero-padded transaction IDs. `pig pb restore` and `pig pitr` now reject leading zeros in `--xid`. This release also detects changes in YAML key types, checks for concurrent inventory edits, and adds `pg_pinecone` for PostgreSQL 17–19.
+For the stable release, see the [1.14.1 manual](https://pig.pgsty.com/v1.14/docs/), [release notes](https://pig.pgsty.com/release/pig-1.14.1/), [downloads](https://pig.pgsty.com/download/) and [SHA-256 checksums](https://github.com/pgsty/pig/releases/download/v1.14.1/checksums.txt).
 
 Use [Pigsty module commands](https://pig.pgsty.com/ops/) to inspect and change PostgreSQL clusters, nodes, infrastructure, etcd and Redis from one inventory. Each of the 49 changes supports a static `--plan`. During execution, the task board shows progress and PIG checks the result on the affected hosts. Start a new [Pigsty project](https://pig.pgsty.com/sty/) with `pig sty setup` and check its readiness with `pig sty check`.
 
@@ -26,7 +26,7 @@ If you use a cached extension catalog, back up any local edits before running `p
 
 ## Current catalog snapshot
 
-PIG 1.14.1 bundles **637 entries**, including packaged SQL utilities. Of these, **563** list PostgreSQL 19 support. The entries map to **529** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **466** non-contrib package families.
+PIG 1.15.0 bundles **638 entries**, including packaged SQL utilities. Of these, **565** list PostgreSQL 19 support. The entries map to **530** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **467** non-contrib package families.
 
 Use `pig ext avail` to check package availability for your platform and PostgreSQL major. Run `pig ext reload` to use a newer catalog in place of the bundled snapshot.
 
@@ -81,7 +81,7 @@ On Linux, `pig update` installs a release package from the mirror. The version a
 
 ```bash
 sudo pig update             # latest release
-sudo pig update -v 1.14.1   # a specific release
+sudo pig update -v 1.14.1   # pin the stable release
 pig version                 # verify the installed version
 pig ext reload              # update extension catalog metadata only
 ```
@@ -199,7 +199,7 @@ You can recover backed-up repos from `/etc/apt/sources.list.d/backup` or `/etc/y
 
 For `pig install` and `pig ext add`, use `-v 18` or `-p /path/to/pg_config` to choose the target.
 Otherwise PIG checks `pg_config` on PATH, the `/usr/pgsql` link and installed versions, preferring the latest stable installation.
-On a fresh host, generic PostgreSQL packages default to PG 19.
+On a fresh host, generic PostgreSQL packages default to PG 19. EL 8 and Babelfish cap implicit targets at PG 18, even if PIG detects PG 19. Use `-v 19` to select the Babelfish alpha on a supported platform.
 Numbered aliases select their own major. Use `-v` to target other extensions in the same command.
 
 ```bash
@@ -330,7 +330,7 @@ pig ext avail postgis pgvector  # compare packages across platforms and PostgreS
 pig ext avail                   # show the package matrix for the current host
 ```
 
-For example, on Debian 13 arm64 the current catalog lists packages for 459 of the 466 non-contrib package families. Use the named form, such as `pig ext avail pgvector`, to see which version each platform provides.
+For example, on Debian 13 arm64 the current catalog lists packages for 460 of the 467 non-contrib package families. Use the named form, such as `pig ext avail pgvector`, to see which version each platform provides.
 
 **List repositories**
 
@@ -358,7 +358,7 @@ pig sty deploy         # start deployment immediately
 pig sty status         # check declared service endpoints
 ```
 
-When generating a new inventory, `sty setup` and `sty conf` follow the installed template's default (PG 19 for general templates).
+When generating a new inventory, `sty setup` and `sty conf` follow the installed template's default (PG 19 for general Pigsty 4.7.1 templates). Select `--pg 18` for EL 8 targets.
 Use `--pg 18` to select another supported major. In `sty setup`, `-v` selects the Pigsty release.
 Setup preserves an existing `pigsty.yml`. To compare a new candidate, use `pig sty conf meta --pg 19 -O candidate.yml`.
 
@@ -368,10 +368,10 @@ For the slim and infra templates, use the `--playbook` suggested by setup for bo
 
 **Usage in Docker**
 
-Build the Debian 13 image from the repository root. The Dockerfile runs the installer with PIG 1.14.1 by default. To select a different release, pass `--build-arg PIG_VERSION=<version>` to `docker build`.
+The Debian 13 Dockerfile requests PIG 1.15.0 from the mirror by default. Until that package is published, build with the stable release from the repository root.
 
 ```bash
-docker build -t pig-debian:13 - < Dockerfile
+docker build --build-arg PIG_VERSION=1.14.1 -t pig-debian:13 - < Dockerfile
 docker run --rm pig-debian:13 pig version
 docker run --rm -it pig-debian:13
 ```

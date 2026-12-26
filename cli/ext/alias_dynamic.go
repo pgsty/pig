@@ -69,7 +69,7 @@ func parseCategoryAlias(alias string, targetPgVer int) (spec categoryAliasSpec, 
 			return categoryAliasSpec{}, false
 		}
 		if targetPgVer == 0 {
-			targetPgVer = pgver.DefaultMajor
+			targetPgVer = pgver.DefaultForOS(config.OSCode)
 		}
 		return categoryAliasSpec{
 			category: category,

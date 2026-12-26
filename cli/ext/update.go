@@ -29,7 +29,7 @@ func UpgradeExtensions(pgVer int, names []string, yes bool) *output.Result {
 	// Safety: never auto-upgrade everything. Without explicit targets, do nothing.
 	if len(names) == 0 {
 		if pgVer == 0 {
-			pgVer = pgver.DefaultMajor
+			pgVer = pgver.DefaultForOS(config.OSCode)
 		}
 		data := &ExtensionUpdateData{
 			PgVersion:   pgVer,

@@ -207,7 +207,7 @@ func TestKernelRecipeDefaultAcrossBuildStages(t *testing.T) {
 	oldType, oldCode := config.OSType, config.OSCode
 	t.Cleanup(func() { config.OSType, config.OSCode = oldType, oldCode })
 	config.OSType, config.OSCode = config.DistroEL, "el9"
-	for _, tc := range []struct{ name, major string }{{"ivorysql", "19"}, {"babelfish", "17"}, {"orioledb", "18"}, {"pgedge", "18"}} {
+	for _, tc := range []struct{ name, major string }{{"ivorysql", "19"}, {"babelfish", "18"}, {"orioledb", "18"}, {"pgedge", "18"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			target, err := resolveBuildTarget(tc.name, "")
 			want := tc.name + "-" + tc.major
@@ -225,6 +225,21 @@ func TestKernelRecipeDefaultAcrossBuildStages(t *testing.T) {
 				t.Error("accepted a source target with no recipe")
 			}
 		})
+	}
+}
+
+func TestEL8KernelDefaults(t *testing.T) {
+	oldType, oldCode := config.OSType, config.OSCode
+	t.Cleanup(func() { config.OSType, config.OSCode = oldType, oldCode })
+	config.OSType, config.OSCode = config.DistroEL, "el8"
+	for _, name := range []string{"ivorysql", "ivorysql-contrib", "babelfish", "pgtde"} {
+		want := kernelTargetName(name, 18)
+		if target, err := resolveBuildTarget(name, ""); err != nil || target != want {
+			t.Errorf("%s target = %s, %v, want %s", name, target, err, want)
+		}
+		if src, err := sourceTarget(name); err != nil || src != want {
+			t.Errorf("%s source = %s, %v, want %s", name, src, err, want)
+		}
 	}
 }
 

@@ -128,7 +128,7 @@ func installRpmDep(pkg string, pgVersion string) error {
 	}
 	if pgVer == "" {
 		// Last-resort fallback for specs without pgmajorversion macro.
-		pgVer = strconv.Itoa(pgver.DefaultMajor)
+		pgVer = strconv.Itoa(pgver.DefaultForOS(config.OSCode))
 		if extPkg {
 			logrus.Warnf("unable to infer PG major for %s, fallback to PG%s", pkgName, pgVer)
 		}

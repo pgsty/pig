@@ -66,9 +66,9 @@ func TestPigstyPackageMap(t *testing.T) {
 					t.Fatal("missing Kafka package aliases")
 				}
 				// Unnumbered category aliases follow the platform's supported default major.
-				templateMajor := pgver.DefaultMajor
+				templateMajor := packageMajor(0, nil)
 				if !pgver.SupportsOS(code, templateMajor) {
-					templateMajor = pgver.ActiveForOS(code)[0]
+					t.Fatalf("unsupported default PG %d on %s", templateMajor, code)
 				}
 				for name, batches := range map[string][]string{"node": vars.Node, "infra": vars.Infra} {
 					want := ProcessPkgName(strings.Join(batches, " "), templateMajor)
@@ -1126,6 +1126,29 @@ func TestPGTDEMixedPackageOperations(t *testing.T) {
 	})
 }
 
+func TestBabelfishPackageSelection(t *testing.T) {
+	removalSafetyPlatforms(t, func(t *testing.T) {
+		for _, name := range []string{"babelfish", "babelfishpg", "babelfishpg_tsql", "babelfishpg_common", "babelfishpg_tds", "babelfishpg_money"} {
+			names := []string{name, "vector"}
+			for _, major := range []int{0, 17, 18, 19} {
+				target := major
+				if target == 0 {
+					target = 18
+				}
+				want := []string{fmt.Sprintf("babelfish-%d", target), Catalog.ExtNameMap["vector"].PackageName(target)}
+				got := ResolveInstallPackages(major, names, false)
+				if !slices.Equal(got.Packages, want) {
+					t.Fatalf("install %s PG%d = %v, want %v", name, major, got.Packages, want)
+				}
+				imports, failed, bad := resolveImportPackages(newPackageAliases(Catalog), packageMajor(major, names), names)
+				if !slices.Equal(imports, want) || len(failed) > 0 || bad != "" {
+					t.Fatalf("import %s PG%d: %v %v %s", name, major, imports, failed, bad)
+				}
+			}
+		}
+	})
+}
+
 func TestIvorySQLPackagesByMajor(t *testing.T) {
 	ec := loadEmbeddedCatalogForTest(t)
 	for _, tc := range []struct {
@@ -1137,6 +1160,9 @@ func TestIvorySQLPackagesByMajor(t *testing.T) {
 		{"el9", "ivorysql", 18, "ivorysql-18 ivorysql-18-contrib"}, {"d13", "ivorysql", 19, "ivorysql-19 ivorysql-19-contrib"},
 		{"d13", "ivorysqldb", 18, "ivorysql-18 ivorysql-18-contrib"}, {"d13", "ivorysql", 17, "ivorysql-17"},
 		{"d11", "ivorysql", 19, ""},
+		{"el8", "ivorysql", 19, "ivorysql-19"},
+		{"el8", "ivorysqldb", 19, "ivorysql-19"},
+		{"el8", "ivorysql", 18, "ivorysql-18 ivorysql-18-contrib"},
 		{"el9", "ivorysql18", 18, ""}, {"d13", "ivorysql19", 19, ""},
 	} {
 		t.Run(tc.code+"/"+tc.name, func(t *testing.T) {
@@ -1150,6 +1176,10 @@ func TestIvorySQLPackagesByMajor(t *testing.T) {
 				t.Fatalf("got %v, want %s", got.Packages, tc.want)
 			}
 			if tc.want != "" {
+				imports, failed, invalid := resolveImportPackages(newPackageAliases(ec), tc.major, []string{tc.name})
+				if len(failed) != 0 || invalid != "" || !slices.Equal(imports, got.Packages) {
+					t.Fatalf("import = %v, failed = %v, invalid = %q", imports, failed, invalid)
+				}
 				blocked := checkRemovalSafety(tc.major, got)
 				if (len(blocked) > 0) != (tc.name == "ivorysql_ora") {
 					t.Errorf("unexpected removal decision: %v", blocked)
@@ -1167,9 +1197,16 @@ func TestFreshPostgresPackageTargets(t *testing.T) {
 	}{
 		{config.DistroDEB, "d13", "postgresql-19", "postgresql-19-repack", "postgresql-19-timescaledb-tsl", "postgresql-18-age", 19},
 		{config.DistroEL, "el9", "postgresql19-server", "pg_repack_19", "timescaledb-tsl_19", "age_18", 19},
+		{config.DistroEL, "el8", "postgresql18-server", "pg_repack_18", "timescaledb-tsl_18", "age_18", 18},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			t.Cleanup(withResolveAliasTestEnv(t, tc.family, "", tc.code, "arm64", catalog))
+			aliases := newPackageAliases(catalog)
+			category, _ := aliases.lookup(0, "pgsql-gis")
+			numberedCategory, _ := aliases.lookup(0, fmt.Sprintf("pg%d-gis", tc.major))
+			if category == "" || category != numberedCategory {
+				t.Fatalf("default GIS packages = %q, want %q", category, numberedCategory)
+			}
 			generic := []string{"pgsql-main", "timescaledb", "pg_repack"}
 			got := ResolveInstallPackages(0, generic, false)
 			repack := slices.Index(got.Packages, tc.repack)

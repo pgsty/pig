@@ -14,6 +14,14 @@ func withSimulatedBetaPG(t *testing.T, betaMajor int) {
 	})
 }
 
+func TestDefaultForOS(t *testing.T) {
+	for code, want := range map[string]int{"el8": 18, "EL8": 18, "d11": 18, "el7": 15, "el9": 19, "d13": 19, "": 19} {
+		if got := DefaultForOS(code); got != want {
+			t.Errorf("DefaultForOS(%q) = %d, want %d", code, got, want)
+		}
+	}
+}
+
 func TestPG19ActiveLifecycleAndDefaultVersionContract(t *testing.T) {
 	if BetaMajor != 20 {
 		t.Fatalf("expected active beta PG major to point to 20, got %d", BetaMajor)

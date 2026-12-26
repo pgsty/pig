@@ -272,7 +272,7 @@ func TestGetSourceFilesSpecialSourceMappingBabelfishMajorAliases(t *testing.T) {
 	}{
 		{
 			pkg:      "babelfish",
-			expected: []string{"babelfish-17-17.11-5.7.0.tar.gz"},
+			expected: []string{"babelfish-18-18.6-6.2.0.tar.gz"},
 		},
 		{
 			pkg:      "babelfish-17",

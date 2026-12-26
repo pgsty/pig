@@ -228,6 +228,19 @@ func TestExtPackageCommandsRejectOptionLikeNames(t *testing.T) {
 	}
 }
 
+func TestRetiredIvorySQLAliasStopsMixedInstall(t *testing.T) {
+	bin := newExtRmSafetyFakeBin(t)
+	for _, cmd := range [][]string{{"install"}, {"ext", "add"}} {
+		args := append(cmd, "vector", "ivorysql18", "-y", "-o", "json")
+		stdout, stderr, exit := runExtRmSafetyCommand(t, bin, config.DistroDEB, args...)
+		var result output.Result
+		decodeExtRmSafetyOutput(t, "json", stdout, &result)
+		if exit != 2 || result.Code != output.CodeExtensionInvalidArgs || result.Success || !strings.Contains(stdout, "ivorysql -v 18") || stderr != "" {
+			t.Errorf("%v: exit=%d stdout=%s stderr=%s", args, exit, stdout, stderr)
+		}
+	}
+}
+
 func TestExtRmSafetyProtectedOperands(t *testing.T) {
 	bin := newExtRmSafetyFakeBin(t)
 	for _, distro := range []string{config.DistroDEB, config.DistroEL} {
@@ -241,6 +254,9 @@ func TestExtRmSafetyProtectedOperands(t *testing.T) {
 			{"OrioleDB collision", []string{"orioledb", "-v", "17"}, []string{"orioledb", "orioledb-17", "orioledb-server"}},
 			{"alias first", []string{"pg18-server", "pg_trgm", "-v", "18"}, []string{"pg_trgm"}},
 			{"alias last", []string{"pg_trgm", "pg18-server", "-v", "18"}, []string{"pg_trgm"}},
+			{"unavailable member first", []string{"ivorysql_ora", "ivorysql", "-v", "15"}, []string{"ivorysql_ora", "ivorysql-15"}},
+			{"unavailable member last", []string{"ivorysql", "ivorysql_ora", "-v", "15"}, []string{"ivorysql_ora", "ivorysql-15"}},
+			{"unavailable member with vector", []string{"ivorysql_ora", "vector", "-v", "15"}, []string{"ivorysql_ora", "ivorysql-15"}},
 		} {
 			for _, plan := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/plan=%t", distro, test.name, plan), func(t *testing.T) {

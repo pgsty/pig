@@ -53,7 +53,7 @@ var SpecialSourceMapping = map[string][]string{
 	"cloudberry-pxf":    cloudberryPXFSourceBundle,
 	"babelfish-19":      {"babelfish-19-19.0-7.0.0~alpha1.tar.gz"},
 	"pgedge-19":         pgedgeSources("postgresql-19.0.tar.gz"),
-	"babelfish":         {"babelfish-17-17.11-5.7.0.tar.gz"},
+	"babelfish":         {"babelfish-18-18.6-6.2.0.tar.gz"},
 	"babelfish-17":      {"babelfish-17-17.11-5.7.0.tar.gz"},
 	"babelfish-18":      {"babelfish-18-18.6-6.2.0.tar.gz"},
 	"antlr4":            {"antlr4-cpp-runtime-4.13.2-source.zip"},

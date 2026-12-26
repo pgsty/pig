@@ -78,7 +78,10 @@ checksum:
   algorithm: sha256
 
 snapshot:
-  version_template: "{{ incpatch .Version }}-next"
+  # Use the planned release between tags, then advance the patch after tagging.
+  version_template: >-
+    {{- $target := trimprefix (filter (mustReadFile "Makefile") "^VERSION=v") "VERSION=v" -}}
+    {{ if eq $target .Version }}{{ incpatch .Version }}{{ else }}{{ $target }}{{ end }}-next
 
 changelog:
   sort: asc

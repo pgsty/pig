@@ -158,6 +158,15 @@ func TestPackageExplicitActiveDiscoveredAndFallbackVersions(t *testing.T) {
 	names := []string{"pgtde", "vector"}
 	probe(MajorProbeOptions{}, names, 19)
 	probe(MajorProbeOptions{}, []string{"vector"}, 19)
+	probe(MajorProbeOptions{}, []string{"babelfish", "vector"}, 18)
+	probe(MajorProbeOptions{}, []string{"babelfishpg=6.2"}, 18)
+	probe(MajorProbeOptions{Version: 19}, []string{"babelfish"}, 19)
+	config.OSCode = "el8"
+	for _, name := range []string{"pgsql", "pgsql-gis", "pgvector", "ivorysql", "babelfish"} {
+		probe(MajorProbeOptions{}, []string{name}, 18)
+	}
+	probe(MajorProbeOptions{Version: 19}, []string{"ivorysql"}, 19)
+	config.OSCode = "el9"
 	if err := os.Mkdir(filepath.Join(root, "extension"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +178,27 @@ func TestPackageExplicitActiveDiscoveredAndFallbackVersions(t *testing.T) {
 	probe(MajorProbeOptions{}, names, 18)
 	probe(MajorProbeOptions{}, []string{"vector"}, 18)
 	probe(MajorProbeOptions{PGConfig: path}, names, 18)
+	if err := os.WriteFile(path, []byte(strings.Replace(body, "18.7", "19.0", 1)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	probe(MajorProbeOptions{}, []string{"babelfish"}, 18)
+	probe(MajorProbeOptions{PGConfig: path}, []string{"babelfish"}, 19)
+	existing := MajorProbeOptions{RequireMatchingMajor: true}
+	if _, err := existing.ProbePackageVersion([]string{"babelfish", "vector"}); err == nil {
+		t.Fatal("changed a detected major while operating on installed packages")
+	}
+	probe(MajorProbeOptions{RequireMatchingMajor: true, Version: 18}, []string{"babelfish"}, 18)
+	probe(MajorProbeOptions{RequireMatchingMajor: true, PGConfig: path}, []string{"babelfish"}, 19)
+	probe(MajorProbeOptions{}, []string{"vector"}, 19)
+	config.OSCode = "el8"
+	probe(MajorProbeOptions{}, []string{"vector"}, 18)
+	if _, err := existing.ProbePackageVersion([]string{"vector"}); err == nil {
+		t.Fatal("changed the detected major on EL 8")
+	}
+	config.OSCode = "el9"
+	if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
 	// Neither PATH nor a new-install default should hide a prior PGDG install.
 	dir := filepath.Join(root, "pg-18")
 	if err := os.Mkdir(dir, 0700); err != nil {

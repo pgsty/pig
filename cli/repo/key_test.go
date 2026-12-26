@@ -10,6 +10,35 @@ import (
 	"pig/internal/config"
 )
 
+func TestKubernetesKeyRenewal(t *testing.T) {
+	want, err := keyAssets.ReadFile("assets/keys/kube.asc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, platform := range []struct{ family, code string }{
+		{config.DistroDEB, "d13"}, {config.DistroEL, "el9"},
+	} {
+		t.Run(platform.code, func(t *testing.T) {
+			m := setupAddKeyTest(t, platform.family, platform.code, "arm64")
+			path := (signingKey{ID: "kube"}).path(m.OsType)
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			writeRollbackFixture(t, path, "previous Kubernetes certificate")
+			for _, region := range []string{"default", "china"} {
+				if result := ConfigureRepos([]string{"kube"}, AddOptions{Region: region}); !result.Success {
+					t.Fatal(result)
+				}
+				assertRollbackFixture(t, path, string(want))
+				body, err := os.ReadFile(m.getModulePath("kube"))
+				if err != nil || !strings.Contains(string(body), path) || !strings.Contains(string(body), "/core:/stable:/v1.36/") {
+					t.Fatalf("%s kube repo = %q, %v", region, body, err)
+				}
+			}
+		})
+	}
+}
+
 func TestManagedKeyRenewal(t *testing.T) {
 	m := setupAddKeyTest(t, config.DistroDEB, "d12", "arm64")
 	path := m.Map["pgdg"].signingKeys[0].path(m.OsType)
