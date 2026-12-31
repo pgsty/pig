@@ -3,7 +3,7 @@
 [![Website: pig.pgsty.com](https://img.shields.io/badge/Website-pig.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://pig.pgsty.com/)
 [![Doc: pig](https://img.shields.io/badge/Docs-pig-slategray?style=flat)](https://pig.pgsty.com/docs/)
 [![Release: v1.15.0](https://img.shields.io/badge/release-v1.15.0-slategray?style=flat)](https://github.com/pgsty/pig/releases/tag/v1.15.0)
-[![Pigsty: v4.7.1](https://img.shields.io/badge/Pigsty-v4.7.1-slategray?style=flat)](https://pigsty.io/docs/about/release/)
+[![Pigsty target: v4.7.1](https://img.shields.io/badge/Pigsty_target-v4.7.1-slategray?style=flat)](https://pig.pgsty.com/release/pig-1.15.0/#sty)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pig?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pig/blob/main/LICENSE)
 [![Catalog: 638 entries](https://img.shields.io/badge/catalog-638_entries-%233E668F?style=flat&logo=postgresql&logoColor=white&labelColor=3E668F)](https://pig.pgsty.com/ext/#catalog-count)
 
@@ -26,7 +26,7 @@ If you use a cached extension catalog, back up any local edits before running `p
 
 ## Current catalog snapshot
 
-PIG 1.15.0 bundles **638 entries**, including packaged SQL utilities. Of these, **565** list PostgreSQL 19 support. The entries map to **530** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **467** non-contrib package families.
+PIG 1.15.0 bundles [**638 entries**](https://github.com/pgsty/pig/blob/v1.15.0/cli/ext/assets/extension.csv), including packaged SQL utilities. Of these, **565** list PostgreSQL 19 support. The entries map to **530** distinct package names including PostgreSQL contrib modules. `pig ext avail` covers **467** non-contrib package families.
 
 Use `pig ext avail` to check package availability for your platform and PostgreSQL major. PIG v1.15.0 skips unmodified official snapshots from v1.11.0 through v1.14.1 in the [default cache](https://pig.pgsty.com/ext/#ext-reload).
 
@@ -56,7 +56,7 @@ sudo pig repo add pgsql -u
 sudo pig install pgsql-main timescaledb -v 19
 ```
 
-These commands install host packages. Creating or configuring an extension inside a database is a separate PostgreSQL operation. Check the [advanced usage](#advanced-usage) for details and the [full extension catalog](https://pigsty.io/ext/list/).
+These commands install host packages. Creating or configuring an extension inside a database is a separate PostgreSQL operation. Check the [advanced usage](#advanced-usage) for details and the [Pigsty extension catalog](https://pigsty.io/ext/list/).
 
 [![asciicast](https://asciinema.org/a/695902.svg)](https://asciinema.org/a/695902)
 
@@ -76,6 +76,8 @@ curl -fsSL https://repo.pigsty.cc/pig | bash   # mainland china mirror
 You can also download the release binary or install PIG with its signing key on Debian 12/13,
 Ubuntu 22.04/24.04/26.04, and Enterprise Linux 8/9/10. Follow the
 [APT and DNF installation instructions](https://pig.pgsty.com/install/#repository-installation).
+
+On macOS, download the [Darwin archive](https://pig.pgsty.com/install/#download-release-artifacts) for your CPU, verify its checksum and replace the `pig` binary. The `/get` script shown by `pig update` in v1.15.0 downloads Pigsty source and does not upgrade PIG.
 
 On Linux, `pig update` installs a release package from the mirror. The version available through APT or YUM may differ.
 
